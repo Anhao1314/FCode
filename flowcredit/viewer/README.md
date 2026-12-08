@@ -1,4 +1,6 @@
-# Fcode · flowcredit console — 对话优先的 Agent 控制台
+# FCode Console — 对话优先的 Agent 控制台
+
+[项目首页](../../README.md) · [文档导航](../docs/README.md)
 
 一个零依赖、零构建、可离线的 Agent 控制台。三个面（Kimi 桌面端同款
 分段开关）：**对话**——回答流式吐出，可追问、重新生成、编辑上一条、挂文本
@@ -40,7 +42,7 @@ flowcredit/viewer/
   projects.py         ← Work 项目注册表（目录 / 验证命令 / 归档）
   motion_frames.py    ← 确定性动效帧采样/几何门（Playwright，无模型调用）
   motion_frames.js    ← 暂停 CSS 动画、采样 4 帧、量脚-支撑面与腿-轮几何
-  tests/              ← 前端纯函数测试（node --test，417 项）
+  tests/              ← 前端纯函数测试（node --test）
   runs/               ← 运行产物（task.sqlite / trace.json / meta.json，不入库）
   chat.sqlite         ← 对话事件库（不入库）
   docs/console-live.png  ← 看板 · 账本（换肤后重拍；另有 desktop-home / -chat / -run）

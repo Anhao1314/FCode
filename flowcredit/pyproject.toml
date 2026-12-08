@@ -21,7 +21,7 @@ license = { text = "Apache-2.0" }
 flowagent-demo = "flowagent.demo.__main__:main"
 
 [project.urls]
-Repository = "https://github.com/Anhao1314/defect-fix-acceptance-agent"
+Repository = "https://github.com/Anhao1314/FCode"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
