@@ -7,7 +7,7 @@
 | Topic | Documents |
 | --- | --- |
 | Runtime architecture | [Architecture](architecture.md) · [Historical architecture map](architecture-map.md) · [Framework](framework.md) · [Mapping](framework-mapping.md) |
-| Work and Chat | [Work mode](work-mode.md) · [Chat](chat.md) · [Intake](intake.md) · [General capabilities](general-capabilities.md) |
+| Work and Chat | [Work mode](work-mode.md) · [Execution recovery](execution-recovery.md) · [Chat](chat.md) · [Intake](intake.md) · [General capabilities](general-capabilities.md) |
 | Typed capability | [Capabilities](capabilities.md) · [Domain layer](domain-layer.md) |
 | Memory and context | [Context](context-management.md) · [Memory design](memory-design.md) · [Policy](memory-policy.md) · [Long-term memory](long-term-memory.md) |
 | Providers | [Environment](environment.md) · [OpenAI compatible](openai-compat.md) · [Kimi](kimi.md) · [DeepSeek](deepseek.md) |
