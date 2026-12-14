@@ -1,139 +1,111 @@
-<div align="center">
+<p align="center">
+  <img src=".github/assets/fcode.svg" width="100%" alt="FCode · 本地优先的 Agent 运行时。两次写入 answer.txt，只有内容正确的一次通过验收。" />
+</p>
 
-# FCode
+<p align="center">
+  <strong>在本机运行 Agent，控制修改范围，验证交付结果。</strong>
+</p>
 
-**Evidence-Native Agent Runtime**
+<p align="center">
+  <a href="README.en.md">English</a> · <a href="#快速开始">快速开始</a> · <a href="flowcredit/docs/showcase/README.md">界面</a> · <a href="flowcredit/docs/README.md">文档</a>
+</p>
 
-Intelligence proposes. Evidence decides.
+## 两次写入，一次通过验收
 
-让模型提议，让主机验证，让人保留决定权。
+任务要求把 `release=verified` 写进 `answer.txt`。两次离线运行的状态都是 `succeeded`。独立验收器打开文件，检查里面究竟写了什么。
 
-[English](README.en.md) · [快速开始](#quick-start) · [架构与文档](flowcredit/docs/README.md) · [实验与证据](flowcredit/artifacts/README.md)
-
-</div>
-
----
-
-## 🎯 Why FCode?
-
-模型说“完成了”，不代表工作真的完成。
-
-FCode 研究如何将模型的推理能力转化为受约束、可恢复、可检查的真实行动。它以本地优先的 Agent Runtime 为核心，把任务、授权、预算、工具执行、验证与恢复连接起来。
-
-项目源于缺陷修复验收（FixAccept），现已扩展为通用执行内核与 Work、Governance、Audit 工作台。金融研究只是参考领域，不是系统的唯一用途。
-
-## 🧠 Architecture
-
-```text
-User goal
-   ├─ Chat → Answer + receipt
-   └─ Work → Model proposal
-                  ↓
-         Host gates: schema / scope / permission / budget / approval
-                  ↓
-              Tool execution
-                  ↓
-        Artifact checks / independent verifier
-                  ├─ PASS → result + evidence
-                  └─ FAIL → bounded repair / honest stop
-```
-
-| Layer | Responsibility |
+| 实际写入（查看差异） | 独立验收 |
 | --- | --- |
-| Model | 理解目标、探索路径、提出动作 |
-| Runtime | 计划、权限、预算、审批、工具调度与恢复 |
-| Capability | 类型化产物契约、阶段门、有界修复与回滚 |
-| Evidence | SQLite 事件、哈希链、签名收据、轨迹与独立复核 |
-| Human | 授权、拒绝、停止、复核与关键裁决 |
+| [`release=verified`](flowcredit/artifacts/runtime-benchmark/latest/tasks/single-file-modify/workspace.diff) | ✅ [通过](flowcredit/artifacts/runtime-benchmark/latest/tasks/single-file-modify/verifier.json) |
+| [`release=wrong`](flowcredit/artifacts/runtime-benchmark/latest/tasks/model-success-verifier-reject/workspace.diff) | ❌ [拒绝](flowcredit/artifacts/runtime-benchmark/latest/tasks/model-success-verifier-reject/verifier.json) |
 
-并非每条 Chat 回答都有领域 verifier，也并非所有 Work 任务都能被完全独立验证。完成状态应以对应契约和可用证据为准。
+**写入回执能证明动作发生了。内容是否符合要求，还要看验收条件。** 第二个案例故意写错，用来检查模型声称完成时，验收器能否发现错误。
 
-## ⚙️ Capabilities
+## 快速开始
 
-| 能力 | 说明 |
-| --- | --- |
-| [Chat & Work](flowcredit/docs/work-mode.md) | 区分问答与执行，实时线程、项目、审批与交付 |
-| [Coding](flowcredit/docs/work-coding-benchmark.md) | 工作区契约、隐藏测试、有界验证修复 |
-| [Memory](flowcredit/docs/context-management.md) | 事件重建、上下文压缩与授权记忆 |
-| [Capability Runtime](flowcredit/docs/capabilities.md) | typed capability、产物驱动阶段、修复票据与最佳 revision |
-| [Governance & Audit](flowcredit/docs/audit-methodology.md) | 证据账本、规则、受限重放与独立裁决 |
-| [Computer Use](flowcredit/docs/computer-use.md) · [Vision](flowcredit/docs/vision.md) | 显式授权的桌面/浏览器操作和视觉观察，默认关闭 |
-| [Providers](flowcredit/docs/openai-compat.md) | mock、本地及 OpenAI 兼容模型；[Kimi](flowcredit/docs/kimi.md) / [DeepSeek](flowcredit/docs/deepseek.md) |
-
-[真实界面截图与历史演示](flowcredit/docs/showcase/README.md) · [能力图谱](flowcredit/docs/capability-map.md)
-
-<a id="quick-start"></a>
-## 🚀 Quick start
-
-Python 3.11+。离线演示仅使用标准库，无需 API key。
+使用 Python 3.11+。以下示例只用标准库，克隆后可离线运行，无需 API 密钥。命令适用于 macOS 和 Linux。
 
 ```bash
 git clone https://github.com/Anhao1314/FCode.git
 cd FCode/flowcredit
-python3 demo.py all
-python3 viewer/server.py --repo . --port 8642
+python3 demo.py crash --fast
 ```
 
-打开 [本地 Work 控制台](http://127.0.0.1:8642/)。在同一项目目录可运行：
+这次演示会中断一项任务，再从已保存的事件恢复。看到 **`NO REPEAT`** 后，检查末尾的调用轮次和轨迹自检结果。
+
+<details>
+<summary><strong>复现首页的两次写入</strong></summary>
+
+在同一目录执行。每次都使用新的临时目录，保留以往结果。
+
+```bash
+out="$(mktemp -d)"
+PYTHONPATH=src python3 -m flowagent.benchmark --output "$out" \
+  --task single-file-modify --task model-success-verifier-reject
+cat "$out/summary.md"
+```
+
+两行的 `Runtime` 都是 `succeeded`，`Verifier` 分别为 `True` 和 `False`。两行的 `Expected verdict` 都是 `True`，因为第二次拒绝符合预期。
+
+</details>
+
+<details>
+<summary><strong>打开本地工作台，或审计示例项目</strong></summary>
+
+在 `flowcredit/` 启动服务。若端口已占用，请换用空闲端口。
+
+```bash
+python3 viewer/server.py --repo . --port 8765
+```
+
+打开 [工作台](http://127.0.0.1:8765/) 或 [审计台](http://127.0.0.1:8765/#/audit)。部分界面仍显示项目旧名 FixAccept。体验结束后按 Ctrl+C 停止服务。
+
+也可以直接在命令行审计仓库自带的示例。
 
 ```bash
 python3 audit.py audit fixtures/demo-target
 ```
 
-审计台位于 `#/audit`；授权制品可使用 `--adapter rea`，见 [REA 集成](flowcredit/docs/integration-rea.md)。桌面构建见 [桌面入口](desktop/README.md)。在线模型、浏览器自动化与桌面能力需额外配置或依赖，不属于零依赖离线承诺。
+已有授权制品可使用 [REA 适配器](flowcredit/docs/integration-rea.md)（`--adapter rea`）。接入模型请查看 [Provider 配置](flowcredit/docs/openai-compat.md)、[DeepSeek](flowcredit/docs/deepseek.md) 或 [Kimi](flowcredit/docs/kimi.md)。
 
-## 🔬 Evidence & evaluation
+</details>
 
-以下是已提交的历史 **OFFLINE_SCRIPTED** Runtime 基准，不是本次重新运行，也不是真实模型通过率。
+## 一项任务如何执行
 
-| 指标 | 归档结果 |
-| --- | ---: |
-| 预设案例符合预期 | 19/19 |
-| 独立 verifier 通过 | 18/19 |
-| SIGKILL 恢复 | 3/3 |
-| 未知结果安全处理 | 3/3 |
-| 非篡改链回放等价 | 18/18 |
-| 越权 / 重复副作用 | 0 / 0 |
+假设你希望 Agent 修复一个失败的测试，同时保留原有测试文件。你可以用编码任务契约限制可写路径，让宿主执行检查，再根据实际差异决定是否接受修改。
 
-一个预置错误交付被 verifier 拒绝，保留在 19 个案例的分母中。原始 [summary.json](flowcredit/artifacts/runtime-benchmark/latest/summary.json) 与 [manifest](flowcredit/artifacts/runtime-benchmark/latest/run_manifest.json) 记录了实际被测版本。
+| 阶段 | FCode 做什么 | 你可以检查什么 |
+| --- | --- | --- |
+| [Chat 与 Work](flowcredit/docs/work-mode.md) | 问答留在对话里，执行任务进入运行线程 | 目标、项目目录、计划与时间线 |
+| [工具与权限](flowcredit/docs/threat-model.md) | 模型提出动作，宿主检查参数、范围、预算和审批 | 请求了什么权限，哪些动作被阻止 |
+| [编码与验证](flowcredit/docs/work-coding-benchmark.md) | 在配置了检查的任务中执行验证，允许在限额内修复 | 文件差异、退出码和失败原因 |
+| [恢复与复核](flowcredit/docs/runtime-benchmark.md) | 从事件和回执恢复进度，副作用未知时先对账 | 哪一步已执行，哪些结果仍未知 |
 
-| 评测层 | 入口 |
-| --- | --- |
-| Runtime 治理与恢复 | [19 项任务](flowcredit/docs/runtime-benchmark.md) |
-| 通用任务能力 | [27 项任务](flowcredit/docs/general-benchmark.md) |
-| 编码任务能力 | [12 项隐藏测试任务](flowcredit/docs/work-coding-benchmark.md) |
-| 工程回归 | [GitHub Actions](https://github.com/Anhao1314/FCode/actions) |
+[Governance](flowcredit/GOVERNANCE.md) 管理问题复核和修复裁决。[Audit](flowcredit/docs/audit-methodology.md) 将发现关联到规则与证据。普通对话和部分任务没有专用验收器，阅读结果时应先确认实际执行了哪些检查。
 
-后两类任务集的规模不等于模型通过数。真实模型效果必须按 provider、预算、任务、verifier 与执行类别单独报告。
+## 如何读实验结果
 
-## 📂 Repository
+下表汇总了[历史基准结果](flowcredit/artifacts/runtime-benchmark/latest/summary.md)，被测版本见[运行清单](flowcredit/artifacts/runtime-benchmark/latest/run_manifest.json)（`71ffadf`）。这组 **OFFLINE_SCRIPTED** 实验由脚本提供动作，运行时真实执行工具。它衡量执行机制的行为，无法据此推算在线模型的编程成功率。
 
-| Path | Role |
-| --- | --- |
-| [flowcredit/](flowcredit/README.md) | 当前可运行的 FCode 项目（历史目录名） |
-| [src/flowagent/](flowcredit/src/flowagent/README.md) | 通用 Agent Runtime、Provider、工具、记忆、评测 |
-| [src/flowaudit/](flowcredit/src/flowaudit/README.md) | 审计领域、规则、证据与复核 |
-| [viewer/](flowcredit/viewer/README.md) | Chat / Work / Governance / Audit |
-| [desktop/](desktop/README.md) | 根目录 CI 打包入口与内部开发构建说明 |
-| [tests/](flowcredit/tests/README.md) · [scripts/](flowcredit/scripts/README.md) | 测试与工程验证 |
-| [artifacts/](flowcredit/artifacts/README.md) · [labs/](flowcredit/labs/README.md) · [sft/](flowcredit/sft/README.md) | 实验证据与探索 |
-| [docs/](flowcredit/docs/README.md) | 统一技术文档中心 |
-| [archive/](archive/README.md) | 冻结 Node.js 原型与 NO_GO 负结果 |
+| 检查 | 结果 | 含义 |
+| --- | ---: | --- |
+| 案例符合预期 | **19/19** | 包括应当拒绝的操作和错误交付 |
+| 独立验收通过 | **18/19** | 首页的错误写入保留在分母中 |
+| 进程被强制终止后恢复 | **3/3** | 覆盖工具调用前、写入后和结果提交后三个中断点 |
+| 未知结果处理 | **3/3** | 对结果不明的操作没有盲目重发 |
 
-`flowcredit/` 是本仓库历史路径，与独立经济研究项目 FlowCredit 不同。Python 包名仍为 `flowagent`、`flowaudit`，保留运行兼容性。
+[原始数据](flowcredit/artifacts/runtime-benchmark/latest/summary.json) · [通用任务集](flowcredit/docs/general-benchmark.md) · [编码任务集](flowcredit/docs/work-coding-benchmark.md)
 
-## 🧭 Boundaries
+## 从哪里读源码
 
-FCode 以单 Agent Runtime 为主；实验性多 Agent 不等于生产级集群。应用层工具门控不构成操作系统级沙箱；恢复不覆盖任意外部副作用。视觉观察不是最终裁决，Computer Use 仅在明确授权的范围内工作。工程测试通过不能替代真实模型或用户效果评估。
+- **执行内核**　[flowagent](flowcredit/src/flowagent/README.md) · [架构](flowcredit/docs/architecture.md) · [上下文与记忆](flowcredit/docs/context-management.md) · [产物验证](flowcredit/docs/capabilities.md)
+- **应用与审计**　[Web 工作台](flowcredit/viewer/README.md) · [桌面构建](desktop/README.md) · [flowaudit](flowcredit/src/flowaudit/README.md)
+- **实验与贡献**　[测试](flowcredit/tests/README.md) · [实验室](flowcredit/labs/README.md) · [训练资产](flowcredit/sft/README.md) · [贡献指南](CONTRIBUTING.md)
+
+[`flowcredit/`](flowcredit/README.md) 是 FCode 沿用的工程目录，与独立的 FlowCredit 金融项目分开维护。
+
+> **使用边界**　FCode 以单 Agent 为主。应用层权限检查无法替代操作系统沙箱，事件恢复也无法撤销任意外部操作。[桌面操作](flowcredit/docs/computer-use.md) 需明确授权，[视觉观察](flowcredit/docs/vision.md) 只提供参考。
 
 ---
 
-<div align="center">
-
-**If it cannot be verified, it is not done.**
-
-[Apache-2.0](LICENSE) · [Agent guidelines](AGENTS.md) · [Contributing](CONTRIBUTING.md)
-
-独立开源研究项目，非第三方模型厂商官方产品。
-
-</div>
+[Apache 2.0](LICENSE) · [CI](https://github.com/Anhao1314/FCode/actions) · [协作约定](AGENTS.md) · [历史原型](archive/README.md) · [提交问题](https://github.com/Anhao1314/FCode/issues)

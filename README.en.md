@@ -1,113 +1,111 @@
-<div align="center">
+<p align="center">
+  <img src=".github/assets/fcode.svg" width="100%" alt="FCode · Local-first agent runtime. Two writes to answer.txt, only one passes verification." />
+</p>
 
-# FCode
+<p align="center">
+  <strong>Run an agent locally. Control what it can change. Verify the result.</strong>
+</p>
 
-**Evidence-Native Agent Runtime**
+<p align="center">
+  <a href="README.md">中文</a> · <a href="#quick-start">Quick start</a> · <a href="flowcredit/docs/showcase/README.md">Screenshots</a> · <a href="flowcredit/docs/README.md">Docs</a>
+</p>
 
-Intelligence proposes. Evidence decides.
+## Two writes, one accepted result
 
-[中文](README.md) · [Quick start](#quick-start) · [Documentation](flowcredit/docs/README.md) · [Evidence](flowcredit/artifacts/README.md)
+The task was to write `release=verified` to `answer.txt`. Both offline runs ended with `succeeded`. An independent verifier opened each file to check its contents.
 
-</div>
-
----
-
-## 🎯 Why FCode?
-
-A model saying a task is done does not establish that the work is done.
-
-FCode is a local-first agent runtime for turning model proposals into governed, recoverable and inspectable actions. It connects task contracts, permissions, budgets, tool execution, verification and recovery. Originally developed around defect-fix acceptance (FixAccept), it now includes general execution, Work, Governance and Audit surfaces. Finance is a reference domain, not the identity of the runtime.
-
-## 🧠 Architecture
-
-```text
-User goal
-   ├─ Chat → Answer + receipt
-   └─ Work → Model proposal
-                  ↓
-         Host gates: schema / scope / permission / budget / approval
-                  ↓
-              Tool execution
-                  ↓
-         Artifact checks / independent verifier
-                  ├─ PASS → result + evidence
-                  └─ FAIL → bounded repair / honest stop
-```
-
-The model proposes; the host gates, executes and verifies; people retain decision authority. Typed capabilities advance through artifact checks and bounded repair. Not every Chat answer or Work task has an independent domain verifier.
-
-## ⚙️ Capabilities
-
-| Area | Documentation |
+| File diff | Verifier |
 | --- | --- |
-| Chat and Work | [Work mode](flowcredit/docs/work-mode.md) |
-| Coding contracts and repair | [Coding benchmark](flowcredit/docs/work-coding-benchmark.md) |
-| Context and memory | [Context management](flowcredit/docs/context-management.md) |
-| Typed capability execution | [Capability runtime](flowcredit/docs/capabilities.md) |
-| Governance and audit | [Audit methodology](flowcredit/docs/audit-methodology.md) |
-| Optional computer and vision tools | [Computer Use](flowcredit/docs/computer-use.md) · [Vision](flowcredit/docs/vision.md) |
-| Providers | [OpenAI-compatible API](flowcredit/docs/openai-compat.md) · [Kimi](flowcredit/docs/kimi.md) · [DeepSeek](flowcredit/docs/deepseek.md) |
+| [`release=verified`](flowcredit/artifacts/runtime-benchmark/latest/tasks/single-file-modify/workspace.diff) | ✅ [Pass](flowcredit/artifacts/runtime-benchmark/latest/tasks/single-file-modify/verifier.json) |
+| [`release=wrong`](flowcredit/artifacts/runtime-benchmark/latest/tasks/model-success-verifier-reject/workspace.diff) | ❌ [Fail](flowcredit/artifacts/runtime-benchmark/latest/tasks/model-success-verifier-reject/verifier.json) |
 
-[Actual interface screenshots](flowcredit/docs/showcase/README.md) · [Capability map](flowcredit/docs/capability-map.md)
+**A receipt proves a write happened. The acceptance criteria tell you whether it was the right write.** The second case deliberately supplies a wrong answer to test whether the verifier catches it after the agent claims success.
 
-<a id="quick-start"></a>
-## 🚀 Quick start
+## Quick start
 
-Python 3.11+. The offline demo uses only the standard library, with no API key.
+Use Python 3.11+ on macOS or Linux. After cloning, these examples run offline with the standard library alone. No API key is required.
 
 ```bash
 git clone https://github.com/Anhao1314/FCode.git
 cd FCode/flowcredit
-python3 demo.py all
-python3 viewer/server.py --repo . --port 8642
+python3 demo.py crash --fast
 ```
 
-Open [the local Work console](http://127.0.0.1:8642/). To audit the bundled fixture:
+The demo interrupts a task and resumes it from recorded events. Look for **`NO REPEAT`**, then check the call sequence and the trace integrity result at the end.
+
+<details>
+<summary><strong>Reproduce the two writes</strong></summary>
+
+Run this in the same directory. Each invocation uses a new temporary directory to preserve earlier results.
+
+```bash
+out="$(mktemp -d)"
+PYTHONPATH=src python3 -m flowagent.benchmark --output "$out" \
+  --task single-file-modify --task model-success-verifier-reject
+cat "$out/summary.md"
+```
+
+Both rows show `succeeded` under `Runtime`. The `Verifier` column reads `True` and `False`. Both rows show `True` under `Expected verdict` because the second rejection was intentional.
+
+</details>
+
+<details>
+<summary><strong>Open the console or audit a sample project</strong></summary>
+
+Start the server from `flowcredit/`. Pick a free port if 8765 is in use.
+
+```bash
+python3 viewer/server.py --repo . --port 8765
+```
+
+Open [Work](http://127.0.0.1:8765/) or [Audit](http://127.0.0.1:8765/#/audit). Some screens still use the former name FixAccept. Press Ctrl+C to stop the server.
+
+You can also audit the bundled sample from the command line.
 
 ```bash
 python3 audit.py audit fixtures/demo-target
 ```
 
-Audit lives at `#/audit`. Authorized artifact review supports `--adapter rea`; see [REA](flowcredit/docs/integration-rea.md). Desktop packaging, online providers and optional browser/vision tools have separate requirements and authorization.
+For authorized artifacts, see the [REA adapter](flowcredit/docs/integration-rea.md) (`--adapter rea`). To connect a model, see [provider configuration](flowcredit/docs/openai-compat.md), [DeepSeek](flowcredit/docs/deepseek.md) or [Kimi](flowcredit/docs/kimi.md).
 
-## 🔬 Evidence & evaluation
+</details>
 
-Historical archived Runtime benchmark (**OFFLINE_SCRIPTED**, not live-model performance or a new rerun):
+## How a task runs
 
-| Metric | Recorded result |
-| --- | ---: |
-| Expected case outcomes | 19/19 |
-| Independent verifier | 18/19 |
-| SIGKILL recovery | 3/3 |
-| Unknown-outcome handling | 3/3 |
-| Replay equivalence on non-tampered cases | 18/18 |
-| Unauthorized / duplicate side effects | 0 / 0 |
+Suppose you want an agent to fix a failing test while leaving the tests untouched. A coding contract can restrict writable paths. The host runs the configured checks, and you can review the diff before accepting the change.
 
-The intentionally incorrect delivery stays in the verifier denominator. See the [original summary](flowcredit/artifacts/runtime-benchmark/latest/summary.json) and [manifest](flowcredit/artifacts/runtime-benchmark/latest/run_manifest.json) for the tested commit.
+| Stage | What FCode does | What you can inspect |
+| --- | --- | --- |
+| [Chat and Work](flowcredit/docs/work-mode.md) | Keeps questions in chat and tracks execution in a run | Goal, project directory, plan and timeline |
+| [Tools and permissions](flowcredit/docs/threat-model.md) | Checks proposed arguments, scope, budget and approvals | Requested permissions and blocked actions |
+| [Coding and verification](flowcredit/docs/work-coding-benchmark.md) | Runs configured checks and limits repair attempts | File changes, exit codes and failure reasons |
+| [Recovery](flowcredit/docs/runtime-benchmark.md) | Rebuilds progress from events and reconciles uncertain outcomes | Which actions ran and which outcomes remain unknown |
 
-The [runtime benchmark](flowcredit/docs/runtime-benchmark.md) (19 tasks), [general benchmark](flowcredit/docs/general-benchmark.md) (27 tasks) and [coding benchmark](flowcredit/docs/work-coding-benchmark.md) (12 tasks) have distinct purposes and denominators. Task counts are not pass counts. Live-model results require a separate measured run. [CI](https://github.com/Anhao1314/FCode/actions) records engineering regression results.
+[Governance](flowcredit/GOVERNANCE.md) covers review and repair decisions. [Audit](flowcredit/docs/audit-methodology.md) connects findings to rules and supporting evidence. Chat and some tasks have no dedicated verifier. Check which tests actually ran before interpreting a result.
 
-## 📂 Repository
+## Reading the benchmark
 
-| Path | Role |
-| --- | --- |
-| [flowcredit/](flowcredit/README.md) | Runnable FCode project; legacy directory name |
-| [flowagent](flowcredit/src/flowagent/README.md) · [flowaudit](flowcredit/src/flowaudit/README.md) | Runtime and audit domain |
-| [viewer](flowcredit/viewer/README.md) · [desktop](desktop/README.md) | Console and packaging |
-| [tests](flowcredit/tests/README.md) · [scripts](flowcredit/scripts/README.md) | Verification and maintenance |
-| [artifacts](flowcredit/artifacts/README.md) · [labs](flowcredit/labs/README.md) · [sft](flowcredit/sft/README.md) | Evidence and experiments |
-| [docs](flowcredit/docs/README.md) · [archive](archive/README.md) | Documentation and frozen Node.js prototype |
+These figures come from the [archived benchmark](flowcredit/artifacts/runtime-benchmark/latest/summary.md). See the [manifest](flowcredit/artifacts/runtime-benchmark/latest/run_manifest.json) (`71ffadf`). In **OFFLINE_SCRIPTED** runs, a script proposes actions and the runtime executes tools. The results measure runtime behavior. Live-model coding performance requires a separate evaluation.
 
-The legacy `flowcredit/` directory is unrelated to the separate economic-research repository. The Python package identifiers `flowagent` and `flowaudit` remain unchanged for compatibility.
+| Check | Result | Interpretation |
+| --- | ---: | --- |
+| Cases behaving as expected | **19/19** | Includes required denials and the rejected delivery |
+| Independent verifier passes | **18/19** | The wrong write above stays in the denominator |
+| Recovery after SIGKILL | **3/3** | Interruptions before dispatch, after a write and after result commit |
+| Handling of unknown outcomes | **3/3** | No blind retries of uncertain operations |
 
-## 🧭 Boundaries
+[Raw metrics](flowcredit/artifacts/runtime-benchmark/latest/summary.json) · [General tasks](flowcredit/docs/general-benchmark.md) · [Coding tasks](flowcredit/docs/work-coding-benchmark.md)
 
-The core is primarily a single-agent runtime, not a production multi-agent fleet. Application-level gates are not OS-level isolation; recovery does not undo arbitrary external effects. Vision is advisory, computer control requires explicit consent, and engineering regression tests are not proof of model quality or user benefit.
+## Explore the code
+
+- **Runtime**　[flowagent](flowcredit/src/flowagent/README.md) · [Architecture](flowcredit/docs/architecture.md) · [Context and memory](flowcredit/docs/context-management.md) · [Artifact checks](flowcredit/docs/capabilities.md)
+- **Application**　[Web console](flowcredit/viewer/README.md) · [Desktop builds](desktop/README.md) · [flowaudit](flowcredit/src/flowaudit/README.md)
+- **Research**　[Tests](flowcredit/tests/README.md) · [Labs](flowcredit/labs/README.md) · [Training assets](flowcredit/sft/README.md) · [Contributing](CONTRIBUTING.md)
+
+[`flowcredit/`](flowcredit/README.md) is the historical directory name for FCode. The FlowCredit finance project is maintained separately.
+
+> **Scope**　FCode primarily runs a single agent. Application permissions do not provide OS isolation, and recovery cannot undo arbitrary external effects. [Computer use](flowcredit/docs/computer-use.md) requires explicit consent. [Vision](flowcredit/docs/vision.md) provides observations for review.
 
 ---
 
-**If it cannot be verified, it is not done.**
-
-[Apache-2.0](LICENSE) · [Agent guidelines](AGENTS.md) · [Contributing](CONTRIBUTING.md)
-
-Independent open-source research, not an official model-provider product.
+[Apache 2.0](LICENSE) · [CI](https://github.com/Anhao1314/FCode/actions) · [Agent guidelines](AGENTS.md) · [Archived prototype](archive/README.md) · [Report an issue](https://github.com/Anhao1314/FCode/issues)

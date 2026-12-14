@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="386" viewBox="0 0 1280 386" role="img" aria-labelledby="title desc">
+  <title id="title">FCode · Local-first agent runtime</title>
+  <desc id="desc">Two writes to answer.txt, checked against the same expected release marker. Only release=verified passes.</desc>
+  <style>
+    .base {fill:#faf6ef}
+    .ink {fill:#242a29}
+    .muted {fill:#645f59}
+    .wire {stroke:#c3532f}
+    .mark {stroke:#272c2b}
+    .ticket {fill:#fffdf9;stroke:#d7cdbe}
+    .pass {fill:#147454}
+    .fail {fill:#bc4327}
+    .line {stroke:#d5c7b7}
+    .shadow {fill:#6c381e;opacity:.08}
+    text {font-family:Helvetica,Arial,sans-serif}
+    .mono {font-family:Menlo,Consolas,'Liberation Mono',monospace}
+    @media (prefers-color-scheme:dark) {
+      .base {fill:#212223}
+      .ink {fill:#fff7e9}
+      .muted {fill:#e0d4c4}
+      .wire {stroke:#ff986b}
+      .mark {stroke:#fff7e9}
+      .ticket {fill:#2e3031;stroke:#62564c}
+      .pass {fill:#63dfb4}
+      .fail {fill:#ff9877}
+      .line {stroke:#75675c}
+      .shadow {fill:#000;opacity:.25}
+    }
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="1280" height="386" rx="26"/></clipPath>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.3" fill="#ba8561" opacity=".38"/>
+    </pattern>
+    <path id="wave" d="M350 443 C619 440 546 9 797 39 S1060 474 1350 204"/>
+    <g id="ribbon">
+      <use xlink:href="#wave"/><use xlink:href="#wave" transform="translate(8 4)"/>
+      <use xlink:href="#wave" transform="translate(16 8)"/><use xlink:href="#wave" transform="translate(24 12)"/>
+      <use xlink:href="#wave" transform="translate(32 16)"/><use xlink:href="#wave" transform="translate(40 20)"/>
+    </g>
+    <path id="paper" d="M0 15Q0 0 15 0H393Q408 0 408 15V258l-12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9 -12 -9 -12 9Z"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect class="base" width="1280" height="386"/>
+    <path fill="url(#grid)" d="M556 0h724v386H556z"/>
+    <g class="wire" opacity=".78" stroke-width="1.9" fill="none">
+      <use xlink:href="#ribbon"/>
+      <use xlink:href="#ribbon" transform="translate(48 24)"/>
+      <use xlink:href="#ribbon" transform="translate(96 48)"/>
+      <use xlink:href="#ribbon" transform="translate(144 72)"/>
+      <use xlink:href="#ribbon" transform="translate(192 96)"/>
+    </g>
+    <g transform="translate(54 90) scale(2.05)" fill="none" class="mark" stroke-width="4" stroke-linecap="round">
+      <path d="M12 42V18a6 6 0 0 1 6-6h28a6 6 0 0 1 6 6v24M52 52h-7M36 52H24M17 52h-5"/>
+      <path d="M27 41V22h13M27 31h9" stroke-width="5"/>
+      <circle cx="42" cy="52" r="3.7" stroke="none" class="pass"/>
+    </g>
+    <text x="200" y="199" font-size="120" font-weight="700" letter-spacing="-6" class="ink">FCode</text>
+    <text x="78" y="270" font-size="37" letter-spacing="-.8" class="muted">Local-first agent runtime</text>
+    <g transform="translate(779 57) rotate(5 204 129)">
+      <use xlink:href="#paper" transform="translate(5 12)" class="shadow"/>
+      <use xlink:href="#paper" class="ticket" stroke-width="2"/>
+      <g transform="translate(30 27)" class="mark" stroke-width="2.6" stroke-linejoin="round" fill="none">
+        <path d="M1 1h15l8 8v21H1zM15 1v10h9M7 17h11M7 23h7"/>
+      </g>
+      <text x="71" y="52" font-size="28" class="mono ink" font-weight="bold">answer.txt</text>
+      <path class="line" stroke-width="2" stroke-dasharray="7 6" d="M29 80H379"/>
+      <g font-size="28" class="ink">
+        <text x="30" y="137" class="mono">release=<tspan class="pass" font-weight="bold">verified</tspan></text>
+        <text x="30" y="201" class="mono">release=<tspan class="fail" font-weight="bold">wrong</tspan></text>
+      </g>
+      <circle cx="356" cy="127" r="19" class="pass"/>
+      <circle cx="356" cy="191" r="19" class="fail"/>
+      <path class="base" fill-rule="evenodd" d="M344 127l3-3 6 6 11-12 4 3-15 16zM346 184l3-3 7 7 7-7 3 3-7 7 7 7-3 3-7-7-7 7-3-3 7-7z"/>
+    </g>
+  </g>
+</svg>
