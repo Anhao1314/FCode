@@ -5,9 +5,11 @@ import { test, expect } from "@playwright/test";
 
 async function newChat(page) {
   await page.goto("/");
+  // boot 的 newChat() 会把视图打回首页；早于 boot 的点击会被它覆盖。
+  await page.waitForSelector('body[data-booted="1"]', { state: "attached" });
   // 新对话落在 chat 语境的空态舞台(mode 仍是 empty);发出首条消息后才进 chat 视图
   await page.getByRole("button", { name: "新对话" }).first().click();
-  await expect(page.locator("#composer-ta")).toHaveAttribute("placeholder", "给 FixAccept 发消息…");
+  await expect(page.locator("#composer-ta")).toHaveAttribute("placeholder", "给 FCode 发消息…");
 }
 
 test("写入审批:卡片含 diff 与动词化标题,允许后运行继续", async ({ page }) => {
@@ -46,6 +48,26 @@ test("拒绝审批:不执行写入,流程给出显式结果", async ({ page }) =
   // 工具卡进入失败态,线程里不再有等待中的审批
   await expect(page.locator(".chat-tool").first()).toContainText(/失败|已拒绝/, { timeout: 20_000 });
   await expect(page.locator(".chat-tool-approval")).toHaveCount(0);
+});
+
+test("对话模型菜单:当前模型可见,管理配置入口可达", async ({ page }) => {
+  const runtimeErrors = [];
+  page.on("pageerror", error => runtimeErrors.push(error.message));
+  await newChat(page);
+
+  await page.locator("#model-btn").click();
+  const menu = page.locator("#chat-model-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator(".chat-model-card")).toBeVisible();
+  await expect(menu.locator("[data-chatmodel-effort-toggle]")).toHaveCount(0);
+  await expect(menu.locator('[data-chatmodel-pick="mock"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(menu.getByText("当前", { exact: true })).toBeVisible();
+
+  await menu.locator("[data-chatmodel-settings]").click();
+  await expect(page.locator("#settings-page")).toBeVisible();
+  await expect(page.locator("#set-model")).toBeVisible();
+  await expect(page.locator("#settings-page")).toContainText("全局模型目录");
+  expect(runtimeErrors).toEqual([]);
 });
 
 test("历史对话:权限菜单可键盘切换,下一条消息携带新档位", async ({ page }) => {

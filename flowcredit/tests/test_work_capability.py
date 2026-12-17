@@ -373,8 +373,22 @@ class ConsoleRunDriverCapabilityTests(unittest.TestCase):
             self.assertIsNotNone(driver.capability_result)
             self.assertEqual(driver.capability_result.stage, "delivery")
             self.assertEqual(driver.capability_quality["status"], "pass")
+            # The chat thread must receive a real answer and artifact list,
+            # not the generic "task completed" fallback.
+            self.assertIn("已生成 `index.html`", final.result["answer"])
+            paths = [item["path"] for item in final.result["results"]]
+            self.assertIn("index.html", paths)
+            self.assertIn("FCODE_RESULT.md", paths)
+            self.assertEqual(final.result["quality"]["status"], "pass")
+            self.assertNotIn("frames", final.result["quality"])
             events = stack.harness.store.events(final.id)
-            self.assertTrue(any(event["type"] == "capability_succeeded" for event in events))
+            capability = next(
+                event for event in events if event["type"] == "capability_succeeded"
+            )
+            self.assertEqual(
+                [item["path"] for item in capability["payload"]["detail"]["results"]],
+                paths,
+            )
             self.assertEqual(events[-1]["type"], "task_succeeded")
 
 

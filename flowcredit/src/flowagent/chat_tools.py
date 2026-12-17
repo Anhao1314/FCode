@@ -26,7 +26,8 @@ from urllib.parse import urlsplit
 from .core.contracts import AgentError
 from .providers.tool_schema import to_openai_tools
 from .runtime.budget import Budget
-from .runtime.permissions import Permissions
+from .runtime.permissions import Permissions, approval_match_key
+from .runtime.tool_outcome import TOOL_OUTCOME_UNKNOWN, classify as classify_outcome
 from .tools.general.commands import CommandPolicy
 from .tools.general.fetch import UrlFetcher
 from .tools.general.sandbox import WorkspaceSandbox
@@ -35,6 +36,7 @@ from .tools.registry import ToolRegistry
 
 __all__ = [
     "CHAT_TOOL_NAMES",
+    "approval_required",
     "remember_key",
     "run_command_verdict",
     "fetch_url_info",
@@ -46,13 +48,17 @@ __all__ = [
     "execute_chat_tool",
 ]
 
-#: 只读工具：任何档位直接执行。
+#: 只读工具：任何档位直接执行。**只读**指不改变本工作区的字节，不是
+#: "没有副作用"：它们读的是宿主自己的数据。browser_inspect 不在此列——它
+#: 打开的是另一个服务，内容会进模型上下文（见 NETWORK_TOOLS）。
 READ_TOOLS = ("ls_workspace", "search_codebase", "read_file",
-              "grep_workspace", "find_files", "git_status", "browser_inspect")
+              "grep_workspace", "find_files", "git_status")
 #: 写工具：需要逐调用审批（APPROVAL_TOOLS 与 run 侧同集）。
-WRITE_TOOLS = ("write_file", "edit_file", "run_command", "terminal")
-#: 网络读取：逐调用审批（按域记住）。
-NETWORK_TOOLS = ("fetch_url",)
+#: job_control 与 terminal 成对：能启动后台任务就要能查看和停止它。
+WRITE_TOOLS = ("write_file", "edit_file", "run_command", "terminal", "job_control")
+#: 网络读取：逐调用审批（按 origin / 域名记住）。浏览一个环回预览与抓一个
+#: URL 同类：读取另一个服务的数据并把它交给模型，宿主必须知道。
+NETWORK_TOOLS = ("fetch_url", "browser_inspect")
 #: Phase 1 名字保留：旧调用点用它表示"注册表允许的全部工具"。
 CHAT_TOOL_NAMES = READ_TOOLS + WRITE_TOOLS + NETWORK_TOOLS
 #: 与 run 侧同口径的审批集（fetch_url 单独按域处理）。
@@ -112,22 +118,53 @@ def run_command_verdict(ctx, parsed: dict[str, Any]) -> dict[str, Any]:
 
 
 def fetch_url_info(parsed: dict[str, Any]) -> dict[str, Any]:
-    """fetch_url 的审批信息：URL、域名。"""
+    """网络读取的审批信息：URL、域名与（有则）端口。"""
     url = str(parsed.get("url") or "")
-    host = urlsplit(url).hostname or ""
-    return {"url": url, "host": host}
+    split = urlsplit(url)
+    info: dict[str, Any] = {"url": url, "host": split.hostname or ""}
+    try:
+        if split.port:
+            info["port"] = split.port
+    except ValueError:
+        info["port"] = None
+    return info
 
 
-def remember_key(name: str, parsed: dict[str, Any]) -> str:
-    """「允许并不再询问」的粒度：run_command 按精确 argv，fetch_url 按域名，
-    其余按工具名。防止"批准一条命令 = 本回合任意命令放行"。"""
-    if name == "run_command":
-        args = json.dumps([str(a) for a in parsed.get("args") or []], ensure_ascii=False)
-        return f"run_command:{parsed.get('command')}:{args}"
-    if name == "fetch_url":
-        host = urlsplit(str(parsed.get("url") or "")).hostname or ""
-        return f"fetch_url:{host}"
-    return name
+def remember_key(name: str, parsed: dict[str, Any], workspace: str = "") -> str:
+    """「允许并不再询问」的粒度——与运行侧同一个函数（runtime.permissions。
+    approval_match_key）：run_command 覆盖全部参数并绑定工作区，fetch_url 按域名，
+    写文件按路径，浏览器动作按动作+目标；terminal 等高风险工具永不记忆（返回空串）。
+
+    旧实现把 terminal 按工具名记：对第一条 shell 命令点"不再询问"之后，本回合
+    任意后续 shell 命令都不再审批。
+    """
+    return approval_match_key(name, parsed, workspace=workspace)
+
+
+def approval_required(
+    *,
+    name: str,
+    match_key: str,
+    remembered: set[str] | frozenset[str],
+    approval_mode: str,
+    readonly_command: bool = False,
+) -> bool:
+    """这一个调用是否需要操作员决策——对话侧的唯一判定。
+
+    规则只有一条：``off`` 不审（门控与预算仍生效）；``all`` 全审；其余档位审
+    写工具与网络读取；可证只读的 ``run_command`` 在非 ``all`` 档免审；
+    已记住的键（见 :func:`remember_key`）不再问。抽成纯函数是为了让这条
+    判定可以被直接测试，而不是在流里再写一份。
+    """
+    if approval_mode == "off":
+        return False
+    if match_key and match_key in remembered:
+        return False
+    if approval_mode == "all":
+        return True
+    if name in APPROVAL_TOOLS or name in NETWORK_TOOLS:
+        return not (name == "run_command" and readonly_command)
+    return False
 
 
 def approval_preview(ctx, name: str, parsed: dict[str, Any]) -> dict[str, Any]:
@@ -163,7 +200,7 @@ def approval_preview(ctx, name: str, parsed: dict[str, Any]) -> dict[str, Any]:
             return info
         if name == "run_command":
             return run_command_verdict(ctx, parsed)
-        if name == "fetch_url":
+        if name in ("fetch_url", "browser_inspect"):
             return fetch_url_info(parsed)
     except Exception as error:  # noqa: BLE001 — 预览失败也要让操作员看到原因
         return {"preview_error": getattr(error, "message", str(error))}
@@ -176,6 +213,7 @@ def execute_chat_tool(
     budget: Budget,
     name: str,
     arguments: str | dict[str, Any],
+    tool_call_id: str = "",
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """门 → 扣 read 预算 → 执行。
 
@@ -193,11 +231,19 @@ def execute_chat_tool(
         return None, {"code": decision.code or "TOOL_DENIED",
                       "message": decision.reason or "tool call refused by the host gate"}
     try:
-        budget.charge_read()
+        budget.charge_read(tool_call_id=tool_call_id, source="chat-tool")
     except AgentError as error:
         return None, {"code": error.code, "message": error.message}
     try:
         observation = registry.execute(name, parsed)
     except AgentError as error:
-        return None, {"code": error.code, "message": error.message}
+        # The dispatch happened and the handler could not prove its effect
+        # either way. Flattening this to {code, message} is what used to let
+        # the model re-propose the same call; the marker travels with the
+        # error so the loop can apply ``runtime.tool_outcome``.
+        unknown = classify_outcome(name, error)
+        flat = {"code": error.code, "message": error.message}
+        if unknown is not None:
+            flat.update(unknown.chain_detail())
+        return None, flat
     return observation.to_dict(), None

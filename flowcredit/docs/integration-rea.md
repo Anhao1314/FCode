@@ -201,6 +201,13 @@ any · all · not · field
 | `RULE-VIBE05-001` | VIBE-05 | 注释中的 AI 对话残留 | 只扫注释不扫字符串；宿主重读 `ai_residue` |
 | `RULE-VIBE05-002` | VIBE-05 | 跨文件重复函数体（复制粘贴分叉） | 宿主重读 `duplicate_functions`（body hash 跨文件一致，≥6 行） |
 | `RULE-VIBE05-003` | VIBE-05 | 生产源码中的占位实现桩 | 宿主重读 `placeholder_stubs`（pass/…/NotImplementedError） |
+| `RULE-VIBE01-004` | VIBE-01 | 非 Python 函数复杂度超阈值 | 可选 `lizard` 事实；宿主重读 `lizard.complex_functions` |
+| `RULE-VIBE01-005` | VIBE-01 | 非 Python god function 超长 | 可选 `lizard` 事实；宿主重读 `lizard.god_functions` |
+| `RULE-VIBE05-004` | VIBE-05 | 跨文件重复代码块（token clone） | 可选 `jscpd` 事实；宿主重读 `jscpd.clones` |
+
+可选外部质量工具（`--quality-tools` / `FCODE_QUALITY_TOOLS=1`）只产事实，
+不直接产 finding；工具缺失时规则覆盖为 `not_applicable`。详见
+[`quality-tools.md`](quality-tools.md)。
 
 负对照是**同一批事实的清理投影**（`control-facts.json`），不是第二个真实
 目标；报告会把这一点写进 `uncovered_surfaces`/notes。P1 会增加真实干净
@@ -347,18 +354,25 @@ npm install -g @evomap/evolver
 `verify-bundle --evidence <dir>` 除了 PoC 记录，还会校验每个 REA Evidence
 文件的 SHA-256 与 `evidence_id`，以及 facts/control 文件的 SHA-256。
 
-审计台(工作台侧栏「审计台」,即 `#/audit` surface)展示 `target.artifact_sha256`、`toolchain.rea`、
+审计台(侧栏「审计台」,即 `#/audit` surface)展示 `target.artifact_sha256`、`toolchain.rea`、
 `rea_evidence_refs`、facts 摘要与 `uncovered_surfaces`。`/api/audit/rea/`
 只读取 bundle 引用过的文件，未引用的文件与路径穿越一律 404。
 
 ## 6.1 MCP 接入
 
-REA 原生 MCP 工具大量使用嵌套 object / union，FixAccept 的
-`params_from_schema` 会拒绝这些 schema；因此提供一个**扁平 schema 的 wrapper**：
+REA 原生 MCP 工具大量使用嵌套 object / union；历史版本的
+`params_from_schema` 会拒绝这些 schema，因此当初提供了一个**扁平 schema
+的 wrapper**：
 
 ```text
 flowcredit/scripts/rea_mcp.py        → flowaudit.rea.mcp
 ```
+
+> **2026-12 更新**：嵌套 object、对象数组、union 与本地 `$ref` 现在原生
+> 支持（参数携带提供方原样的 `inputSchema`，由标准库校验器在网关执行，
+> 见 `docs/general-capabilities.md` §4）。这个 wrapper 继续有效、也继续是
+> REA 接入的推荐形态——四个动作收敛成四个意图明确的路径参数，比放开通用
+> schema 更好审计——但不再是因为「桥不支持嵌套」才存在。
 
 只暴露四个工具，每个只有一个 `path: string`：
 

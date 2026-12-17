@@ -1,0 +1,110 @@
+/* Chat and Governance use one event stream. Keep activity subordinate to the
+   answer and keep manual approvals in the normal document flow. */
+#app .fc-live-line {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  color: var(--text-3); font: 12px/20px var(--font-ui);
+}
+#app .fc-live-line:empty { display: none; }
+.fc-clock, .fc-duration, .fc-count { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-3); }
+.fc-duration { margin-left: auto; }
+#app .fc-chain, #app .fc-steps, #app .fc-previous, #app .chat-tool { min-width: 0; max-width: 100%; }
+#app :is(.fc-chain, .chat-tool-detail, .fc-previous, .chat-reasoning) > summary {
+  display: flex; align-items: center; min-width: 0; gap: 8px; min-height: 32px;
+  cursor: pointer; list-style: none; font: 13px/20px var(--font-ui); color: var(--text-2);
+}
+#app :is(.fc-chain, .chat-tool-detail, .fc-previous, .chat-reasoning) > summary::-webkit-details-marker { display: none; }
+#app :is(.fc-chain, .chat-tool-detail, .fc-previous, .chat-reasoning) > summary::after {
+  content: ""; display: inline-block; width: 5px; height: 5px; flex: none;
+  border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg);
+  opacity: .7; transition: transform .15s; margin: 0 4px 0 2px;
+}
+#app :is(.fc-chain, .chat-tool-detail, .fc-previous, .chat-reasoning)[open] > summary::after { transform: rotate(45deg); }
+#app :is(.fc-chain, .chat-tool-detail, .fc-previous, .chat-reasoning) > summary:hover { color: var(--text-1); }
+#app .fc-chain-icon, #app .chat-reasoning-indicator {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 1.5px solid currentColor; box-sizing: border-box;
+}
+#app .fc-chain-icon { box-shadow: inset 0 0 0 2px var(--panel); background: currentColor; }
+#app .chat-reasoning[data-active] .chat-reasoning-indicator,
+#app .chat-tool.running .chat-tool-dot {
+  border: 2px solid var(--line-strong); border-top-color: var(--accent);
+  animation: fc-rotate .8s linear infinite; background: transparent;
+}
+#app .chat-reasoning[data-active] summary { color: var(--accent); }
+#main:is([data-view="chat"], [data-view="gov"]) .chat-reasoning { margin: 0; padding: 0; }
+#main:is([data-view="chat"], [data-view="gov"]) .chat-reasoning > pre {
+  margin: 4px 0 10px 5px; background: none; border: 0; border-left: 2px solid var(--line);
+  border-radius: 0; padding: 0 12px; max-height: 11em; white-space: pre-wrap;
+  font: 13px/1.75 var(--font-ui); color: var(--text-2); overflow-wrap: anywhere;
+}
+#app .fc-steps {
+  display: flex; flex-direction: column; gap: 4px; margin: 3px 0 8px 5px;
+  padding-left: 16px; border-left: 1px solid var(--line);
+}
+#main:is([data-view="chat"], [data-view="gov"]) .fc-steps > .chat-md { color: var(--text-2); font-size: 14px; line-height: 1.65; }
+#app .fc-steps .chat-tool { padding: 0; margin: 0; background: none; border: 0; }
+#app .fc-steps .chat-tool-detail { padding: 0; margin: 0; }
+#app .fc-steps .chat-tool:not(:last-child)::after { display: none; }
+#app .fc-steps .chat-tool-approval { margin: 6px 0; }
+#app .fc-steps .chat-tool-approval pre { max-width: 100%; margin-left: 0; overflow-wrap: anywhere; }
+#app .fc-tool-metric { flex: none; font: 12px/20px var(--font-mono); color: var(--text-2); }
+#app .fc-steps .chat-tool.ok .chat-tool-state { color: var(--text-2); }
+#app .chat-msg-row + .fc-live-line { padding-left: var(--chat-answer-indent, 0); }
+#app .fc-live-line .chat-activity { margin-top: 4px; }
+#app .fc-live-line .fc-clock { color: var(--text-2); }
+#app .fc-steps .chat-tool-dot { margin: 0 2px; width: 8px; height: 8px; }
+#app .fc-steps .chat-tool-name { font: 500 13px/20px var(--font-ui); color: var(--text-1); overflow-wrap: anywhere; }
+#app .fc-steps .chat-tool-args {
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--text-2); font: 12px/20px var(--font-mono);
+}
+#app .fc-steps .chat-tool-state { font: 12px/20px var(--font-ui); }
+#app .fc-steps .chat-tool.error .chat-tool-state,
+#app .fc-steps .chat-tool.ok [data-command-failed] .chat-tool-state { color: var(--bad); }
+#app .fc-steps .chat-tool.unknown .chat-tool-state,
+#app .fc-steps .chat-tool.awaiting .chat-tool-state { color: var(--warn); }
+#app .fc-tool-body { padding: 10px 12px; border-radius: 10px; background: var(--inset); overflow-wrap: anywhere; }
+#app .fc-tool-body pre { margin: 6px 0; padding: 0; max-height: 240px; overflow: auto; background: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+#app .fc-tool-note { font: 12px/19px var(--font-mono); color: var(--text-3); margin: 0 0 4px 20px; overflow-wrap: anywhere; }
+#app .fc-chain[data-approval] > summary { color: var(--warn); }
+#app .fc-files-head { font-size: 12px; color: var(--text-2); margin: 6px 0; font-weight: 500; }
+#app .fc-file, #app .run-card.mirror .run-card-artifact {
+  display: flex; align-items: center; gap: 12px; margin-top: 6px;
+  padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+}
+#app .fc-file > div, #app .run-card-artifact .path { min-width: 0; flex: 1; overflow-wrap: anywhere; color: var(--text-1); font: 13px/21px var(--font-ui); }
+#app .fc-file small { display: block; font-size: 12px; color: var(--text-3); }
+#app .fc-file-mark {
+  display: inline-grid; place-items: center; flex: none; min-width: 34px; height: 38px; padding: 0 5px;
+  color: var(--accent); border: 1px solid var(--line-soft); background: var(--inset);
+  border-radius: 5px 10px 5px 5px; font: 600 10px/1 var(--font-mono);
+}
+#app .fc-file .chat-act, #app .run-card-artifact .chat-act { opacity: 1; flex: none; }
+#app .fc-previous { margin: 2px 0; font-size: 12px; color: var(--text-2); }
+#app .fc-previous .run-card-rows { max-height: 18rem; overflow: auto; }
+#app .run-card-process .run-card-row { min-width: 0; overflow-wrap: anywhere; }
+#app .run-card-process .run-card-row :is(.tool,.detail) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#main[data-view="run"] .fc-action { color: var(--text-1); margin-right: 8px; font: 500 13px/20px var(--font-ui); }
+@keyframes fc-rotate { to { transform: rotate(1turn); } }
+@keyframes fc-in { from { opacity: .45; transform: translateY(3px); } }
+@media (prefers-reduced-motion: no-preference) {
+  #app .chat-msg.streaming .fc-steps > :last-child,
+  #app .chat-msg.streaming .chat-blocks > .chat-md:last-child,
+  #app .fc-file, #app .th-tool.running { animation: fc-in .18s ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .chat-reasoning[data-active] .chat-reasoning-indicator,
+  #app .chat-tool.running .chat-tool-dot { animation: none; }
+  #app :is(.fc-chain, .chat-tool-detail, .fc-previous, .chat-reasoning) > summary::after { transition: none; }
+}
+@media (max-width: 620px) {
+  #app .fc-steps { padding-left: 10px; }
+  #app .fc-tool-metric { display: none; }
+  #app .chat-msg-row + .fc-live-line { padding-left: 0; }
+  #app .fc-chain > summary, #app .fc-steps .chat-tool-head { min-height: 40px; gap: 6px; }
+  #app .fc-file, #app .run-card.mirror .run-card-artifact { gap: 8px; padding: 9px; }
+  #app .run-card.mirror .run-card-artifact { flex-wrap: wrap; }
+  #app .run-card.mirror .run-card-artifact .path { flex: 1 1 calc(100% - 64px); }
+  #app .run-card.mirror .run-card-artifact .grow { display: none; }
+  #app .fc-duration { font-size: 11px; }
+}

@@ -281,6 +281,7 @@ class CaseIndex:
         *,
         limit: int = 5,
         include_archived: bool = False,
+        relevant_only: bool = False,
     ) -> list[dict[str, Any]]:
         query_tokens = _objective_tokens(query)
         now = datetime.now(timezone.utc)
@@ -292,6 +293,8 @@ class CaseIndex:
             relevance = (
                 len(query_tokens & case_tokens) / len(query_tokens) if query_tokens else 0.0
             )
+            if relevant_only and not relevance:
+                continue
             importance = 0.4
             if row["outcome"] == "succeeded":
                 importance += 0.3

@@ -12,6 +12,10 @@ from __future__ import annotations
 from typing import Any
 
 _HEAD = 600
+#: Commands keep their last lines too: a test suite prints progress first and
+#: the failure summary last, so a head-only cut showed the model everything
+#: except what it needed to fix.
+_TAIL = 600
 
 
 def _head(text: Any) -> dict[str, Any]:
@@ -21,12 +25,24 @@ def _head(text: Any) -> dict[str, Any]:
     return {"head": value[:_HEAD], "truncated": True, "chars": len(value)}
 
 
+def _head_tail(text: Any) -> dict[str, Any]:
+    """First ``_HEAD`` and last ``_TAIL`` characters, never overlapping when
+    the whole text fits in both."""
+    value = str(text or "")
+    if len(value) <= _HEAD:
+        return {"head": value}
+    tail = value[-_TAIL:]
+    if len(value) > _HEAD + _TAIL:
+        return {"head": value[:_HEAD], "tail": tail, "truncated": True, "chars": len(value)}
+    return {"head": value[: len(value) - _TAIL], "tail": tail}
+
+
 def summarize_ls_workspace(result: dict[str, Any]) -> dict[str, Any]:
     entries = result.get("entries", [])
     return {
         "count": result.get("count", len(entries)),
         "files": [entry.get("path") for entry in entries[:20]],
-        "truncated": len(entries) > 20,
+        "truncated": bool(result.get("truncated")) or len(entries) > 20,
     }
 
 
@@ -210,6 +226,19 @@ def summarize_spawn_subagents(result: dict[str, Any]) -> dict[str, Any]:
     return {
         "count": len(children),
         "timed_out": result.get("timed_out", False),
+        "waiting": result.get("waiting", True),
+        "head": [
+            f"{c.get('run_id')}: {c.get('status')} — {str(c.get('summary'))[:160]}"
+            for c in children[:6]
+        ],
+    }
+
+
+def summarize_subagent_join(result: dict[str, Any]) -> dict[str, Any]:
+    children = result.get("children", [])
+    return {
+        "count": len(children),
+        "all_finished": result.get("all_finished", False),
         "head": [
             f"{c.get('run_id')}: {c.get('status')} — {str(c.get('summary'))[:160]}"
             for c in children[:6]
@@ -245,17 +274,38 @@ def summarize_run_command(result: dict[str, Any]) -> dict[str, Any]:
         "duration_ms": result.get("duration_ms"),
         "readonly": result.get("readonly"),
     }
-    out.update(_head(result.get("output")))
+    out.update(_head_tail(result.get("output")))
     return out
 
 
 def summarize_terminal(result: dict[str, Any]) -> dict[str, Any]:
+    if result.get("job_id"):
+        # A job that was just started has nothing to read yet; job_control
+        # is where its output shows up.
+        return {
+            "job_id": result.get("job_id"),
+            "log_path": result.get("log_path"),
+            "jailed": result.get("jailed"),
+        }
     out: dict[str, Any] = {
         "exit_code": result.get("exit_code"),
         "call_count": result.get("call_count"),
         "truncated": result.get("truncated", False),
     }
-    out.update(_head(result.get("output")))
+    out.update(_head_tail(result.get("output")))
+    return out
+
+
+def summarize_job_control(result: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "job_id": result.get("job_id"),
+        "status": result.get("status"),
+        "finished": result.get("finished"),
+        "exit_code": result.get("exit_code"),
+        "running_for_ms": result.get("running_for_ms"),
+        "truncated": result.get("truncated", False),
+    }
+    out.update(_head_tail(result.get("output")))
     return out
 
 
@@ -324,15 +374,20 @@ GENERAL_SUMMARIZERS: dict[str, Any] = {
 
 
 def summarize_budget_extension(result: dict[str, Any]) -> dict[str, Any]:
-    """预算延展是一笔账：追加量与生效后的上限都要留在观察里。"""
+    """预算延展是一笔账：追加量、实际批准量、是否封顶与生效上限都要留在观察里。"""
     limits = result.get("limits") or {}
     return {
         "granted": bool(result.get("granted")),
         "extra_calls": int(result.get("extra_calls") or 0),
         "extra_cost_microusd": int(result.get("extra_cost_microusd") or 0),
+        "extra_tokens": int(result.get("extra_tokens") or 0),
+        "requested_calls": int(result.get("requested_calls") or 0),
+        "capped": bool(result.get("capped")),
+        "liveness": str(result.get("liveness") or "")[:200],
         "reason": str(result.get("reason") or "")[:300],
         "max_calls": limits.get("max_calls"),
         "max_cost_microusd": limits.get("max_cost_microusd"),
+        "max_tokens": limits.get("max_tokens"),
     }
 
 

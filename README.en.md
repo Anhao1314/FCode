@@ -52,13 +52,13 @@ Both rows show `succeeded` under `Runtime`. The `Verifier` column reads `True` a
 <details>
 <summary><strong>Open the console or audit a sample project</strong></summary>
 
-Start the server from `flowcredit/`. Pick a free port if 8765 is in use.
+Start the server from `flowcredit/`. Pick a free port if 8683 is in use.
 
 ```bash
-python3 viewer/server.py --repo . --port 8765
+python3 scripts/start_fcode.py
 ```
 
-Open [Work](http://127.0.0.1:8765/) or [Audit](http://127.0.0.1:8765/#/audit). Some screens still use the former name FixAccept. Press Ctrl+C to stop the server.
+Open [Work](http://127.0.0.1:8683/) or [Audit](http://127.0.0.1:8683/#/audit). In 0.3.12, you can replay tool calls alongside provider-supplied reasoning, approve writes, and inspect file receipts. Press Ctrl+C to stop the server.
 
 You can also audit the bundled sample from the command line.
 

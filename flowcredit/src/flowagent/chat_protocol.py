@@ -14,6 +14,144 @@ from typing import Any
 CHAT_VERSION = "flowagent.chat/v1"
 
 
+def tool_protocol_violations(messages: list[dict[str, Any]]) -> list[str]:
+    """Return every assistant tool_calls / role=tool pairing violation.
+
+    OpenAI-compatible providers reject both directions: a tool message whose
+    ``tool_call_id`` has no preceding assistant tool_calls, and an assistant
+    tool_call that lacks a matching tool response before the next non-tool
+    message. This is the invariant the Chat loop and its replay must uphold.
+    """
+    violations: list[str] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        role = message.get("role") if isinstance(message, dict) else None
+        calls = message.get("tool_calls") if isinstance(message, dict) else None
+        if role == "assistant" and isinstance(calls, list):
+            ids: list[str] = []
+            for call in calls:
+                if not isinstance(call, dict):
+                    violations.append("assistant tool_calls contains a non-object entry")
+                    continue
+                call_id = call.get("id")
+                if not isinstance(call_id, str) or not call_id:
+                    violations.append("assistant tool_call is missing a non-empty id")
+                    continue
+                if call_id in ids:
+                    violations.append(f"assistant has duplicate tool_call id {call_id!r}")
+                else:
+                    ids.append(call_id)
+            responded: set[str] = set()
+            cursor = index + 1
+            while cursor < len(messages) and isinstance(messages[cursor], dict) \
+                    and messages[cursor].get("role") == "tool":
+                tool_call_id = messages[cursor].get("tool_call_id")
+                if not isinstance(tool_call_id, str) or tool_call_id not in ids:
+                    violations.append(
+                        f"orphan tool message for call id {tool_call_id!r}"
+                    )
+                elif tool_call_id in responded:
+                    violations.append(
+                        f"duplicate tool response for call id {tool_call_id!r}"
+                    )
+                else:
+                    responded.add(tool_call_id)
+                cursor += 1
+            for call_id in ids:
+                if call_id not in responded:
+                    violations.append(
+                        f"tool_call id {call_id!r} has no tool response"
+                    )
+            index = cursor
+            continue
+        if role == "tool":
+            violations.append(
+                f"orphan tool message for call id {message.get('tool_call_id')!r}"
+            )
+        index += 1
+    return violations
+
+
+def repair_tool_protocol(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build a protocol-valid copy of a ChatProvider message history.
+
+    Durable thread history is never rewritten. This runs at the provider
+    boundary for old/corrupt histories and after compaction: orphan tool
+    messages are dropped, duplicate calls are removed, and a missing response
+    becomes an explicit TOOL_OUTCOME_UNKNOWN tool message rather than an
+    infinite provider 400.
+    """
+    repaired: list[dict[str, Any]] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        if not isinstance(message, dict):
+            index += 1
+            continue
+        calls = message.get("tool_calls")
+        if message.get("role") == "assistant" and isinstance(calls, list):
+            valid_calls: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                call_id = call.get("id")
+                if not isinstance(call_id, str) or not call_id or call_id in seen_ids:
+                    continue
+                seen_ids.add(call_id)
+                valid_calls.append(call)
+            responses: dict[str, dict[str, Any]] = {}
+            cursor = index + 1
+            while cursor < len(messages) and isinstance(messages[cursor], dict) \
+                    and messages[cursor].get("role") == "tool":
+                tool_call_id = messages[cursor].get("tool_call_id")
+                if (isinstance(tool_call_id, str) and tool_call_id in seen_ids
+                        and tool_call_id not in responses):
+                    responses[tool_call_id] = messages[cursor]
+                cursor += 1
+            if valid_calls:
+                repaired.append({**message, "tool_calls": valid_calls})
+                for call in valid_calls:
+                    call_id = call["id"]
+                    repaired.append(responses.get(call_id) or {
+                        "role": "tool", "tool_call_id": call_id,
+                        "content": (
+                            "ERROR TOOL_OUTCOME_UNKNOWN: this tool call has no recorded "
+                            "result in the replayed history; do not assume it succeeded"
+                        ),
+                    })
+            else:
+                cleaned = {key: value for key, value in message.items()
+                           if key != "tool_calls"}
+                if cleaned.get("content") or cleaned.get("role"):
+                    repaired.append(cleaned)
+            index = cursor
+            continue
+        if message.get("role") == "tool":
+            # Orphan tool message outside an assistant tool_calls group.
+            index += 1
+            continue
+        repaired.append(message)
+        index += 1
+    return repaired
+
+
+def used_tool_call_ids(messages: list[dict[str, Any]]) -> set[str]:
+    """Every call id already present in a message history."""
+    used: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        calls = message.get("tool_calls")
+        if not isinstance(calls, list):
+            continue
+        for call in calls:
+            if isinstance(call, dict) and isinstance(call.get("id"), str) and call["id"]:
+                used.add(call["id"])
+    return used
+
+
 _ACTION_BLOCK = re.compile(r"```fcode_action\s*\n(.*?)\n```", re.DOTALL)
 
 #: Governance chat uses a separate proposal block. It never executes an
@@ -27,7 +165,7 @@ _GOV_ACTION_BY_BOT = {
 _GOV_ACTION_MAX_BYTES = 2_000
 
 
-ACTION_MODES = ("script", "research")
+ACTION_MODES = ("script", "research", "open")
 
 
 _ACTION_MAX_BYTES = 2_000

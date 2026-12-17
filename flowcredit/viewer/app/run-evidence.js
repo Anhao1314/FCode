@@ -60,21 +60,27 @@ export function createRunEvidence(deps) {
       if (tool === "write_file") return `${running ? "正在写入" : "已写入"} ${args.path || result.path || ""}`;
       if (tool === "edit_file") return `${running ? "正在修改" : "已修改"} ${args.path || result.path || ""}`;
       if (tool === "run_command" || tool === "terminal") {
+        if (result.job_id && !running) return `启动了后台任务 ${result.job_id}`;
         const code = result.exit_code;
-        return `${running ? "正在运行命令" : "运行了命令"}${!running && code !== undefined ? ` · 退出码 ${esc(code)}` : ""}`;
+        return `${running ? "正在运行命令" : "运行了命令"}${!running && code !== undefined ? ` · 退出码 ${code}` : ""}`;
+      }
+      if (tool === "job_control") {
+        const state = result.status || "";
+        const label = { running: "仍在运行", succeeded: "已完成", failed: "失败", killed: "已停止", timed_out: "超时被停止" }[state] || state;
+        return `后台任务 ${args.job_id || result.job_id || ""} · ${label}`;
       }
       if (tool === "read_file" || tool === "read_file_raw" || tool === "read_document" || tool === "read_slice") {
         return `${running ? "正在读取" : "读取了"} ${args.path || args.doc_id || ""}`;
       }
       if (tool === "ls_workspace") return "查看了工作区";
       if (tool === "git_status") return "检查了版本状态";
-      if (tool === "find_files") return `查找了文件 ${args.pattern ? `“${esc(args.pattern)}”` : ""}`.trim();
-      if (tool === "grep_workspace") return `检索了 ${esc(args.pattern || "")}`;
+      if (tool === "find_files") return `查找了文件 ${args.pattern ? `“${args.pattern}”` : ""}`.trim();
+      if (tool === "grep_workspace") return `检索了 ${args.pattern || ""}`;
       if (tool === "search_codebase") return "检索了代码库";
       if (tool === "repo_map") return "梳理了项目结构";
-      if (tool === "fetch_url") return `访问了 ${esc(args.url || result.host || "")}`;
+      if (tool === "fetch_url") return `访问了 ${args.url || result.host || ""}`;
       if (tool === "spawn_subagents") return "派出了子代理";
-      if (tool === "vision_inspect") return `${running ? "正在检查" : "检查了"}截图 ${esc(args.path || "")}`;
+      if (tool === "vision_inspect") return `${running ? "正在检查" : "检查了"}截图 ${args.path || ""}`;
       if (tool === "ask_operator") return "向操作员提问";
       if (tool === "report_blocked") return "声明受阻";
       return `${running ? "调用" : "调用了"} ${tool}`;
@@ -88,7 +94,7 @@ export function createRunEvidence(deps) {
     const detail = human ? summariseEvent(e) : "";
     const mark = human ? `<span class="ev-human">人</span>` : `<span class="ev-mark ${EVENT_DOT[e.type] || ""}"></span>`;
     const phrase = humanEventLine(e) || EVENT_LABEL[e.type] || e.type;
-    return `<div class="ev-item${human ? " human" : ""}" title="${esc(e.type)}"><div class="ev-line">${mark}<span class="ev-phrase">${phrase}</span><span class="grow"></span><span class="ev-ref" data-copy="${esc(e.hash || "")}" title="${esc(e.type)} · 点击复制完整哈希">#${e.sequence} · ${esc(shortHash(e.hash))}</span></div>${detail ? `<div class="ev-detail">${detail}</div>` : ""}</div>`;
+    return `<div class="ev-item${human ? " human" : ""}" title="${esc(e.type)}"><div class="ev-line">${mark}<span class="ev-phrase">${esc(phrase)}</span><span class="grow"></span><span class="ev-ref" data-copy="${esc(e.hash || "")}" title="${esc(e.type)} · 点击复制完整哈希">#${esc(e.sequence)} · ${esc(shortHash(e.hash))}</span></div>${detail ? `<div class="ev-detail">${detail}</div>` : ""}</div>`;
   }
 
   function renderEvents(trace) {
@@ -101,7 +107,7 @@ export function createRunEvidence(deps) {
     }
     const railFilter = getRailFilter();
     const chips = [["key", "关键"], ["all", "全部"], ["human", "人工"]]
-      .map(([key, label]) => `<button class="rf${railFilter === key ? " active" : ""}" data-rail-filter="${key}">${label}</button>`).join("");
+      .map(([key, label]) => `<button class="rf${railFilter === key ? " active" : ""}" data-rail-filter="${key}" aria-pressed="${railFilter === key}">${label}</button>`).join("");
     let html = `<div class="rail-filters">${chips}</div>`;
     const rounds = [...byRound.keys()].sort((a, b) => a - b);
     for (const round of rounds) {
@@ -110,28 +116,41 @@ export function createRunEvidence(deps) {
       const machines = events.filter(e => MACHINE_EVENTS.has(e.type));
       const shown = railFilter === "human" ? human : events.filter(e => railFilter === "all" || !MACHINE_EVENTS.has(e.type));
       const expandable = railFilter === "key" && machines.length > 0;
-      const expanded = evExpanded.has(round);
+      const expanded = expandable && evExpanded.has(round);
       if (!shown.length && !expandable) continue;
       html += `<div class="ev-round">${round === 0 ? "任务" : "第 " + round + " 轮"}</div>`;
       if (expanded) {
         html += shown.concat(machines).sort((a, b) => a.sequence - b.sequence).map(eventItemHtml).join("");
-        html += `<button class="ev-more" data-ev-group="${round}">收起过程 · ${machines.length} 条</button>`;
+        html += `<button class="ev-more" data-ev-group="${round}" aria-expanded="true">收起过程 · ${machines.length} 条</button>`;
       } else {
         html += shown.map(eventItemHtml).join("");
-        if (expandable) html += `<button class="ev-more" data-ev-group="${round}">过程 ${machines.length} 条 ▸</button>`;
+        if (expandable) html += `<button class="ev-more" data-ev-group="${round}" aria-expanded="false">过程 ${machines.length} 条 ▸</button>`;
       }
     }
     if (!html.includes("ev-item")) html += `<div class="rail-empty">${railFilter === "human" ? "这条轨迹里还没有人工决定" : "没有可显示的事件"}</div>`;
     return html;
   }
 
+  function chainState(trace, check) {
+    const events = trace.events || [];
+    const chain = trace.chain || {};
+    if (!trace.terminal?.status || check?.live) return ["warn", "尚待终态校验", "运行中记录的事件，尚未完成终态全链校验。"];
+    if (!check || (check.ok !== true && !check.reason)) return ["warn", "等待校验", "暂未获得校验结果。"];
+    if (check.ok === true) {
+      if (check.head !== chain.head_hash || check.events !== events.length)
+        return ["warn", "等待当前快照校验", "已有结果未绑定当前链头与事件计数。"];
+      return ["ok", "链完整性通过", "序号与哈希链一致；不代表内容真实或任务验收通过。"];
+    }
+    return ["bad", "链完整性失败", check.reason || "链校验失败"];
+  }
+
   function renderChain(trace, check) {
     const events = trace.events || [];
     const chain = trace.chain || {};
-    const ok = !!(check && check.ok);
+    const [tone, title, detail] = chainState(trace, check);
     const shield = doodleSvg("shield-check", "draw");
     const head = chain.head_hash || "";
-    return `<div class="seal ${ok ? "ok" : "bad"}"><div class="seal-head">${shield}<span>${check && check.live ? "签名中" : ok ? "全链验证通过" : "链验证失败"}</span><span class="grow"></span><span class="seal-count">${events.length} 事件</span></div>${!ok && check && check.reason ? `<div class="seal-reason">${esc(check.reason)}</div>` : ""}<div class="seal-row"><span class="k">链头</span><span class="seal-hash" data-copy="${esc(head)}" title="点击复制">${esc(head)}</span></div><div class="seal-row"><span class="k">算法</span><span>${esc(chain.algorithm || "sha256 · canonical json")}</span></div></div><div class="rail-sec-title">链接明细</div><div class="chain-list">${events.map(e => `<div class="link-row"><span class="n">#${e.sequence}</span><span class="h">${esc(shortHash(e.hash))}</span><span class="arrow">←</span><span class="p">${esc(shortHash(e.prev_hash))}${e.prev_hash ? "" : " (genesis)"}</span></div>`).join("")}</div>`;
+    return `<div class="seal ${tone}"><div class="seal-head">${shield}<span>${esc(title)}</span><span class="grow"></span><span class="seal-count">${events.length} 事件</span></div><div class="rail-proof-note">${esc(detail)}</div><div class="seal-row"><span class="k">链头</span><button type="button" class="seal-hash" data-copy="${esc(head)}" title="复制链头">${esc(head || "未记录")}</button></div><div class="seal-row"><span class="k">算法</span><span>${esc(chain.algorithm || "sha256 · canonical json")}</span></div></div><div class="rail-sec-title">链接明细</div><div class="chain-list">${events.map(e => `<div class="link-row"><span class="n">#${esc(e.sequence)}</span><span class="h">${esc(shortHash(e.hash))}</span><span class="arrow">←</span><span class="p">${esc(shortHash(e.prev_hash))}${e.prev_hash ? "" : " (genesis)"}</span></div>`).join("")}</div>`;
   }
 
   function renderRaw(trace) {
@@ -152,12 +171,12 @@ export function createRunEvidence(deps) {
       .filter(entry => entry && entry.path);
     const running = !status;
     const states = {
-      succeeded: ["ok", "已完成", "任务通过运行时独立验证"],
+      succeeded: ["ok", "运行已完成", "Runtime 已记录成功终态；验收证据见下方。"],
       failed: ["bad", "运行失败", FAILURE_REASONS[failure.code] || failure.message || "运行未完成"],
       denied: ["warn", "已拒绝", "动作被门控拒绝"],
       stopped: ["warn", "已停止", "操作员在轮次边界停止了运行"],
       recovery_required: ["warn", "待恢复", "存在需要对账的未知结果"],
-      unknown: ["warn", "状态未知", "运行时长未知，等待签名收据对账"],
+      unknown: ["warn", "状态未知", "终态无法确认，需根据实际记录进一步核查。"],
     };
     const [tone, title, sub] = running
       ? ["run", "运行中", model.model || ""]
@@ -166,21 +185,44 @@ export function createRunEvidence(deps) {
       ? `<code class="rail-ov-code">${esc(String(failure.code).toUpperCase())}</code>` : "";
     const rows = [];
     if (artifacts.length) {
-      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">产出</div>${artifacts.map(entry => `<div class="rail-ov-file"><span class="p">${esc(entry.path)}</span><span class="m">${num(entry.bytes || 0)} B</span></div>`).join("")}</div>`);
+      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">产出</div>${artifacts.map(entry => `<div class="rail-ov-file"><span class="p">${esc(entry.path)}</span><span class="m">${entry.bytes == null ? "大小未记录" : num(entry.bytes) + " B"}</span></div>`).join("")}</div>`);
     }
     const obligations = Array.isArray(result.obligations) ? result.obligations : [];
     if (result.verification || obligations.length) {
       const obligationLine = obligations.length
         ? ` · 退出码 ${obligations.map(o => esc(o.exit_code ?? "—")).join("/")}` : "";
-      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">验证</div><div class="rail-ov-kv"><span class="k">方式</span><span class="v">${esc(result.verification || "runtime-recomputed")}${obligationLine}</span></div></div>`);
+      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">验证</div><div class="rail-ov-kv"><span class="k">方式</span><span class="v">${esc(result.verification || "方式未记录")}${obligationLine}</span></div></div>`);
+    }
+    else {
+      rows.push('<div class="rail-ov-sec"><div class="rail-sec-title">验证</div><div class="rail-proof-note">当前快照未提供验证结果。</div></div>');
+    }
+    const [proofTone, proofTitle, proofNote] = chainState(trace, check);
+    rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">证据完整性</div><div class="rail-proof ${proofTone}"><span class="rail-proof-title">${esc(proofTitle)}</span><span class="rail-proof-note">${esc(proofNote)}</span></div></div>`);
+    const approvalEvents = (trace.events || []).filter(e => ["approval_requested", "approval_granted", "approval_denied", "approval_aborted"].includes(e.type));
+    if (approvalEvents.length) {
+      const count = type => approvalEvents.filter(e => e.type === type).length;
+      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">审批记录</div><div class="rail-ov-grid">${[["请求", "approval_requested"], ["批准", "approval_granted"], ["拒绝", "approval_denied"], ["中止", "approval_aborted"]].map(([label,type]) => `<div class="cell"><span class="k">${label}</span><span class="v">${count(type)}</span></div>`).join("")}</div><div class="rail-proof-note">事件计数，不代表当前待审批数量。</div></div>`);
     }
     if (budget) {
-      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">用量</div><div class="rail-ov-grid">
-        <div class="cell"><span class="k">calls</span><span class="v">${num(budget.calls_used || 0)}${limits.max_calls ? "/" + num(limits.max_calls) : ""}</span></div>
-        <div class="cell"><span class="k">reads</span><span class="v">${num(budget.reads_used || 0)}${limits.max_reads ? "/" + num(limits.max_reads) : ""}</span></div>
-        <div class="cell"><span class="k">tokens</span><span class="v">${num(budget.tokens_used || 0)}</span></div>
-        <div class="cell"><span class="k">成本</span><span class="v">${num(budget.cost_used_microusd || 0)} µ$</span></div>
-      </div></div>`);
+      const isNumber = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
+      const dimensions = [
+        ["模型调用", budget.calls_used, limits.max_calls, ""],
+        ["读取额度", budget.reads_used, limits.max_reads, ""],
+        ["Token", budget.tokens_used, limits.max_tokens, ""],
+        ["成本", budget.cost_used_microusd, limits.max_cost_microusd, " µUSD"],
+      ];
+      const cards = dimensions.map(([label, used, cap, unit]) => {
+        const known = isNumber(used), capped = isNumber(cap);
+        const ratio = known && capped && cap > 0 ? used / cap : null;
+        const over = known && capped && used > cap;
+        const usage = known ? num(used) : "未记录";
+        const ceiling = capped ? num(cap) : "未记录";
+        const meter = ratio !== null ? `<progress class="rail-budget-progress" max="100" value="${Math.min(100, ratio * 100)}" aria-label="${label} 预算占用"></progress>` : "";
+        return `<div class="cell rail-budget-cell${over ? " over" : ""}"><span class="k">${label}</span><span class="v">${usage}${unit}</span><span class="rail-budget-limit">上限 ${ceiling}${unit}</span>${meter}${over ? '<span class="rail-budget-over">已超出记录上限</span>' : ""}</div>`;
+      }).join("");
+      rows.push(`<div class="rail-ov-sec"><div class="rail-sec-title">当前任务预算快照</div><div class="rail-ov-grid">${cards}</div><div class="rail-proof-note">来自最近一轮账本记录；不是任务族剩余额度或实际账单承诺。</div></div>`);
+    } else {
+      rows.push('<div class="rail-ov-sec"><div class="rail-sec-title">当前任务预算快照</div><div class="rail-proof-note">尚无预算记录。</div></div>');
     }
     const modelLine = model.provider || model.model
       ? `<div class="rail-ov-kv"><span class="k">模型</span><span class="v">${esc([model.provider, model.model].filter(Boolean).join(" · "))}</span></div>` : "";
@@ -202,7 +244,7 @@ export function createRunEvidence(deps) {
     setRailMode?.("trace");
     if (!trace) { body.innerHTML = railEmptyHtml(); return; }
     const railTab = getRailTab();
-    for (const button of document.querySelectorAll("#rail-tabs button")) button.classList.toggle("active", button.dataset.tab === railTab);
+    for (const button of document.querySelectorAll("#rail-tabs button")) { const selected = button.dataset.tab === railTab; button.classList.toggle("active", selected); button.setAttribute("aria-pressed", String(selected)); }
     const events = trace.events || [];
     const count = document.getElementById("rail-count");
     if (count) count.textContent = events.length ? `${events.length} 事件` : "";
@@ -210,10 +252,18 @@ export function createRunEvidence(deps) {
     const contracts = getToolContracts();
     setTabCount("tools", contracts ? contracts.length : "");
     setTabCount("chain", events.length);
-    if (railTab === "summary") { body.innerHTML = renderOverview(trace, check); return; }
-    if (railTab === "events") { body.innerHTML = renderEvents(trace); return; }
-    if (railTab === "tools") { body.innerHTML = renderTools(trace); return; }
-    body.innerHTML = renderChain(trace, check) + `<div class="rail-sec-title">Trace 原文</div>` + renderRaw(trace);
+    const focused = body.contains(document.activeElement) ? document.activeElement : null;
+    const focusKeys = ["data-rail-filter", "data-ev-group", "data-copy", "data-copy-raw", "data-download-raw"];
+    const focusKey = focused && focusKeys.find(key => focused.hasAttribute(key));
+    const focusValue = focusKey && focused.getAttribute(focusKey);
+    const rawOpen = !!body.querySelector(".th-raw[open]");
+    const html = railTab === "summary" ? renderOverview(trace, check)
+      : railTab === "events" ? renderEvents(trace)
+      : railTab === "tools" ? renderTools(trace)
+      : renderChain(trace, check) + `<div class="rail-sec-title">Trace 原文</div>` + renderRaw(trace);
+    body.innerHTML = html;
+    if (rawOpen && railTab === "chain") { const raw = body.querySelector(".th-raw"); if (raw) raw.open = true; }
+    if (focusKey) [...body.querySelectorAll("button")].find(el => el.getAttribute(focusKey) === focusValue)?.focus({ preventScroll: true });
   }
 
   function renderTools(trace) {
@@ -250,13 +300,13 @@ export function createRunEvidence(deps) {
       const stat = usage.get(contract.name);
       const inScope = allowed.has(contract.name);
       const inGrant = granted.has(contract.name);
-      const effect = contract.effect || "read";
-      const usageText = stat ? `${stat.calls} 次${stat.denied ? " · 拒绝 " + stat.denied : ""}${stat.tokens ? " · " + num(stat.tokens) + " tokens" : ""}${stat.cost ? " · " + num(stat.cost) + " µUSD" : ""}${stat.latency ? " · " + num(stat.latency) + " ms" : ""}` : "未使用";
+      const effect = contract.effect || "未声明";
+      const usageText = stat ? `${stat.calls} 轮关联${stat.denied ? " · 拒绝 " + stat.denied : ""}${stat.tokens ? " · " + num(stat.tokens) + " tokens" : ""}${stat.cost ? " · " + num(stat.cost) + " µUSD" : ""}${stat.latency ? " · " + num(stat.latency) + " ms" : ""}` : "未见关联轮次";
       const iconName = TOOL_DOODLE_ICON[contract.name];
       const icon = iconName ? `<span class="tr-ic">${doodleSvg(iconName, contract.name === activeTool)}</span>` : "";
       return `<div class="tool-row${inScope ? "" : " out-of-scope"}" title="${esc(contract.summary || "")}"><div class="tr-head">${icon}<span class="tr-name">${esc(contract.name)}</span><span class="eff eff-${esc(effect)}">${esc(effect)}</span><span class="tr-ver">v${esc(contract.version || "?")}</span><span class="grow"></span><span class="tr-scope">${inScope ? (inGrant ? "允许 · 已授权" : "允许 · 未授权") : "不在任务范围"}</span></div><div class="tr-usage">${esc(usageText)}</div></div>`;
     }).join("");
-    return `<div class="rail-tools"><span class="rf-hint">${allowed.size} 个允许 · ${granted.size} 个授权 · 契约来自注册表</span></div>${rows}`;
+    return `<div class="rail-tools"><span class="rf-hint">${allowed.size} 个范围内 · ${granted.size} 个授权记录 · 契约来自注册表；非实时执行许可。用量为关联轮次回执，非工具独立计费</span></div>${rows}`;
   }
 
   function summariseEvent(e) {
@@ -567,6 +617,11 @@ export function createRunEvidence(deps) {
   }
 
   function failureConclusion(failure) {
+    if (failure.code === "GOAL_DELIVERABLE_MISSING" || failure.code === "INSUFFICIENT_EVIDENCE") {
+      const detail = String(failure.message || "").trim();
+      const reason = detail || FAILURE_REASONS[failure.code] || "运行未能完成";
+      return `未能完成：${reason}。`;
+    }
     const reason = FAILURE_REASONS[failure.code] || failure.message || "运行未能完成";
     return `未能给出结论：${reason}。`;
   }

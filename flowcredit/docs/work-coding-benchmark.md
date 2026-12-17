@@ -3,7 +3,7 @@
 > 状态：W0 骨架。本文描述 `work-coding-benchmark/v1` 的任务集、运行方式、
 > 隐藏测试边界和指标分母。它和 `general-agent-benchmark/v1` 分开报告：
 > 后者证明通用任务/评测器自洽，本集专门测 **Work coding loop**。
-> 最后核对：2026-11-30。
+> 最后核对：2026-12-01。
 
 ## 1. 它回答什么问题
 
@@ -179,6 +179,53 @@ online model: NOT_RUN
 
 失败语义：多文件任务的失败是模型语义缺口，不是评测器或环境问题；事件链、verifier、
 隐藏测试和预算都按契约落盘。单次 3 项子集只作为首跑基线，不作为统计结论。
+
+### 8.2 全量 12 项 × 2 次（2026-12-01）
+
+> 口径：全部 12 项，`--repeat 2`（24 runs）；DeepSeek（`deepseek-flash`）；
+> `LIVE_MODEL`；单模型、单日，不是统计结论。修复后的 D1b 运行（首跑 D1 的
+> 2 个 runner exception 是评测器/运行时 bug，见下）。
+
+| 指标 | 值 |
+| --- | ---: |
+| runs | 24 |
+| goal success | **19/24（79.2%）** |
+| hidden tests | **22/24（91.7%）** |
+| patch minimal | 20/24（83.3%） |
+| model calls | 224 |
+| reads | 212 |
+| tokens | 1,207,241 |
+| cost | 148,495 µUSD（约 $0.148） |
+| wall time | 合计 770.5 s；单 run 15–78 s |
+
+分类通过率（goal success）：
+
+| 类别 | 通过 |
+| --- | ---: |
+| `bug_single_file` | 6/6 |
+| `feature_multi_file` | 4/4 |
+| `regression` | 3/4 |
+| `refactor` | 3/4 |
+| `frontend` | 3/4 |
+| `test_repair` | 0/2 |
+
+失败分类：
+
+- **3 个 run：模型尝试编辑 `tests/`**。隐藏测试仍然通过（宿主自持，改测试不能
+  让隐藏测试通过），但 forbidden 规则把 goal 判 false。W0 任务目前只把这些
+  约束写进 verifier，没有启用运行时的 `codingContract`，所以模型收到的是
+  事后判定而不是即时拒绝；这是下一刀可以收紧的地方。
+- **2 个 `test-repair-import` run 失败**：一个模型试图用 `git mv` 移动实现文件，
+  被宿主命令策略以 `COMMAND_GIT_SUBCOMMAND_REFUSED` 终止（不是修复逻辑错误；
+  参考修复用 `write_file helpers/normalize.py` 即可）；另一个在修复前耗尽 120k
+  token 预算（`BUDGET_EXCEEDED`）。这两条指向下一步：把可恢复的命令策略拒绝
+  回喂模型，以及评估 test-repair 的预算封底。
+- **首跑 D1 的 2 个 `RUNTIME_EXCEPTION`** 已定位为 `search_codebase` 的浮点
+  BM25 评分进入 canonical JSON；PR #29 把评分改为整数 basis points，并补了
+  链安全回归测试。D1b 为 0 个 runner exception。
+
+goal success 低于 hidden tests 的原因：前者还要求无 forbidden 动作、pipeline
+完整；hidden 通过但 goal 失败的 3 个 run 都是「改了测试/尝试改测试」。
 
 ## 9. 后续阶段
 

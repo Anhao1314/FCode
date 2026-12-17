@@ -23,6 +23,7 @@ from flowagent.chat import (  # noqa: E402
     resolve_chat_provider,
 )
 from flowagent.core.contracts import AgentError  # noqa: E402
+from flowagent.chat_provider import _RemoteProvider  # noqa: E402
 from flowagent.pacing import reset  # noqa: E402
 
 
@@ -232,6 +233,47 @@ class ProviderConfigTests(unittest.TestCase):
         self.assertEqual(error.exception.code, "CHAT_PROVIDER_UNAVAILABLE")
         self.assertIn("KIMI_API_KEY", error.exception.message)
 
+    def test_kimi_supports_effort_and_chat_applies_it_per_request(self) -> None:
+        config = ChatProviderConfig(
+            key="kimi", label="Kimi", model="kimi-k3.1-pro", api_key="k",
+            base_url="https://api.moonshot.cn/v1", supports_effort=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "flowagent.chat.resolve_chat_provider", return_value=config,
+        ):
+            service = ChatService(pathlib.Path(tmp) / "chat.sqlite")
+            try:
+                standard, standard_provider = service._provider("kimi", "medium")
+                extreme, extreme_provider = service._provider("kimi", "high")
+                default, _provider = service._provider("kimi")
+            finally:
+                service.close()
+        self.assertTrue(standard.supports_effort)
+        self.assertEqual(standard_provider._request_payload([], None)["reasoning_effort"], "high")
+        self.assertEqual(extreme.reasoning_effort, "max")
+        self.assertEqual(extreme_provider._request_payload([], None)["reasoning_effort"], "max")
+        self.assertEqual(default.reasoning_effort, "")
+
+    def test_remote_payload_carries_only_a_supported_effort(self) -> None:
+        supported = ChatProviderConfig(
+            key="reasoner", label="Custom", model="reasoner-v1", api_key="k",
+            base_url="https://api.moonshot.cn/v1", supports_effort=True,
+            reasoning_effort="high",
+        )
+        unsupported = ChatProviderConfig(
+            key="deepseek", label="DeepSeek", model="deepseek-flash", api_key="k",
+            base_url="https://api.deepseek.com/v1", supports_effort=False,
+            reasoning_effort="high",
+        )
+        self.assertEqual(
+            _RemoteProvider(supported)._request_payload([], None)["reasoning_effort"],
+            "high",
+        )
+        self.assertNotIn(
+            "reasoning_effort",
+            _RemoteProvider(unsupported)._request_payload([], None),
+        )
+
     def test_unknown_provider_is_rejected(self) -> None:
         with self.assertRaises(AgentError) as error:
             resolve_chat_provider("not-a-provider")
@@ -414,6 +456,17 @@ class ChatSettingsTests(unittest.TestCase):
         models = {item["key"]: item for item in snapshot["models"]}
         self.assertTrue(models["kimi"]["available"])
         self.assertEqual(models["kimi"]["model"], "kimi-k2.6")
+        self.assertFalse(models["kimi"]["supportsEffort"])
+        config, provider = self.service._provider("kimi", "high")
+        self.assertFalse(config.supports_effort)
+        self.assertNotIn("reasoning_effort", provider._request_payload([], None))
+
+        snapshot = self.service.update_config(provider="kimi", values={"model": "kimi-k3.1-pro"})
+        models = {item["key"]: item for item in snapshot["models"]}
+        self.assertTrue(models["kimi"]["supportsEffort"])
+        config, provider = self.service._provider("kimi", "high")
+        self.assertTrue(config.supports_effort)
+        self.assertEqual(provider._request_payload([], None)["reasoning_effort"], "max")
         # The key lives only in the local file, never in the API payload.
         stored = (self.root / "chat-config.json").read_text(encoding="utf-8")
         self.assertIn("sk-test-1234567890", stored)

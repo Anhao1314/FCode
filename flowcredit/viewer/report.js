@@ -1,4 +1,4 @@
-/* FixAccept 审计报告生成器。
+/* FCode 审计报告生成器。
  *
  * 输入一条带终态的 trace，输出一份自包含的 HTML 工作底稿：内联样式、
  * 零依赖、可离线打开、可直接打印。报告的定位是"结构化决策辅助文档"：
@@ -292,11 +292,11 @@ window.FCReport = (function () {
     const task = trace.task || {};
     const binding = task.binding || {};
     const meta_ = meta || {};
-    const title = meta_.title || task.objective || "FixAccept 工作底稿";
+    const title = meta_.title || task.objective || "FCode 工作底稿";
     const reviewHtml = reviewSection(trace);
     return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>${esc(title)} · FixAccept 工作底稿</title>
+<title>${esc(title)} · FCode 工作底稿</title>
 <style>
   :root { color-scheme: light; }
   * { box-sizing: border-box; }
@@ -340,7 +340,7 @@ window.FCReport = (function () {
     font-size: 11px; color: #6b7280; line-height: 1.8; }
   @media print { body { padding: 24px; } .round { page-break-inside: avoid; } }
 </style></head><body>
-  <div class="kicker">FixAccept · 委托工作底稿</div>
+  <div class="kicker">FCode · 委托工作底稿</div>
   <h1>${esc(title)}</h1>
   <p class="cite">主体 ${esc(task.principal || "—")} · 委托 ${esc(task.id || "—")} · 场景 ${esc(binding.scenario || binding.corpus || "—")} · 授权 ${esc((task.model_grant || {}).grant_id || "—")} r${esc((task.model_grant || {}).revision || "")}</p>
   ${conclusionSection(trace)}
@@ -350,7 +350,7 @@ window.FCReport = (function () {
   ${reviewHtml}
   ${chainSection(trace, meta_.check, meta_, reviewHtml ? "六" : "五")}
   <div class="footer">
-    本文档由 FixAccept 运行时生成，是结构化决策辅助工作底稿，不构成法定审计意见、投资建议或信贷决策。
+    本文档由 FCode 运行时生成，是结构化决策辅助工作底稿，不构成法定审计意见、投资建议或信贷决策。
     证据明细与执行过程全部来自任务签名链；完整性声明中的链头哈希可用于独立验证本文档所引内容未被篡改——
     在控制台载入对应 trace JSON 即自动重算全链。金额、公司与资料如为合成演示数据，已在任务绑定中标注；抓取的网页内容如实标注 not-verified。
   </div>

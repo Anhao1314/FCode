@@ -806,3 +806,114 @@ test("computer 工具:动作标签与目标摘要可读", () => {
   assert.match(toolAction("computer_act", { action: "click_element", element_id: "0/1" }).target,
     /0\/1/);
 });
+
+/* ------------------------------------------------- 刀 1b · 状态诚实（收尾） */
+
+test("a stop request that has not reached the boundary never reads as stopped", () => {
+  const liveTrace = trace({ terminal: null, rounds: [round(1, { receipt: null })] });
+  liveTrace.rounds[0].observation = null;
+  const status = threadStatus(liveTrace, { running: true, stopRequested: true });
+  assert.equal(status.state, "stopping");
+  assert.equal(status.label, "已请求停止");
+  assert.equal(status.tone, "warn");
+  assert.doesNotMatch(status.label, /已停止/);
+
+  // 线程里的状态条目说的是同一件事。
+  const item = projectTaskThread(liveTrace, { running: true, stopRequested: true })
+    .items.find(entry => entry.kind === "status");
+  assert.equal(item.state, "stopping");
+  assert.equal(item.label, "已请求停止");
+
+  // 终态一到，停止请求这个中间态作废：真终态说了算。
+  const stopped = trace({ terminal: { status: "failed", failure: { code: "STOPPED_BY_OPERATOR" } } });
+  const settled = threadStatus(stopped, { finished: true, stopRequested: true });
+  assert.equal(settled.state, "stopped");
+  assert.equal(settled.label, "已停止");
+
+  // 等待授权时发出停止请求：不能被「等待你的授权」盖掉。
+  const pending = { id: "apv-1", round: 1, tool: "write_file", arguments: { path: "a.md" } };
+  const whileWaiting = threadStatus(liveTrace, { running: true, pending, stopRequested: true });
+  assert.equal(whileWaiting.state, "stopping");
+  assert.match(whileWaiting.detail, /授权会被作废/);
+});
+
+test("an approval that timed out is not attributed to the operator", () => {
+  const timedOut = trace({
+    terminal: { status: "denied", failure: { code: "APPROVAL_TIMEOUT", message: "no decision arrived before the approval deadline" } },
+    rounds: [{
+      index: 1, proposal: { steps: [{ tool: "write_file", arguments: { path: "report.md" } }] },
+      decision: { allowed: true }, observation: null, receipt: null,
+    }],
+    events: [
+      event(1, "approval_requested", { id: "apv-1", round: 1, tool: "write_file" }),
+      event(2, "approval_denied", { round: 1, tool: "write_file", by: "operator", code: "APPROVAL_TIMEOUT" }),
+    ],
+  });
+  const items = projectTaskThread(timedOut, { finished: true }).items;
+  const approval = items.find(item => item.kind === "approval");
+  const html = threadItemHtml(approval);
+  assert.match(html, /超时未决/);
+  assert.match(html, /无人处理/);
+  assert.doesNotMatch(html, /operator/);
+  assert.doesNotMatch(html, /已拒绝/);
+
+  // 状态行说人话，且不把超时说成拒绝。
+  const status = items.find(item => item.kind === "status");
+  assert.equal(status.label, "审批超时");
+  assert.equal(status.tone, "warn");
+  assert.equal(status.detail, "授权请求超时，没有人处理");
+
+  // 失败卡也不染成事故红：没有人做错任何事。
+  assert.equal(items.find(item => item.kind === "error").tone, "warn");
+
+  // 真正被操作员拒绝的审批仍然署名。
+  const denied = trace({
+    terminal: { status: "denied", failure: { code: "OPERATOR_DENIED" } },
+    events: [
+      event(1, "approval_requested", { id: "apv-2", round: 1, tool: "write_file" }),
+      event(2, "approval_denied", { round: 1, tool: "write_file", by: "operator", code: "OPERATOR_DENIED" }),
+    ],
+  });
+  const deniedApproval = projectTaskThread(denied, { finished: true }).items.find(item => item.kind === "approval");
+  const deniedHtml = threadItemHtml(deniedApproval);
+  assert.match(deniedHtml, /已拒绝/);
+  assert.match(deniedHtml, /operator/);
+});
+
+test("a call that never ran because its approval failed reads as cancelled, not unknown", () => {
+  const roundNoObservation = { index: 1, proposal: { steps: [{ tool: "write_file" }] }, decision: { allowed: true } };
+  const outcome = toolOutcome(roundNoObservation, {}, {
+    finished: true,
+    terminal: { status: "denied", failure: { code: "APPROVAL_TIMEOUT" } },
+  });
+  assert.equal(outcome.status, "cancelled");
+  assert.equal(outcome.code, "APPROVAL_TIMEOUT");
+
+  const cancelled = trace({
+    terminal: { status: "denied", failure: { code: "APPROVAL_TIMEOUT" } },
+    rounds: [{
+      index: 1, proposal: { steps: [{ tool: "write_file", arguments: { path: "report.md" } }] },
+      decision: { allowed: true }, observation: null, receipt: null,
+    }],
+  });
+  const tool = projectTaskThread(cancelled, { finished: true }).items.find(item => item.kind === "tool");
+  assert.equal(tool.status, "cancelled");
+  assert.equal(tool.label, "已取消");
+  // 结论行不染红：没执行不等于坏掉了。
+  assert.doesNotMatch(threadItemHtml(tool), /th-result-text fail/);
+});
+
+test("the folded process row names the step that failed", () => {
+  const failed = projectTaskThread(trace({
+    terminal: { status: "failed", failure: { code: "FETCH_HOST_DENIED" } },
+    rounds: [round(1, { tool: "fetch_url", args: { url: "http://127.0.0.1:9/x" }, result: { error: { code: "FETCH_HOST_DENIED", message: "denied" } } })],
+  }), { finished: true }).items;
+  const process = failed.find(item => item.kind === "process");
+  assert.equal(process.blockedTool, "fetch_url");
+  assert.match(threadItemHtml(process), /失败于 fetch_url/);
+
+  // 成功运行的过程行不点名任何一步。
+  const succeeded = projectTaskThread(trace(), {}).items.find(item => item.kind === "process");
+  assert.equal(succeeded.blockedTool, "");
+  assert.doesNotMatch(threadItemHtml(succeeded), /th-process-blocked/);
+});

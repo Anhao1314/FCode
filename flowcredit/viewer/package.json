@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "python server.py --repo ..",
+    "dev": "python3 ../scripts/start_fcode.py",
     "test": "node --test tests/*.test.js"
   },
   "devDependencies": {

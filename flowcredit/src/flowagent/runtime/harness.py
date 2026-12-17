@@ -12,11 +12,14 @@ budget and in the verifier's refusal to accept an unproven result.
 
 from __future__ import annotations
 
+import os
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any, Callable, Protocol
 
 from ..core.contracts import AgentError, Task, validate_plan
+from ..core.context_budget import MODE_ENV, measure_request, policy_from_env
 from ..core.receipts import ReceiptStore
 from ..core.store import TaskStore
 from ..providers.base import Proposal, Provider
@@ -25,6 +28,8 @@ from ..tools.registry import ToolRegistry
 from ..tools.trust import trust_for_tool
 from .budget import Budget, BudgetLimits
 from .permissions import GateDecision, Permissions
+from .tool_outcome import TOOL_OUTCOME_UNKNOWN, classify as classify_outcome
+from .budget import USAGE_MISSING, USAGE_PRESENT, UsageFacts, classify_usage
 
 __all__ = ["Harness", "TraceObserver"]
 
@@ -38,6 +43,33 @@ class TraceObserver(Protocol):
     def observation(self, round_no: int, observation: Observation) -> None: ...
     def round_end(self, round_no: int, budget: dict[str, Any]) -> None: ...
     def terminal(self, task: Task, result: dict[str, Any] | None) -> None: ...
+
+
+def _proposal_usage_facts(proposal: Proposal) -> UsageFacts:
+    """Read a proposal's usage the one way every entry does.
+
+    A proposal without a raw usage block but with numbers (the offline mock, and
+    older providers) is still a *reported* figure; a proposal that arrived with
+    no usage at all is MISSING and keeps its reservation. The verdict is stamped
+    back onto the proposal so the receipt states what was believed.
+    """
+    raw = getattr(proposal, "usage", None)
+    if isinstance(raw, dict):
+        facts = classify_usage(raw)
+    elif getattr(proposal, "usage_missing", False):
+        facts = UsageFacts(USAGE_MISSING, note="reply arrived without a usage block")
+    elif proposal.cost_microusd or proposal.tokens:
+        facts = UsageFacts(USAGE_PRESENT, tokens=int(proposal.tokens),
+                           cost_microusd=int(proposal.cost_microusd),
+                           note="provider reported numbers without a raw block")
+    else:
+        facts = classify_usage({})
+    try:
+        proposal.usage_status = facts.status
+        proposal.usage_source = facts.source
+    except Exception:  # noqa: BLE001 — a frozen stub keeps its own defaults
+        pass
+    return facts
 
 
 class Harness:
@@ -59,6 +91,7 @@ class Harness:
         "EMPTY_CONTENT",
         "PLAN_SCHEMA_INVALID",
         "PLAN_ADDITION_INVALID",
+        "EVIDENCE_INVALID",
     })
 
     def __init__(
@@ -76,6 +109,7 @@ class Harness:
         prompt_profile: str | None = None,
         plan_extension: bool = False,
         verification: Any = None,
+        family_scope: str = "",
     ) -> None:
         self.store = store
         self.registry = registry
@@ -83,6 +117,9 @@ class Harness:
         self.world = world
         self.limits = limits
         self.receipts = receipts
+        #: A top-level run guards its task family: own charges + child grants
+        #: share one envelope. Child runs pass no family scope.
+        self.family_scope = str(family_scope or "")
         self.verifier = verifier
         #: The domain's memory state view (see DomainModule.summarize_state);
         #: working memory calls it instead of knowing tool names.
@@ -170,7 +207,10 @@ class Harness:
         )
 
     def budget(self, task: Task) -> Budget:
-        return Budget(self.store, f"task:{task.id}", self.limits)
+        return Budget(
+            self.store, f"task:{task.id}", self.limits,
+            family_scope=self.family_scope,
+        )
 
     def permissions(self, task: Task) -> Permissions:
         """The gate for this task: effects come from the grant, not the tool.
@@ -218,13 +258,17 @@ class Harness:
         Returns ``(task, None)`` when the round ended without a usable proposal.
         The caller must treat the returned task as terminal in that case.
         """
+        # One identity per *logical* model call. Application-level retries (a
+        # new round) mint a new id; transport retries inside one dispatch share
+        # it. This is the join key between the chain, the ledger and receipts.
+        model_call_id = f"mc-{secrets.token_hex(8)}"
         first = task.status == "created"
         if first:
             task = self._commit(
                 task,
                 task.advance("planning").with_model(status="started", attempts=task.model.attempts + 1),
                 "model_started",
-                {"round": context["round"]},
+                {"round": context["round"], "model_call_id": model_call_id},
             )
         else:
             # Every round is a fresh call: validated -> started. Keeping the old
@@ -233,11 +277,15 @@ class Harness:
                 task,
                 task.with_model(status="started", attempts=task.model.attempts + 1),
                 "model_started",
-                {"round": context["round"]},
+                {"round": context["round"], "model_call_id": model_call_id},
             )
 
         intent = self._intent(task, context)
         call_context = {**context, "intent": intent}
+        try:
+            provider.model_call_id = model_call_id  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 — a frozen provider simply does not use it
+            pass
         if self.native_tools:
             # Advertise only what this task may actually call. A tool the gate
             # would deny must not appear in the schema list: the model cannot
@@ -264,12 +312,43 @@ class Harness:
         # any other call, the failed first one is never refunded, and the
         # rejection reason travels in the retry context so the model can fix
         # the shape instead of repeating it.
+        from ..providers.prompt import prompt_profile_for
+        context_policy = None
+        if (os.environ.get(MODE_ENV, "off").strip() != "off"
+                and not prompt_profile_for(call_context).frozen):
+            try:
+                context_policy = policy_from_env(os.environ)
+            except (ValueError, KeyError) as error:
+                raise AgentError("CONTEXT_CONFIG_INVALID", str(error)) from error
         retry_feedback: dict[str, Any] | None = None
         for attempt in range(1, self.PROPOSAL_ATTEMPTS + 1):
             attempt_context = (
                 {**call_context, "retry_feedback": retry_feedback}
                 if retry_feedback is not None else call_context
             )
+            if context_policy is not None:
+                adapter = getattr(provider, "context_capacity_request", None)
+                if not callable(adapter):
+                    task = self.record(task, "context_budget_assessed", {
+                        "round": context["round"], "attempt": attempt,
+                        "model_call_id": model_call_id, "mode": context_policy.mode,
+                        "status": "UNSUPPORTED", "provider_request_sent": False,
+                    })
+                    if context_policy.mode == "enforce":
+                        raise AgentError("CONTEXT_ADAPTER_UNSUPPORTED",
+                                         "provider has no context capacity adapter")
+                else:
+                    messages, tools, completion = adapter(attempt_context)
+                    report = measure_request(messages, tools).assess(
+                        context_policy.budget(completion), context_policy.mode)
+                    task = self.record(task, "context_budget_assessed", {
+                        "round": context["round"], "attempt": attempt,
+                        "model_call_id": model_call_id, **report,
+                    })
+                    if report["estimated_overflow_tokens"] and context_policy.mode == "enforce":
+                        raise AgentError("CONTEXT_CAPACITY_EXCEEDED",
+                                         "estimated request exceeds configured capacity; no request dispatched",
+                                         details=report)
             # Charge before dispatch. A provider that never answers still costs.
             # Providers may declare a context-aware upper bound; local providers
             # fall back to the historical constants.
@@ -281,9 +360,20 @@ class Harness:
                 reserve_cost = int(getattr(provider, "reserve_cost_microusd", self.RESERVED_COST_MICROUSD))
             reserve_tokens = int(reserve_tokens)
             reserve_cost = int(reserve_cost)
+            # The transport retry sink reads these attributes on ``started``.
+            # Publish the *context-aware* reservation used for this logical
+            # call so a retry is priced with the same estimate, not a stale
+            # constructor default.
+            try:
+                provider.reserve_tokens = reserve_tokens
+                provider.reserve_cost_microusd = reserve_cost
+            except Exception:  # noqa: BLE001 — a frozen provider simply ignores it
+                pass
             self.budget(task).charge_call(
                 tokens=reserve_tokens,
                 cost_microusd=reserve_cost,
+                model_call_id=model_call_id,
+                source="work-model",
             )
 
             try:
@@ -296,11 +386,16 @@ class Harness:
                 return self._unknown(task, intent, error), None
 
             try:
-                self.budget(task).settle_call(
+                # The rule lives in Budget.settle_usage. A provider that answered
+                # without usage keeps its reservation; a priced reply settles to
+                # its reported numbers (overruns included, never clipped).
+                facts = _proposal_usage_facts(proposal)
+                self.budget(task).settle_usage(
+                    facts,
                     reserved_tokens=reserve_tokens,
                     reserved_cost_microusd=reserve_cost,
-                    actual_tokens=proposal.tokens,
-                    actual_cost_microusd=proposal.cost_microusd,
+                    model_call_id=model_call_id,
+                    source="work-model",
                 )
                 plan = validate_plan(proposal.plan)
             except AgentError as error:
@@ -367,6 +462,14 @@ class Harness:
                 "Your previous reply produced no tool call. This retry has a "
                 "larger completion budget. Reply with exactly one executable "
                 "tool call now; do not write prose, a plan, or only reasoning."
+            )
+        elif error.code == "EVIDENCE_INVALID":
+            instruction = (
+                "Your previous reply was rejected because its optional `evidence` "
+                "field was malformed. Omit `evidence` entirely unless every entry "
+                "has claim, tool, path and a real 64-character lowercase hex sha256 "
+                "copied from an existing observation; never invent, abbreviate or "
+                "use a placeholder hash. Reply again with one valid executable proposal."
             )
         else:
             cap = min(6, max(1, int(self.max_steps or 1)))
@@ -595,34 +698,28 @@ class Harness:
         if task.status == "planned":
             task = self._commit(task, task.advance("running"), "execution_started", {})
 
-        self.budget(task).charge_read()
+        tool_call_id = f"tc-{secrets.token_hex(8)}"
+        self.budget(task).charge_read(tool_call_id=tool_call_id, source="work-tool")
         task = self._commit(
             task,
             task,
             "tool_started",
-            {"tool": step["tool"], "arguments": step.get("arguments") or {}, "round": round_no},
+            {"tool": step["tool"], "arguments": step.get("arguments") or {},
+             "round": round_no, "tool_call_id": tool_call_id},
         )
         try:
             observation = self.registry.execute(step["tool"], step.get("arguments") or {})
         except AgentError as error:
-            if error.details.get("outcome") == "unknown":
-                task = self._commit(task, task, "tool_unknown", {
-                    "tool": step["tool"],
-                    "code": error.code,
-                    "message": error.message,
-                    "round": round_no,
-                })
+            unknown = classify_outcome(step["tool"], error)
+            if unknown is not None:
+                # The rule lives in ``runtime.tool_outcome``; this entry only
+                # decides where to record it and which transition follows.
+                task = self._commit(task, task, "tool_unknown",
+                                    unknown.chain_detail(round=round_no))
                 failed = task
-                failed.failure = {
-                    "code": "TOOL_OUTCOME_UNKNOWN",
-                    "cause": error.code,
-                    "retryable": False,
-                    "intent_round": round_no,
-                }
-                self._commit(task, failed.advance("failed"), "task_failed", {
-                    "code": "TOOL_OUTCOME_UNKNOWN",
-                    "cause": error.code,
-                })
+                failed.failure = {**unknown.failure(), "intent_round": round_no}
+                self._commit(task, failed.advance("failed"), "task_failed",
+                             unknown.failure())
                 raise
             failed = task
             failed.failure = error.to_dict()
@@ -734,11 +831,13 @@ class Harness:
                 details={"dimension": "reads"},
             )
         for step in steps:
-            budget.charge_read()
+            tool_call_id = f"tc-{secrets.token_hex(8)}"
+            budget.charge_read(tool_call_id=tool_call_id, source="work-tool")
             task = self._commit(task, task, "tool_started", {
                 "tool": step["tool"],
                 "arguments": step.get("arguments") or {},
                 "round": round_no,
+                "tool_call_id": tool_call_id,
             })
         workers = max(1, min(4, len(steps)))
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="fcode-read") as pool:
@@ -769,24 +868,14 @@ class Harness:
     def finish_batch_error(self, task: Task, step: dict[str, Any], error: AgentError,
                            *, round_no: int = 0) -> tuple[Task, bool]:
         """Commit one failed sibling; ``True`` means the task is terminal."""
-        if error.details.get("outcome") == "unknown":
-            task = self._commit(task, task, "tool_unknown", {
-                "tool": step["tool"],
-                "code": error.code,
-                "message": error.message,
-                "round": round_no,
-            })
+        unknown = classify_outcome(step["tool"], error)
+        if unknown is not None:
+            task = self._commit(task, task, "tool_unknown",
+                                unknown.chain_detail(round=round_no))
             failed = task
-            failed.failure = {
-                "code": "TOOL_OUTCOME_UNKNOWN",
-                "cause": error.code,
-                "retryable": False,
-                "intent_round": round_no,
-            }
-            task = self._commit(task, failed.advance("failed"), "task_failed", {
-                "code": "TOOL_OUTCOME_UNKNOWN",
-                "cause": error.code,
-            })
+            failed.failure = {**unknown.failure(), "intent_round": round_no}
+            task = self._commit(task, failed.advance("failed"), "task_failed",
+                                unknown.failure())
             return task, True
         failed = task
         failed.failure = error.to_dict()
@@ -841,7 +930,6 @@ class Harness:
     def _commit(self, previous: Task, updated: Task, event: str, detail: dict[str, Any]) -> Task:
         """Advance the sequence and write one event plus the new body."""
         expected = previous.sequence
-        updated.sequence = expected + 1
         return self.store.save(updated, expected, event, detail)
 
     def _commit_many(

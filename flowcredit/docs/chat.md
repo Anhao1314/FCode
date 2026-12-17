@@ -1,6 +1,6 @@
 # Chat：可流式回答的对话面
 
-FixAccept 现在有两种模型交互，边界是刻意画清的：
+FCode 现在有两种模型交互，边界是刻意画清的：
 
 | | 对话（Chat） | 委托运行（Delegation） |
 | --- | --- | --- |
@@ -77,9 +77,15 @@ OpenAI 兼容 SSE；Kimi 使用 `max_completion_tokens`，不发送 `temperature
 规则：
 
 - 配置保存在用户配置目录的 `chat-config.json`（macOS: `~/Library/Application Support/FixAccept/`，
-  可用 `FCODE_CONFIG_DIR` 覆盖；**不在 viewer 静态根下**），权限 0600，
+  可用 `FCODE_CONFIG_DIR` 覆盖；目录名是历史兼容标识，产品品牌为 FCode；**不在 viewer 静态根下**），权限 0600，
   **不进仓库、不进事件链、不出现在任何 API 响应里**（GET 只返回
   `api_key_set` 与 `sk-…后四位`）；
+- **桌面与 CLI 共用同一个用户配置**：普通桌面启动不再把 `FCODE_CONFIG_DIR` 指向旧的
+  `Application Support/FCode/config`；启动迁移会从 `FCode/chat-config.json`、
+  `FCode/config/chat-config.json` 等旧位置**只补缺失的 provider/字段**，不覆盖已有显式值。
+  此前桌面只读到仅含 Kimi 的旧文件、而 DeepSeek 块留在上一层 FCode 配置里，导致对话框没有
+  DeepSeek 可选；迁移合并后 DeepSeek/思考强度在桌面与 CLI 一致可用。设置页未配置任何云端模型时，
+  Work 模型菜单会明确提示哪些模型未配置及入口（不再静默隐藏）。
 - 优先级：**设置页 > 环境变量 > 默认**；留空保存 = 清除该项回落到环境变量，
   「清除密钥」按钮只清 Key；
 - 价格必填且必须为正整数（fail-closed 计费不放松）；Kimi 用
@@ -88,12 +94,18 @@ OpenAI 兼容 SSE；Kimi 使用 `max_completion_tokens`，不发送 `temperature
   静态服务器对 `chat-config.json` 与 `.sqlite` 一律 404；
 - Kimi/DeepSeek 的 `base_url` 不允许从设置/API 覆盖（只认环境变量或内置域名），
   避免一次配置写入把已保存的 key 引到别处；本地模型的端点仍可编辑；
-- **当前只作用于对话**；委托运行的 provider 仍由环境变量配置
-  （provider 泛化合并后统一）。
+- 设置页的 provider 配置同时用于对话与委托运行（`/api/models` 与 `/api/chat/models` 共用
+  `provider_catalog`）；显式环境变量优先于设置页，空白环境变量不抹掉设置页。
+- **对话模型卡**：按 Kimi Code 的卡片语言呈现模型主副标题、当前勾选和底部
+  “思考强度”；强度只在模型目录声明 `supportsEffort` 时启用（标准/进阶/极致，
+  对应 low/medium/high），并随 `/api/chat/send`、edit、regenerate 发送
+  `effort`；不支持强度的模型显示“该模型不支持”。设置入口保留在卡片底部。
 
 API：`GET/POST /api/settings/chat-config`、`GET /api/chat/models`。
 
 ## 执行卡（chat v2 · P1）
+
+执行提案的 `mode` 支持 `script`（写脚本并运行）、`open`（模型按目标自主规划步骤，推荐生成/分析/创作类任务）和 `research`（抓取指定来源）。`goal` 必须保留用户原话要求的最终交付物、格式和关键约束；确认后任务绑定里的 `goalContract` 以对话最后一条用户消息为准，操作者在卡片里显式改写目标时以改写后的 `userGoal` 为准（详见 [goal-delivery.md](goal-delivery.md)）。
 
 对话可以调用**只读工具**（ls_workspace/read_file，多轮、受权限门与 read 预算约束）；写操作仍不直接执行，模型可以在回答里**提出**一次执行。它写在回答末尾的一个
 围栏块里：
@@ -127,6 +139,26 @@ API：`GET/POST /api/settings/chat-config`、`GET /api/chat/models`。
 没有真实模型时，`FCODE_CHAT_MOCK_ACTION`（JSON）让离线 mock 追加一个脚本化的提案块，
 仅 mock 读取，真实 provider 永远不看它；`tests/test_chat_action.py` 用它覆盖解析、锚点、
 确认端点与编辑合并。
+
+## 结构化组件（`fcode-ui` v1）
+
+真实模型的 system prompt（`chat.py::CHAT_SYSTEM_PROMPT`）声明了一个只读、类型化的
+围栏协议；渲染器在 `viewer/core/dynamic-components.js`，两侧字段集合一致：
+
+```fcode-ui
+{"version": 1, "type": "table", "title": "…", "columns": ["…"], "rows": [["…", 1]]}
+```
+
+- 只有四种类型：`table`（columns 1–6、rows ≤30）、`bar`（items ≤20、可选 unit）、
+  `progress`（0 ≤ value ≤ max、可选 unit）、`evidence`（reference ≤180、summary ≤600）；
+  `version` 必须为 1，未知类型或多余字段整块拒绝。
+- 渲染是**固定模板 + 全部转义**：不接受 HTML/JS、图片/远程资源、工具调用、审批控件；
+  标题固定标注「模型生成 · 未核验」，`evidence` 额外标注「待核验引用 · 不代表证据链或
+  验收通过」。它不能冒充 Runtime 状态。
+- 协议无效、超过 16 KB 或围栏未闭合时降级为惰性文本预览；普通代码块超过 64 KiB
+  时只渲染前 64 KiB（含未闭合块），降级路径同样转义，不执行任何标记。
+- 历史消息重放走同一条 `renderAssistantMarkdown`，组件不是一次性前端状态；刷新后仍
+  从消息原文重新校验渲染。
 
 ## 长期记忆
 

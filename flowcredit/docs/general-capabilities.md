@@ -127,10 +127,22 @@ MCP 工具不自声明副作用：**一切导入默认 consequential（过审批
 ## 4. MCP 桥 v1 的边界
 
 做：stdio 传输（本地进程）、`initialize`/`tools/list`/`tools/call`、
-JSON-RPC 2.0（stdlib 实现，行分隔）、逐工具导入与拒收（schema 含
-object/union/非字符串数组等门控无法校验的类型 → 拒收并给出理由）、
-失联降级（`/api/mcp` 如实报告 per-server 可用性；调用时预检失败为
-confirmed `MCP_SERVER_UNAVAILABLE`，发出后超时/失联为 unknown）。
+JSON-RPC 2.0（stdlib 实现，行分隔）、逐工具导入与拒收、失联降级
+（`/api/mcp` 如实报告 per-server 可用性；调用时预检失败为 confirmed
+`MCP_SERVER_UNAVAILABLE`，发出后超时/失联为 unknown）。
+
+**2026-12 参数 schema**：嵌套 object、对象数组、`anyOf`/`oneOf`/`allOf`、
+本地 `$ref`（`#/$defs/...` / `#/definitions/...`）不再导致整件工具被拒。
+导入时把提供方的 `inputSchema` **原样**挂在参数上（`Param.schema`），
+网关用同一份文档校验，模型看到的也是同一份——三方不会漂移。校验器是
+标准库实现（项目保持零依赖），支持 type/properties/required/
+additionalProperties/items/prefixItems/enum/const/union/not/数值与长度
+约束/pattern，未知关键字按 JSON Schema 规范忽略。两条运行时规则：
+整数值的浮点（`2.0`）归一成整数（证据链不能哈希浮点），非整浮点与超过
+64KB 的参数在网关明确拒绝、不发请求。仍拒收的只有无法离线校验的形态：
+外部 `$ref`（解析它意味着导入时联网）与顶层 union（没有命名参数可调用）。
+工具名归一：`Docs-Search` → `mcp__server__docs_search`，调用时仍用
+server 的原名；`readonlyTools` 两种拼写都认。
 
 不做（v2 及以后）：HTTP 传输、MCP resources/prompts、外部计费工具定价
 （配置位 `billing` 已预留，值恒为 `not-configured`）、自进化、多
@@ -140,7 +152,9 @@ Agent 编排。
 版 `run_command`（白名单 + 参数策略 + 审批 + 收据，见 4b）；原"浏览
 器自动化（不自建）"已按分层决策经 MCP 导入 `playwright-mcp`（4b）。
 仍未做的：系统级沙箱（容器/seccomp）、自由形态 shell（无白名单的
-任意命令行）、HTTP 传输的 MCP。
+任意命令行）、HTTP 传输的 MCP。运行目录内的写入隔离已由持久终端的
+Seatbelt（macOS）承担——`run_command` 本身仍只有 argv 白名单这一层，
+它今天就能写任意路径，这一事实写在 4b。
 
 密钥纪律：`mcp.json` 的 env 值支持 `"env:VAR_NAME"` 从启动进程解析，
 密钥不落盘；配置内容不进 trace。
@@ -170,22 +184,44 @@ Agent 编排。
   ruff/mypy/tox/nox、cargo/go/make/cmake/ctest/ninja、mvn/gradle/dotnet、
   bundle/rake/ruby/composer/php/swift 等常见项目测试命令）+ `commands.json`
   （与 mcp.json 同级，主机审阅；只可加条目，不可弱化内置规则）。
-- **参数策略**：解释器只跑 workspace 内脚本文件（`-c`/`-e`/`-m` 一律
-  拒绝——内联代码是文件监狱看不见的逻辑逃逸）；git 只放行
-  status/diff/log/add/commit（无网络、无改史、无 `-C/--git-dir` 改址）；
+- **参数策略**：解释器只跑 workspace 内脚本文件（`-c`/`-e` 内联代码
+  拒绝——文件监狱看不见的逻辑逃逸会绕过沙箱）；`python -m <module>` 跑
+  白名单模块（unittest / pytest / venv / compileall / mypy / ruff /
+  coverage / json.tool；`commands.json` 的 `pythonModules` 只可追加），
+  因为 `python3 -m unittest discover` 正是多数 Python 项目的验证命令；
+  git 放行 status/diff/log/show、branch/switch/checkout/restore/stash 与
+  add/commit（无网络——push/fetch/pull/clone 返回
+  `COMMAND_GIT_NETWORK_REFUSED` 并指向交付面板；无改史——reset/rebase、
+  分支删除、stash drop/clear、`-C/--git-dir` 改址全部拒绝）；
   只读工具的路径参数全部过沙箱监狱；任何参数含 shell 语法
   （`;` `&&` `||` `|` `<` `>` 反引号 `$(`）直接拒绝——执行用
   `subprocess` 数组 + `shell=False`，本来就没有 shell 可注入，拒绝是
   政策声明：终端没有 shell，用 shell 语法书写的提议本就不合法。
   （代价：grep 交替用多个 `-e`，不写 `a|b`。）
-- **执行**：cwd=workspace/{runId}/，截止默认 30s（参数上限 120s）；
-  stdout/stderr 合并捕获，64KB 截断并如实标注；退出码与耗时入收据
-  （非零退出码是**确定结果**，不是失败）；子进程环境剥离全部 provider
-  凭据，并注入与沙箱一致的 git 身份（无全局 git config 的主机也能
-  经终端 commit）。
+- **执行**：cwd=workspace/{runId}/，截止默认 120s（参数上限 900s，
+  与声明的验证命令同一个上限）；stdout/stderr 合并捕获，保留**开头
+  48KB + 结尾 16KB**（测试套件的失败摘要在结尾——只留开头时，一段
+  6,983 字的 pytest 输出里模型能看到 0 条失败行；现在是 3/3）；退出码
+  与耗时入收据（非零退出码是**确定结果**，不是失败）；子进程环境剥离
+  全部 provider 凭据，并注入与沙箱一致的 git 身份（无全局 git config
+  的主机也能经终端 commit）。
+- **持久终端 `terminal`**：持久的是**会话状态**，不是进程——每次调用起
+  一个独立进程组，命令结束后回传 `PWD` 与导出变量，下一条命令从那里
+  继续。因此：`cd`/`export` 跨调用保留（shell 局部变量与函数不保留）、
+  每条命令都有自己的真截止时间（静默命令超时 2.00 秒即被终止，旧实现
+  6.01 秒才返回且不报超时）、超时杀整个进程组且会话继续可用、读 stdin
+  的命令立即拿到 EOF、输出归属不会串到下一条命令。macOS 上一律套
+  Seatbelt（写入限工作区）；不能隔离的主机在起进程前拒绝
+  `TERMINAL_JAIL_UNAVAILABLE`，主机可用 `FCODE_ALLOW_UNJAILED_SHELL=1`
+  显式放开。
+- **后台任务**：`terminal(run_in_background=true)` 立即返回 `job_id`，
+  日志落在 `runs/<id>/terminal-jobs/`（不进工作区、不进补丁）；
+  `job_control(job_id, action=status|wait|kill, wait_seconds≤300)` 查看、
+  等待或停止。最长 30 分钟、并发 4 个，运行结束全部回收。
 - **分类**：默认 consequential；命令注册表标 readonly 的纯读命令
-  （ls/cat/grep/find/wc/diff/git status|diff|log）免审批——与
-  read_document 同等待遇。分类权在主机注册表，不在模型提议。
+  （ls/cat/grep/find/wc/diff/git status|diff|log|show、`git branch` 的
+  列表形式、`git stash list|show`）免审批——与 read_document 同等待遇。
+  分类权在主机注册表，不在模型提议。
 - **超时 = unknown（本批与治理叙事最强的连接点）**：命令已发出而未
   归——杀整个进程组（不让任何残留继续改工作区），记 `COMMAND_TIMEOUT`
   `outcome: unknown`，读取已计费，**绝不自动重跑**。对账凭据就是工作
@@ -255,6 +291,18 @@ git 快照记录文件效应，这些让"批准什么"可审阅，但不构成 O
 计划步骤、答案进下一轮 context）；一次脚本化 provider 的活运行
 （`work/kimi-e2e/ask-operator-live/`）：问题与回答是一次链上工具调用，浏览器里
 的卡片提交后运行继续到 6 轮，产物文件里的内容证明回答进入了模型下一轮的上下文。
+
+## 4d. 目标驱动的交付门（Project Convergence 01）
+
+通用能力不再把“写出一个脚本/网页/报告”等价为完成用户任务。准入时宿主从用户原话推导并冻结
+`spec.goalContract`（视频、音频、图片、文档、数据、网页或显式命名文件）；运行中每轮
+`goal_status` 告诉模型缺少什么，完成时 `GeneralWorld.verify_completion()` 用
+`tools/general/artifact_probe.py` 直接检查工作区字节（容器头/文本结构/JSON 可解析等），
+而不是信任文件名或模型叙述。纯目标缺口先进入有界续跑（`goal_repair_requested` +
+`goal_feedback`），产物有进展时允许渲染脚本→执行→校验的多步链路；停滞或预算耗尽时以
+`GOAL_DELIVERABLE_MISSING` 诚实失败，保留中间产物并标明未验收。成功结果在
+`terminal.result.goal` 绑定宿主探针证据；详见 [goal-delivery.md](goal-delivery.md)。
+探针不依赖外部二进制（无 ffmpeg 也可识别容器头），且不针对鹈鹕、Canvas 或特定文件名写规则。
 
 ## 5. 验收与证据
 

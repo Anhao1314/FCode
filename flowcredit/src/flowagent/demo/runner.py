@@ -172,16 +172,21 @@ def build_stack(
             memory = recall_holder.get("memory")
             if memory is None:
                 return []
-            return [
-                {
+            from ..memory.context import summarize_observation_arguments
+
+            records: list[dict[str, Any]] = []
+            for record in memory.records:
+                arguments, argument_meta = summarize_observation_arguments(
+                    record.arguments)
+                records.append({
                     "round": record.round,
                     "tool": record.tool,
-                    "arguments": dict(record.arguments),
+                    "arguments": arguments,
+                    **argument_meta,
                     "summary": memory._summarise(record),
                     "result_hash": record.result_hash,
-                }
-                for record in memory.records
-            ]
+                })
+            return records
 
         world.memory_records_provider = _records_provider
     registry = ToolRegistry(module.build_tools(world))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import pathlib
 import socketserver
 import sys
@@ -56,6 +57,10 @@ class CrawlPolicyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        # 环回目标默认被网络边界拒绝：本机测试站点由测试显式授权
+        allow = mock.patch.dict(os.environ, {"FCODE_AUDIT_ALLOW_HOSTS": "127.0.0.1"})
+        allow.start()
+        self.addCleanup(allow.stop)
         self._srv = socketserver.TCPServer(("127.0.0.1", 0), _Handler)
         self.port = self._srv.server_address[1]
         threading.Thread(target=self._srv.serve_forever, daemon=True).start()

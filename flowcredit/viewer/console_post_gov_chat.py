@@ -6,7 +6,12 @@ turns a proposal into a team run. No chat message can execute an audit by itself
 
 from __future__ import annotations
 
-__all__ = ["post_gov_chat_send", "post_gov_chat_confirm"]
+__all__ = [
+    "post_gov_chat_send",
+    "post_gov_chat_confirm",
+    "post_gov_chat_tool_recovery",
+    "post_gov_chat_budget",
+]
 
 _INVALID_MODEL = object()
 
@@ -52,6 +57,16 @@ def post_gov_chat_send(handler):
         model=model,
     )
     return handler._stream_chat(events)
+
+
+def post_gov_chat_tool_recovery(handler, thread_id: str):
+    """治理 Chat 的对账入口：与主 Chat 同一段身份与证据规则。"""
+    chat = _gov_chat(handler)
+    if chat is None:
+        return None
+    from console_post_chat import apply_tool_recovery
+
+    return apply_tool_recovery(handler, chat, thread_id)
 
 
 def post_gov_chat_confirm(handler, thread_id: str):
@@ -109,3 +124,13 @@ def post_gov_chat_confirm(handler, thread_id: str):
             500,
         )
     return handler._json({"run": run, "thread_id": thread_id}, 202)
+
+
+def post_gov_chat_budget(handler, thread_id: str):
+    """治理 Chat 的扩额入口：同一个实现，只是服务换了。"""
+    from console_post_chat import apply_chat_budget
+
+    chat = _gov_chat(handler)
+    if chat is None:
+        return None
+    return apply_chat_budget(handler, chat, thread_id)

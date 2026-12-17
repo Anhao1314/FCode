@@ -28,7 +28,7 @@ function makeEl() {
   return { hidden: false, innerHTML: "", textContent: "", className: "", dataset: {}, title: "" };
 }
 
-function setup({ active = null } = {}) {
+function setup({ active = null, deferred = false } = {}) {
   const calls = { liveApply: [], render: [], renderMain: [], notify: [], toast: [],
     renderTabs: 0, renderNav: 0, refreshRuns: [], setComposerRunning: [],
     paintThread: [], paintApproval: 0, paintQueuedMsgs: 0, loadReviewProfile: [],
@@ -37,6 +37,13 @@ function setup({ active = null } = {}) {
   const sessions = new Map();
   const store = { sessionId: null, key: null, trace: null, check: null };
   const cache = new Map();
+  const pendingPaint = new Set();
+  const flushPaint = () => {
+    for (const s of pendingPaint) {
+      if (sessions.get(s.id) === s && deps.activeSession() === s && !s.finished && !s.failed) deps.liveApply(s, s.lastData);
+    }
+    pendingPaint.clear();
+  };
   const deps = {
     sessions, store, cache,
     viewGate: { begin() {} },
@@ -49,6 +56,9 @@ function setup({ active = null } = {}) {
     render: (trace, title) => calls.render.push({ trace, title }),
     refreshRuns: opts => calls.refreshRuns.push(opts),
     liveApply: (s, data) => calls.liveApply.push({ s, data }),
+    ingestLiveState: (s, data) => { s.pending = data.pending || null; },
+    scheduleLiveApply: s => { pendingPaint.add(s); if (!deferred) flushPaint(); },
+    cancelLiveApply: s => pendingPaint.delete(s),
     liveShell: () => {},
     paintThread: (s, trace) => calls.paintThread.push({ s, trace }),
     paintApproval: () => { calls.paintApproval += 1; },
@@ -73,7 +83,7 @@ function setup({ active = null } = {}) {
     querySelector: () => null,
   };
   const els = {};
-  return { live, sessions, store, cache, calls, els };
+  return { live, sessions, store, cache, calls, els, flushPaint, pendingPaint };
 }
 
 test("openLive:新会话走 loading 态并接流;store.key 指向运行", () => {
@@ -121,13 +131,17 @@ test("snapshot 帧:后台会话只 stash,不动主区", () => {
   assert.ok(calls.renderTabs >= 1, "标签点更新");
 });
 
-test("append 帧:delta 合并进 trace,pending 透传", () => {
+test("append 帧:先快照握手,delta 合并进 trace,pending 透传", () => {
   const { live, sessions, calls } = setup({ active: "SESSION" });
   globalThis.EventSource = FakeEventSource;
   live.openLive("run-4", "任务", "full");
   const s = sessions.get("run-4");
-  s.trace = { events: [], rounds: [] };
+  FakeEventSource.last.emit("snapshot", {
+    snapshot: { events: [], rounds: [] }, version: 1, finished: false,
+  });
+  calls.liveApply.length = 0;
   FakeEventSource.last.emit("append", {
+    version: 2,
     events: [{ at: "t2" }], rounds: [{ round: 1 }], roundStart: 0,
     pending: { id: "ap-1", kind: "approval" },
   });
@@ -218,4 +232,45 @@ test("connection:opened/snapshot/done 推进,断流 error 不伪造终态", () =
   es.emit("done", {});
   assert.equal(s.connection.phase, "finished");
   assert.equal(s.connection.terminal, "done");
+});
+
+test("same frame: append applies before paint; terminal cancels stale paint", () => {
+  const { live, sessions, calls, flushPaint, pendingPaint } = setup({ active: "SESSION", deferred: true });
+  globalThis.EventSource = FakeEventSource;
+  live.openLive("burst", "任务", "full");
+  const s = sessions.get("burst");
+  const es = FakeEventSource.last;
+  es.emit("snapshot", { snapshot: { events: [{ seq: 1 }], rounds: [] } });
+  es.emit("append", { events: [{ seq: 2 }], pending: { id: "ap" } });
+  assert.equal(s.trace.events.length, 2);
+  assert.equal(s.pending.id, "ap");
+  assert.equal(calls.liveApply.length, 0);
+  es.emit("append", { events: [{ seq: 3 }], terminal: { status: "succeeded" }, finished: true });
+  assert.equal(s.trace.events.length, 3);
+  assert.equal(s.finished, true);
+  assert.equal(s.pending, null);
+  assert.equal(pendingPaint.size, 0);
+  const count = calls.liveApply.length;
+  es.emit("append", { events: [{ seq: 4 }] });
+  flushPaint();
+  assert.equal(s.trace.events.length, 3);
+  assert.equal(calls.liveApply.length, count);
+});
+
+test("replaced source and closed session cannot enqueue a paint", () => {
+  const { live, sessions, pendingPaint } = setup({ active: "SESSION", deferred: true });
+  globalThis.EventSource = FakeEventSource;
+  live.openLive("replace", "任务", "full");
+  const s = sessions.get("replace");
+  const old = FakeEventSource.last;
+  live.attachStream(s);
+  const fresh = FakeEventSource.last;
+  old.emit("snapshot", { snapshot: { events: [1] } });
+  assert.equal(s.trace, null);
+  fresh.emit("snapshot", { snapshot: { events: [2] } });
+  assert.deepEqual(s.trace.events, [2]);
+  live.closeSessionTab("replace");
+  fresh.emit("append", { events: [3] });
+  assert.equal(pendingPaint.size, 0);
+  assert.deepEqual(s.trace.events, [2]);
 });

@@ -32,7 +32,8 @@ from ..base import EFFECT_NETWORK, EFFECT_READ, EFFECT_WRITE, Param, ToolSpec
 from .browser import BrowserRunner
 from .code_index import WorkspaceIndex
 from .coding_contract import coding_path_violation
-from .commands import CommandRunner, MAX_TIMEOUT_SECONDS
+from .commands import CommandRunner
+from .exec import DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, jail_available
 from .fetch import UrlFetcher
 from .knowledge import KnowledgeIndex, KnowledgeSource, summarize_search_knowledge
 from .motion_quality import analyze_motion, merge_quality
@@ -50,6 +51,15 @@ MAX_BLOCK_REASON_CHARS = 600
 #: model must emit a skeleton and append the remaining chunks.
 MOTION_MAX_SINGLE_WRITE_CHARS = 3_000
 
+#: Source-level tool limits (characters/bytes/entries/time). These stop large
+#: workspace reads/searches before they can become a model/event payload.
+MAX_READ_TOOL_BYTES = 128 * 1024
+MAX_READ_TOOL_LINE_CHARS = 4_000
+MAX_REPO_MAP_PY_BYTES = 512 * 1024
+MAX_SEARCH_FILES = 5_000
+MAX_SEARCH_SECONDS = 5.0
+MAX_MOTION_HTML_BYTES = 2 * 1024 * 1024
+
 
 def _out(name: str, kind: str, required: bool = True, nullable: bool = False) -> Param:
     return Param(name=name, kind=kind, required=required, nullable=nullable)
@@ -61,7 +71,11 @@ def build_general_tools(
     *,
     fetch_guard: Callable[[str], None] | None = None,
     command_runner: CommandRunner | None = None,
-    terminal_jail: bool = False,
+    terminal_jail: bool | None = None,
+    #: Receives callables that stop whatever the toolset started and outlives
+    #: a call (the persistent shell's background jobs). The owner of the run
+    #: calls them when the run ends; ``None`` leaves that to garbage collection.
+    teardowns: list[Callable[[], None]] | None = None,
     browser_artifact_root: Path | None = None,
     motion_probe: Any = None,
     repair_policy: bool = False,
@@ -124,8 +138,8 @@ def build_general_tools(
     scaffolded: frozenset[str] = frozenset(scaffolded_paths)
 
     def ls_workspace(_: dict[str, Any]) -> dict[str, Any]:
-        entries = sandbox.ls()
-        return {"entries": entries, "count": len(entries)}
+        # Bounded at the source: a monorepo root cannot flood the chain.
+        return sandbox.ls_inventory()
 
     def read_file(arguments: dict[str, Any]) -> dict[str, Any]:
         """Read one file, optionally a 1-based line range.
@@ -135,10 +149,22 @@ def build_general_tools(
         再写内联脚本去数行（真实踩过：模型为看一段代码用 python3 -c，被
         命令策略反复拒绝）。
         """
-        record = sandbox.read(arguments["path"])
         offset = arguments.get("offset")
         limit = arguments.get("limit")
         if offset is None and limit is None:
+            try:
+                record = sandbox.read(
+                    arguments["path"], max_bytes=MAX_READ_TOOL_BYTES,
+                )
+            except AgentError as error:
+                if error.code == "SANDBOX_FILE_TOO_LARGE":
+                    raise AgentError(
+                        "READ_FILE_TOO_LARGE",
+                        f"{arguments['path']!r} exceeds the {MAX_READ_TOOL_BYTES}-byte "
+                        "full-read cap; read a line range with read_file(offset, limit)",
+                        details=dict(getattr(error, "details", {}) or {}),
+                    ) from None
+                raise
             previous = read_cache.get(record["path"])
             read_cache[record["path"]] = record["sha256"]
             if previous == record["sha256"] and not bool(arguments.get("force")):
@@ -164,23 +190,10 @@ def build_general_tools(
             raise AgentError("READ_RANGE_INVALID", "offset is 1-based and must be >= 1")
         if count < 1 or count > 400:
             raise AgentError("READ_RANGE_INVALID", "limit must be between 1 and 400")
-        lines = str(record.get("content") or "").splitlines()
-        total = len(lines)
-        sl = lines[start - 1:start - 1 + count]
-        from ...core.hashing import digest_bytes  # noqa: PLC0415 — 局部导入避免环
-
-        slice_text = "\n".join(sl)
-        return {
-            "path": record["path"],
-            "content": slice_text,
-            "sha256": digest_bytes(slice_text.encode("utf-8")),
-            "bytes": len(slice_text.encode("utf-8")),
-            "file_sha256": record.get("sha256"),
-            "start_line": start,
-            "end_line": start - 1 + len(sl),
-            "total_lines": total,
-            "range": True,
-        }
+        return sandbox.read_lines(
+            arguments["path"], start=start, count=count,
+            max_line_chars=MAX_READ_TOOL_LINE_CHARS,
+        )
 
     def grep_workspace(arguments: dict[str, Any]) -> dict[str, Any]:
         """Regex content search across the sandbox, jailed and capped.
@@ -206,14 +219,22 @@ def build_general_tools(
         searched = 0
         skipped_binary = 0
         truncated = False
-        for entry in sandbox.ls():
+        scanned = sandbox.list_files_bounded(
+            max_entries=MAX_SEARCH_FILES, max_seconds=MAX_SEARCH_SECONDS,
+        )
+        scan_truncated = bool(scanned.get("truncated"))
+        for entry in scanned["entries"]:
             relative = entry["path"]
             if entry["bytes"] > 512 * 1024:
                 skipped_binary += 1
                 continue
             if glob_filter and not fnmatch.fnmatch(relative, glob_filter):
                 continue
-            record = sandbox.read(relative)
+            try:
+                record = sandbox.read(relative, max_bytes=512 * 1024)
+            except AgentError:
+                skipped_binary += 1
+                continue
             text = record["content"]
             if "\x00" in text[:8192]:
                 skipped_binary += 1
@@ -235,29 +256,43 @@ def build_general_tools(
                     break  # per-file cap: one hot file cannot eat the budget
             if truncated:
                 break
-        return {
+        result = {
             "matches": matches,
             "count": len(matches),
             "searched_files": searched,
             "skipped_binary": skipped_binary,
-            "truncated": truncated,
+            "truncated": truncated or scan_truncated,
         }
+        if scan_truncated:
+            result["scan_truncated"] = True
+            result["scan_truncated_reason"] = scanned.get("truncated_reason") or "entry_limit"
+        return result
 
     def find_files(arguments: dict[str, Any]) -> dict[str, Any]:
-        """fnmatch file listing over the jailed inventory."""
+        """fnmatch file listing over a bounded jailed path walk."""
         import fnmatch
 
         pattern = str(arguments["pattern"] or "").strip()
         if not pattern:
             raise AgentError("FIND_PATTERN_REQUIRED", "pattern is required (e.g. *.md or src/*.py)")
-        matches = []
-        for entry in sandbox.ls():
+        matches: list[dict[str, Any]] = []
+        more_matches = False
+        scanned = sandbox.list_files_bounded(
+            max_entries=MAX_SEARCH_FILES, max_seconds=MAX_SEARCH_SECONDS,
+        )
+        for entry in scanned["entries"]:
             relative = entry["path"]
             if fnmatch.fnmatch(relative, pattern) or fnmatch.fnmatch(relative.split("/")[-1], pattern):
-                matches.append({"path": relative, "bytes": entry["bytes"]})
-            if len(matches) >= 200:
-                break
-        return {"paths": matches, "count": len(matches), "truncated": len(matches) >= 200}
+                if len(matches) < 200:
+                    matches.append({"path": relative, "bytes": entry["bytes"]})
+                else:
+                    more_matches = True
+                    break
+        return {
+            "paths": matches,
+            "count": len(matches),
+            "truncated": more_matches or bool(scanned.get("truncated")),
+        }
 
     def git_status(_: dict[str, Any]) -> dict[str, Any]:
         return sandbox.status()
@@ -271,8 +306,22 @@ def build_general_tools(
         unavailable instead of inventing a pass.
         """
         path = str(arguments.get("path") or "index.html")
-        record = sandbox.read(path)
-        cache_key = (str(record.get("path") or path), str(record.get("sha256") or ""))
+        try:
+            record = sandbox.read(path, max_bytes=MAX_MOTION_HTML_BYTES)
+        except AgentError as error:
+            if error.code == "SANDBOX_FILE_TOO_LARGE":
+                raise AgentError(
+                    "MOTION_ARTIFACT_TOO_LARGE",
+                    f"{path!r} exceeds the {MAX_MOTION_HTML_BYTES}-byte motion artifact cap",
+                ) from None
+            raise
+        record_path = str(record.get("path") or path)
+        record_sha = str(record.get("sha256") or "")
+        record_bytes = int(record.get("bytes") or 0)
+        # A probe-less verdict (static only) must not be reused once a rendered
+        # probe is attached to the same world, and vice versa.
+        probe_key = id(motion_probe) if motion_probe is not None else None
+        cache_key = (record_path, record_sha, probe_key)
         if cache_key in quality_cache:
             cached = dict(quality_cache[cache_key])
             cached["cached"] = True
@@ -282,9 +331,18 @@ def build_general_tools(
             )
             return cached
         result = analyze_motion(str(record.get("content") or ""))
-        result = merge_quality(
-            result, motion_probe.probe(path) if motion_probe is not None else None,
-        )
+        raw_probe = motion_probe.probe(record_path) if motion_probe is not None else None
+        result = merge_quality(result, raw_probe)
+        probe_sha = str(raw_probe.get("html_sha256") or "") if isinstance(raw_probe, dict) else ""
+        artifact_changed = bool(isinstance(raw_probe, dict) and raw_probe.get("artifact_changed"))
+        if probe_sha and probe_sha != record_sha:
+            artifact_changed = True
+        try:
+            after = sandbox.read(record_path)
+            if str(after.get("sha256") or "") != record_sha:
+                artifact_changed = True
+        except AgentError:
+            artifact_changed = True
         # The frame names/hashes and contact-sheet path are for the host and
         # the delivery card. Sending them to the model would spend tokens on
         # data it cannot see; the geometry summary is the actionable part.
@@ -309,8 +367,51 @@ def build_general_tools(
         })
         result.setdefault("required_fixes", [])
         result.setdefault("foot_pedal_details", [])
+        result.setdefault("implementation", "declarative")
+        result.setdefault("canvas_count", 0)
+        result.setdefault("canvas_nonblank", False)
+        result.setdefault("canvas_frames", 0)
+        result["path"] = record_path
+        result["sha256"] = record_sha
+        result["bytes"] = record_bytes
+        result["artifact"] = {
+            "path": record_path, "sha256": record_sha, "bytes": record_bytes,
+        }
+        if artifact_changed:
+            message = (
+                "artifact changed during motion_check; re-run motion_check on the current file"
+            )
+            issues = list(result.get("issues") or [])
+            if message not in issues:
+                issues.append(message)
+            fixes = list(result.get("required_fixes") or [])
+            fixes.append({
+                "code": "ARTIFACT_CHANGED_DURING_CHECK",
+                "selector": "", "expected": "stable artifact bytes before/after the probe",
+                "actual": "file changed", "message": message,
+            })
+            coverage = dict(result.get("coverage") or {})
+            required = list(coverage.get("required") or ["artifact_stability"])
+            if "artifact_stability" not in required:
+                required.append("artifact_stability")
+            covered = list(coverage.get("covered") or [])
+            result.update({
+                "status": "fail",
+                "score": 0,
+                "issues": issues,
+                "required_fixes": fixes,
+                "coverage": {
+                    "required": required, "covered": covered,
+                    "uncovered": [name for name in required if name not in covered],
+                    "complete": False,
+                },
+                "artifact_changed": True,
+            })
+            if probe_sha:
+                result["probe_sha256"] = probe_sha
         result["cached"] = False
-        quality_cache[cache_key] = dict(result)
+        if not artifact_changed:
+            quality_cache[cache_key] = dict(result)
         return result
 
     def write_file(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -358,7 +459,18 @@ def build_general_tools(
             )
         target, _ = sandbox.resolve(str(arguments["path"]))
         if append and target.is_file():
-            existing = sandbox.read(relative)["content"]
+            try:
+                existing = sandbox.read(
+                    relative, max_bytes=MAX_WRITE_CHARS,
+                )["content"]
+            except AgentError as error:
+                if error.code == "SANDBOX_FILE_TOO_LARGE":
+                    raise AgentError(
+                        "WRITE_TOO_LARGE_USE_EDIT",
+                        f"{relative!r} is already too large to append within the "
+                        f"{MAX_WRITE_CHARS}-character write cap; use edit_file for a bounded change",
+                    ) from None
+                raise
             content = existing + content
         record = sandbox.write(arguments["path"], content)
         written_paths.add(str(record.get("path") or relative))
@@ -393,28 +505,92 @@ def build_general_tools(
         return record
 
     def run_command(arguments: dict[str, Any]) -> dict[str, Any]:
+        command = str(arguments["command"])
+        args = [str(item) for item in (arguments.get("args") or [])]
+        if len(command) > 2_000:
+            raise AgentError("COMMAND_ARGUMENTS_INVALID", "command exceeds 2000 characters")
+        if len(args) > 32 or any(len(arg) > 1_000 for arg in args):
+            raise AgentError(
+                "COMMAND_ARGUMENTS_INVALID",
+                "args must be at most 32 items, each no longer than 1000 characters",
+            )
         return runner.run(
-            arguments["command"],
-            list(arguments.get("args") or []),
+            command, args,
             timeout_seconds=arguments.get("timeout_seconds"),
         )
 
+    # The persistent shell is confined wherever the host can confine it — that
+    # is what makes "writes stay in the workspace" true rather than promised.
+    # On a host that cannot confine a process the tool refuses before any
+    # process starts, unless the host said in so many words that it accepts an
+    # open shell (``terminal_jail=False``, or ``FCODE_ALLOW_UNJAILED_SHELL=1``).
+    terminal_confined = jail_available() if terminal_jail is None else bool(terminal_jail)
     _terminal_shell: list = []  # 惰性创建,闭包持有
 
-    def terminal(arguments: dict[str, Any]) -> dict[str, Any]:
-        """Execute a command in a persistent bash session.
-
-        First call spawns the shell; subsequent calls reuse it —
-        cd, export, venv activation persist across calls. The session
-        dies with the run (daemon child of the server process).
-        """
-        from .terminal import PersistentShell
-
+    def _shell():
         if not _terminal_shell:
-            _terminal_shell.append(PersistentShell(sandbox.root, jail=terminal_jail))
-        return _terminal_shell[0].execute(
-            str(arguments["command"]),
-            timeout=float(arguments.get("timeout_seconds") or 60),
+            from .terminal import PersistentShell
+
+            # Job logs live beside the workspace, never inside it: they are
+            # not a deliverable and must not reach the patch.
+            shell = PersistentShell(
+                sandbox.root, jail=terminal_confined, log_dir=sandbox.root.parent / "terminal-jobs",
+            )
+            _terminal_shell.append(shell)
+            if teardowns is not None and shell.close not in teardowns:
+                teardowns.append(shell.close)
+        return _terminal_shell[0]
+
+    def _open_shell_allowed() -> bool:
+        # Read at call time: the host may opt in while the server is running.
+        return terminal_jail is False or os.environ.get("FCODE_ALLOW_UNJAILED_SHELL") == "1"
+
+    def terminal(arguments: dict[str, Any]) -> dict[str, Any]:
+        """One command in a session whose exported state persists across calls.
+
+        cd/export carry over; each command is still its own process group with
+        its own deadline, so a hang is stopped without losing the session.
+        ``run_in_background`` starts a job that outlives the call and is
+        inspected through ``job_control``.
+        """
+        if not terminal_confined and not _open_shell_allowed():
+            raise AgentError(
+                "TERMINAL_JAIL_UNAVAILABLE",
+                "this host cannot confine a shell, so the terminal is not available here; "
+                "use run_command (the host may opt in with FCODE_ALLOW_UNJAILED_SHELL=1)",
+            )
+        shell = _shell()
+        command = str(arguments["command"])
+        timeout = arguments.get("timeout_seconds")
+        if arguments.get("run_in_background"):
+            started = shell.run_background(command)
+            return {
+                "output": "",
+                "exit_code": None,
+                "call_count": shell.calls,
+                "truncated": False,
+                "duration_ms": 0,
+                "jailed": started["jailed"],
+                "job_id": started["job_id"],
+                "log_path": started["log_path"],
+            }
+        return shell.execute(
+            command,
+            timeout=float(timeout) if timeout is not None else DEFAULT_TIMEOUT_SECONDS,
+        )
+
+    def job_control(arguments: dict[str, Any]) -> dict[str, Any]:
+        if not _terminal_shell:
+            raise AgentError(
+                "JOB_UNKNOWN",
+                "no terminal session in this run yet; start a job with terminal(run_in_background=true)",
+            )
+        job_id = str(arguments.get("job_id") or "")
+        action = str(arguments.get("action") or "status")
+        if action == "kill":
+            return _terminal_shell[0].job_kill(job_id)
+        return _terminal_shell[0].job_status(
+            job_id, wait_seconds=float(arguments.get("wait_seconds") or 0),
         )
 
     def repo_map(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -469,31 +645,35 @@ def build_general_tools(
                 except OSError:
                     continue
                 entry: dict[str, Any] = {"path": relative, "bytes": size}
-                if name.endswith(".py") and symbols < 1_500:
+                if name.endswith(".py") and symbols < 1_500 and size <= MAX_REPO_MAP_PY_BYTES:
                     try:
-                        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-                    except (SyntaxError, OSError):
+                        with path.open("rb") as handle:
+                            source = handle.read(MAX_REPO_MAP_PY_BYTES + 1)
+                        if len(source) > MAX_REPO_MAP_PY_BYTES:
+                            source = b""
+                        tree = ast.parse(source.decode("utf-8", errors="replace"))
+                    except (SyntaxError, OSError, ValueError):
                         tree = None
                     names: list[str] = []
                     imports: list[str] = []
                     for node in (tree.body if tree is not None else []):
                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                             if len(names) < 40:
-                                names.append(f"def {node.name}:{node.lineno}")
+                                names.append(f"def {node.name[:160]}:{node.lineno}")
                         elif isinstance(node, ast.ClassDef):
                             if len(names) < 40:
-                                names.append(f"class {node.name}:{node.lineno}")
+                                names.append(f"class {node.name[:160]}:{node.lineno}")
                         elif isinstance(node, ast.ImportFrom) and node.module:
                             # Local import edges: "who imports whom" is what a
                             # repair needs first — one map call replaces the
                             # grep round-trips the model used to spend.
                             if len(imports) < 12:
-                                imports.append(f"{node.module}:{node.lineno}")
+                                imports.append(f"{node.module[:160]}:{node.lineno}")
                         elif isinstance(node, ast.Import):
                             for alias in node.names:
                                 if len(imports) >= 12:
                                     break
-                                imports.append(f"{alias.name}:{node.lineno}")
+                                imports.append(f"{alias.name[:160]}:{node.lineno}")
                     if names:
                         entry["symbols"] = names
                         symbols += len(names)
@@ -1164,14 +1344,22 @@ def build_general_tools(
         ToolSpec(
             name="run_command",
             summarize=summaries.summarize_run_command,
-            summary="Run one whitelisted command in the workspace (no shell); timeouts are unknown outcomes",
+            summary=(
+                "Run one whitelisted command in the workspace (no shell); timeouts are unknown outcomes. "
+                "python -m <module> works for the allowlisted modules (unittest, pytest, …); "
+                "git covers status/diff/log/show/branch/switch/checkout/restore/stash/add/commit, never network git"
+            ),
             effect=EFFECT_WRITE,
             params=(
                 Param(
                     name="command",
                     kind="string",
                     required=True,
-                    description="program name from the host whitelist (python/python3/node/git/ls/cat/grep/find/wc/diff/pytest/unittest)",
+                    max_length=2_000,
+                    description=(
+                        "program name from the host whitelist (python/python3/node/git/ls/cat/grep/find/wc/diff/"
+                        "pytest/unittest/npm/…)"
+                    ),
                 ),
                 Param(
                     name="args",
@@ -1186,7 +1374,10 @@ def build_general_tools(
                     required=False,
                     minimum=1,
                     maximum=MAX_TIMEOUT_SECONDS,
-                    description=f"deadline in seconds (default 30, at most {MAX_TIMEOUT_SECONDS})",
+                    description=(
+                        f"deadline in seconds (default {DEFAULT_TIMEOUT_SECONDS}, at most {MAX_TIMEOUT_SECONDS}); "
+                        "anything longer belongs in a background job (terminal with run_in_background=true)"
+                    ),
                 ),
             ),
             handler=run_command,
@@ -1200,33 +1391,108 @@ def build_general_tools(
                 _out("readonly", "boolean"),
                 _out("computed", "boolean"),
             ),
-            version="1.0",
+            # 1.1: the deadline ceiling rose from 120s and the retained
+            # output is now head + tail.
+            version="1.1",
+            summary_version=2,
         ),
         ToolSpec(
             name="terminal",
             summarize=summaries.summarize_terminal,
-            summary="Execute a command in a persistent bash session; cd/export/pipes persist across calls",
+            summary=(
+                "Run a shell command in a session whose cd/export persist across calls "
+                "(pipes, &&, redirection and inline scripts work; writes stay inside the workspace). "
+                "run_in_background=true starts a job that outlives the call — inspect it with job_control"
+            ),
             effect=EFFECT_WRITE,
             params=(
                 Param(
                     name="command",
                     kind="string",
                     required=True,
-                    description="shell command to execute in the persistent session",
+                    description=(
+                        "shell command to run; only exported variables (export X=1) persist across calls"
+                    ),
                 ),
                 Param(
                     name="timeout_seconds",
                     kind="integer",
                     required=False,
-                    description="per-command timeout in seconds (default 60)",
+                    minimum=1,
+                    maximum=MAX_TIMEOUT_SECONDS,
+                    description=(
+                        f"per-command deadline in seconds (default {DEFAULT_TIMEOUT_SECONDS}, "
+                        f"at most {MAX_TIMEOUT_SECONDS}); on timeout the command is stopped and the session stays usable"
+                    ),
+                ),
+                Param(
+                    name="run_in_background",
+                    kind="boolean",
+                    required=False,
+                    description=(
+                        "true = start the command as a background job and return at once with its job_id "
+                        "(for dev servers, watchers and long test runs); the job is stopped when the run ends"
+                    ),
                 ),
             ),
             handler=terminal,
             outputs=(
                 _out("output", "string"),
-                _out("exit_code", "integer"),
+                _out("exit_code", "integer", nullable=True),
                 _out("call_count", "integer"),
                 _out("truncated", "boolean"),
+                _out("duration_ms", "integer"),
+                _out("jailed", "boolean"),
+                _out("job_id", "string", nullable=True),
+                _out("log_path", "string", nullable=True),
+            ),
+            # 2.0: one process per command with a real deadline, background
+            # jobs, and the exit code taken from the process instead of a
+            # marker line in the output.
+            version="2.0",
+            summary_version=2,
+        ),
+        ToolSpec(
+            name="job_control",
+            summarize=summaries.summarize_job_control,
+            summary="Inspect, wait for or stop a background job started by terminal(run_in_background=true)",
+            effect=EFFECT_WRITE,
+            params=(
+                Param(
+                    name="job_id",
+                    kind="string",
+                    required=True,
+                    description="the job_id returned when the job was started",
+                ),
+                Param(
+                    name="action",
+                    kind="string",
+                    required=False,
+                    enum=("status", "wait", "kill"),
+                    description=(
+                        "status = return the job's state and the tail of its log right now; "
+                        "wait = block until it finishes or wait_seconds pass; kill = stop the job"
+                    ),
+                ),
+                Param(
+                    name="wait_seconds",
+                    kind="integer",
+                    required=False,
+                    minimum=1,
+                    maximum=300,
+                    description="how long action=wait may block (1-300 seconds)",
+                ),
+            ),
+            handler=job_control,
+            outputs=(
+                _out("job_id", "string"),
+                _out("status", "string"),
+                _out("finished", "boolean"),
+                _out("exit_code", "integer", nullable=True),
+                _out("output", "string"),
+                _out("truncated", "boolean"),
+                _out("running_for_ms", "integer"),
+                _out("command", "string"),
             ),
             version="1.0",
         ),
@@ -1348,10 +1614,11 @@ def build_general_tools(
 #: Registration order, pinned by tests the way finance pins its catalogue.
 #: 2026-11 工具广度批次：新增 grep_workspace / find_files / git_status
 #: 三个只读工具（搜索与状态查询），注册顺序随之扩展。
+#: 2026-12 能力补全：terminal 有了后台任务，job_control 紧随其后（能启动就要能查看和停止）。
 GENERAL_TOOLS: tuple[str, ...] = (
     "ls_workspace", "repo_map", "search_codebase", "read_file", "read_file_raw", "grep_workspace", "find_files", "git_status",
     "motion_check",
     "browser_inspect", "browser_act",
-    "write_file", "edit_file", "run_command", "terminal", "fetch_url",
+    "write_file", "edit_file", "run_command", "terminal", "job_control", "fetch_url",
     "report_blocked",
 )

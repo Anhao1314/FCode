@@ -15,77 +15,170 @@
 :root {
   color-scheme: light;
 
-  /* Codex-aligned neutral console. This is the only design-token source. */
-  --canvas: #f7f7f7;
-  --panel: #f0f0f0;
-  --raised: #fdfdfd;
-  --inset: #f3f3f3;
-  --surface-hover: rgba(0, 0, 0, .045);
-  --surface-selected: rgba(0, 0, 0, .07);
-  --overlay: rgba(0, 0, 0, .24);
+  /* Kimi 3.2.32 实测令牌（2026-12-11 自 /Applications/Kimi.app 的 app.asar
+     out/renderer/assets/common-*.css :root 块提取）。视觉优先：值按 Kimi 原值
+     照抄，不再守 4.5:1 地板——Kimi 自家三级文字压白底 3.36:1、白字压 KMBlue
+     3.67:1。调色板由 viewer/tests/contrast.test.js 钉成基线快照，改值即改测试。
+     对应关系：
+       --canvas  ← --Bg-Primary      #fff        主画布
+       --panel   ← --Bg-GroundPC     #fbfaf9     侧栏 / 次级面
+       --raised  ← --BgGp-Secondary  #fff        composer / 卡片 / 菜单
+       --inset   ← --Bg-Secondary    #f5f5f5     输入井 / 分段底座 / 用户气泡
+       --line    ← --Separators-S1   13%
+       --line-soft / --surface-selected ← --Fills-F2  5%
+       --surface-hover ← --Fills-F1  3%
+       --text-1..4 ← --Labels-Primary / Secondary / Tertiary / Quaternary
+       --accent  ← --Labels-Primary  Kimi 的主按钮是墨色，不是蓝
+       --brand   ← --Colors-KMBlue   #1783ff     焦点环 / 链接 / info / 选中 */
+  --canvas: #ffffff;
+  --panel: #fbfaf9;
+  --raised: #ffffff;
+  --inset: #f5f5f5;
+  --surface-hover: rgba(0, 0, 0, .03);
+  --surface-selected: rgba(0, 0, 0, .05);
+  /* Kimi Fills 的 hover / active 档（F1 3% / F2 5% / F3 15% 的悬停与按下）。
+     组件层用它们做列表卡、菜单项、标签页的悬停与按下态，不再各自写字面量。 */
+  --fill-1-hover: rgba(0, 0, 0, .06);
+  --fill-1-active: rgba(0, 0, 0, .08);
+  --fill-2-hover: rgba(0, 0, 0, .08);
+  --fill-2-active: rgba(0, 0, 0, .10);
+  --fill-3-hover: rgba(0, 0, 0, .18);
+  --overlay: rgba(0, 0, 0, .40);
 
-  --line: rgba(0, 0, 0, .10);
-  --line-soft: rgba(0, 0, 0, .065);
-  --line-strong: rgba(0, 0, 0, .18);
+  --line: rgba(0, 0, 0, .13);
+  --line-soft: rgba(0, 0, 0, .05);
+  --line-strong: rgba(0, 0, 0, .25);
+  --thumb: rgba(0, 0, 0, .15);
+  --thumb-hover: rgba(0, 0, 0, .25);
   --radius: 8px;
   --radius-card: 12px;
-  --radius-pill: 999px;
-  --radius-stage: 18px;
-  --radius-menu: 12px;
-  --shadow-stage: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px rgba(0, 0, 0, .05);
+  --radius-pill: 100px;
+  --radius-stage: 24px;
+  --radius-menu: 16px;
+  --radius-composer: 24px;
+  /* Kimi Radius 刻度补齐：xxs 4 / sm 10 / xl 20 / xxxl 26。
+     组件层按这套刻度取圆角（--radius = xs 8、--radius-card = md 12、
+     --radius-menu = lg 16、--radius-stage = xxl 24、--radius-pill = full）。 */
+  --radius-xxs: 4px;
+  --radius-sm: 10px;
+  --radius-xl: 20px;
+  --radius-xxxl: 26px;
+  --shadow-stage: 0 5px 16px -4px rgba(0, 0, 0, .07);
   --shadow-menu: 0 12px 36px rgba(0, 0, 0, .14);
 
-  --text-1: #202020;
-  --text-2: #555555;
-  --text-3: #6b6b6b;
-  --text-4: #737373;
-  --accent: #202020;
-  --accent-hover: #363636;
-  --accent-soft: rgba(0, 0, 0, .06);
-  --accent-line: rgba(0, 0, 0, .28);
-  --text-on-accent: #fdfdfd;
-  --focus-ring: 2px solid rgba(0, 0, 0, .62);
+  --text-1: rgba(0, 0, 0, .90);
+  --text-2: rgba(0, 0, 0, .60);
+  --text-3: rgba(0, 0, 0, .45);
+  --text-4: rgba(0, 0, 0, .30);
+  --accent: rgba(0, 0, 0, .90);
+  --accent-hover: #0e0e0ee7;
+  --accent-bright: #1783ff;
+  --accent-soft: rgba(0, 0, 0, .05);
+  --accent-line: rgba(0, 0, 0, .25);
+  --text-on-accent: #ffffff;
+  --brand: #1783ff;
+  --brand-hover: #167ff7;
+  --brand-soft: rgba(23, 131, 255, .10);
+  --brand-line: rgba(23, 131, 255, .40);
+  --focus-ring: 2px solid #1783ff;
 
-  --ok: #16734a;
-  --ok-soft: rgba(22, 115, 74, .09);
-  --bad: #b42318;
-  --bad-soft: rgba(180, 35, 24, .08);
-  --warn: #8a5a00;
-  --warn-soft: rgba(138, 90, 0, .09);
-  --ok-ink: var(--ok);
-  --bad-ink: var(--bad);
+  --ok: #16c456;
+  --ok-soft: rgba(22, 196, 86, .10);
+  --bad: #ff3849;
+  --bad-soft: rgba(255, 56, 73, .10);
+  --warn: #ff9500;
+  --warn-soft: rgba(255, 149, 0, .10);
+  --ok-line: rgba(22, 196, 86, .30);
+  --bad-line: rgba(255, 56, 73, .30);
+  --warn-line: rgba(255, 149, 0, .34);
+  /* 语义色当文字用时走 ink 档：Kimi 的绿/橙/红压在白底只有 2.1–3.5:1，
+     填充与圆点仍用 Kimi 原值，承载文字时换成同色相压深的一档。 */
+  --ok-ink: #0a7a34;
+  --bad-ink: #d42638;
+  --warn-ink: #9c5d00;
+  --bubble: #f5f5f5;
 
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Arial, "PingFang SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Kimi 字阶：C2 10 / C1 12 / B2 14 / B1 15 / T2 16 / T0 20 / MD-H1 22 */
+  --fs-0: 10px;
   --fs-1: 12px;
-  --fs-2: 13px;
-  --fs-3: 14px;
+  --fs-2: 14px;
+  --fs-3: 15px;
   --fs-4: 16px;
-  --fs-5: 22px;
+  --fs-5: 20px;
+  --fs-6: 22px;
+  /* Kimi 字阶的配对行高：C2 14 / C1 18 / B2 20 / B1 22 / T2 24 / T0 28 / MD-H1 32。
+     正文 markdown 是 16/26（--lh-md）。组件层只吃配对，不再各自写 line-height。 */
+  --lh-0: 14px;
+  --lh-1: 18px;
+  --lh-2: 20px;
+  --lh-3: 22px;
+  --lh-4: 24px;
+  --lh-5: 28px;
+  --lh-6: 32px;
+  --lh-md: 26px;
   --control-h: 32px;
   --row-h: 36px;
   --topbar-h: 52px;
 
-  --t: 140ms;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  --z-rail: 60;
+  --z-float: 100;
+  --z-menu: 120;
+  --z-modal: 140;
+
+  /* Kimi 动效：composer 描边 .15s ease、阴影 .18s cubic-bezier(.2,0,0,1) */
+  --t: 150ms;
   --t-fade: 180ms;
+  --t-slow: 260ms;
   --ease: cubic-bezier(.2, 0, 0, 1);
   --active: var(--surface-hover);
 
-  --sidebar-w: 248px;
+  --sidebar-w: 260px;
   --sidebar-rail-w: 56px;
-  --reading-w: 800px;
+  --reading-w: 760px;
+  --composer-w: 760px;
   --work-w: 1180px;
-  --evidence-w: 380px;
+  --evidence-w: 400px;
+  --artifact-w: 600px;
+  --artifact-min-w: 360px;
+  --artifact-max-w: 960px;
   --motion-fast: var(--t);
   --motion-page: var(--t-fade);
   --ease-paper: var(--ease);
+}
+
+/* 动效基线：尊重系统的「减少动态效果」。翻面、位移、缩放一律让位给静态，
+   状态变化仍然靠颜色与文字表达——不允许因为关掉动效而丢信息。 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; }
 /* 全局基元：选区反色（黑白灰语言下唯一允许的"实心"效果之一） */
-::selection { background: #1a1a1a; color: #fff; }
+::selection { background: var(--brand-soft); color: inherit; }
+
+/* 按钮的系统默认外观在基座层统一去掉：组件只描述自己的样子，不必各自重置一遍，
+   漏写重置的按钮不再退化成操作系统默认按钮（实测漏网的是对话行的 .chat-pin /
+   .chat-del，悬停时露出冷灰凸起）。这条规则的可逆实验覆盖 11 个表面、每个 96–108
+   个按钮：除那两个漏网按钮外零几何位移。刻意不收 padding——个别按钮仍依赖 UA 的
+   1px 6px，等各自组件补上自己的内边距后再收。 */
+button { color: inherit; background: none; border: 0; cursor: pointer; appearance: none; }
+button:disabled { cursor: default; }
 .grow { flex: 1; min-width: 0; }
 
 .shell { display: flex; height: 100vh; }
@@ -163,26 +256,20 @@ body { margin: 0; }
 .app.side-collapsed .side-user .foot-text { display: none; }
 .app.side-collapsed .foot-menu { left: calc(100% + 10px); bottom: 0; right: auto; width: 224px; }
 /* 图标 rail 只保留可辨识的操作；文字标签在 CSS 层隐藏，DOM 功能不删。 */
-.app.side-collapsed .sidebar .side-brand,
 .app.side-collapsed .sidebar .brand-mark,
-.app.side-collapsed .sidebar .kbtn,
 .app.side-collapsed .sidebar .side-new > span:last-child,
-.app.side-collapsed .sidebar .side-desk > span:nth-child(2),
 .app.side-collapsed .sidebar .side-count,
 .app.side-collapsed .sidebar .side-section span,
 .app.side-collapsed .sidebar .session .slabel,
 .app.side-collapsed .sidebar .session .smeta,
-.app.side-collapsed .sidebar .foot-text { display:none; }
-.app.side-collapsed .sidebar:focus-within .side-brand,
+.app.side-collapsed .sidebar .foot-text{ display:none; }
 .app.side-collapsed .sidebar:focus-within .brand-mark,
-.app.side-collapsed .sidebar:focus-within .kbtn,
 .app.side-collapsed .sidebar:focus-within .side-new > span:last-child,
-.app.side-collapsed .sidebar:focus-within .side-desk > span:nth-child(2),
 .app.side-collapsed .sidebar:focus-within .side-count,
 .app.side-collapsed .sidebar:focus-within .side-section span,
 .app.side-collapsed .sidebar:focus-within .session .slabel,
 .app.side-collapsed .sidebar:focus-within .session .smeta,
-.app.side-collapsed .sidebar:focus-within .foot-text { display:block; }
+.app.side-collapsed .sidebar:focus-within .foot-text{ display:block; }
 .app.side-collapsed .sidebar .side-search { padding:5px 7px; }
 .app.side-collapsed .sidebar .side-search input { display:none; }
 
@@ -261,37 +348,45 @@ body { margin: 0; }
 #app.intake-mode .rail { display: none; }
 #app.intake-mode .chain-pill { visibility: hidden; }
 #app.intake-mode .statusline { display: none; }
-#app.intake-mode #template-btn,
 #app.intake-mode #approval-btn,
 #app.intake-mode #model-btn,
 #app.intake-mode .run-chip,
-#app.intake-mode .composer-bar .c-btn.static { display: none; }
+#app.intake-mode .composer-bar .c-btn.static{ display: none; }
 /* #composer-open 不随 intake 隐藏：任务草稿明确写“来源 URL 与预算在
    + 面板里确认”，藏掉按钮会让调研委托过不了来源守卫。 */
 
 
-/* 侧栏复刻令牌（--k-*）：原 thread.css「黑灰化定稿」的 :root 块迁入。
-   仍有消费者的中性与反白档；--k-flavor 作为 #111 黑色accent 仍被
-   桌面滚动条渐变与 live 状态环引用。 */
+/* 侧栏复刻令牌（--k-*）：随 Kimi 调色板翻面，取值与 --Fills-* / --Labels-* 对齐。 */
 :root {
   --k-fill-1: rgba(0, 0, 0, .03);
   --k-fill-2: rgba(0, 0, 0, .05);
-  --k-label-2: rgba(0, 0, 0, .6);
+  --k-label-2: rgba(0, 0, 0, .60);
   --k-label-3: rgba(0, 0, 0, .45);
-  --k-flavor: #111;
+  --k-flavor: #000000e6;
   --k-label-1-hover: #0e0e0ee7;
-  --k-fill-1-hover: #0000000f;
+  --k-fill-1-hover: rgba(0, 0, 0, .06);
   --k-fill-1-invert: rgba(255, 255, 255, .05);
-  --k-fill-2-active: #00000019;
-  --k-white: #fff;
+  --k-fill-2-active: rgba(0, 0, 0, .10);
+  --k-white: #ffffff;
 }
 
-/* Moonshot stage 专属变量（非全局令牌，仅 stage-mode 使用）。
-   必须有 :root 包裹——裸声明是非法 CSS，会被解析器整段丢弃，
-   所有 var(--moonshot-mono) 字体声明随之失效回退 sans（首页标题字形
-   互相碰撞的根因）。 */
+/* Moonshot stage 专属变量（非全局令牌，仅 stage-mode 使用）。 */
 :root {
-  --moonshot-black: #0a0a0a;
-  --moonshot-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --moonshot-black: #000000e6;
+  --moonshot-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+
+/* Governance workspace palette; Work inherits root unchanged. */
+body[data-zone="gov"] {
+ --canvas:#ffffff; --panel:#fbfaf9; --raised:#ffffff; --inset:#f5f5f5;
+ --surface-hover:rgba(0,0,0,.03); --surface-selected:rgba(0,0,0,.05);
+ --line:rgba(0,0,0,.13); --line-soft:rgba(0,0,0,.05); --line-strong:rgba(0,0,0,.25);
+ --text-1:rgba(0,0,0,.90); --text-2:rgba(0,0,0,.60); --text-3:rgba(0,0,0,.45); --text-4:rgba(0,0,0,.30);
+ --accent:rgba(0,0,0,.90); --accent-hover:#0e0e0ee7; --accent-bright:#1783ff;
+ --accent-soft:rgba(0,0,0,.05); --accent-line:rgba(0,0,0,.25);
+ --text-on-accent:#ffffff; --focus-ring:2px solid #1783ff;
+ --brand:#1783ff; --brand-hover:#167ff7; --brand-soft:rgba(23,131,255,.10); --brand-line:rgba(23,131,255,.40);
+ --shadow-stage:0 5px 16px -4px rgba(0,0,0,.07);
+ --ok-ink:#0a7a34; --bad-ink:#d42638; --warn-ink:#9c5d00; --bubble:#f5f5f5;
+}

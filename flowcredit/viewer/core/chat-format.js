@@ -7,7 +7,63 @@
 
 import { esc } from "./format.js";
 
-export function renderMarkdown(text) {
+const PROTOCOL_LANGUAGES = ["fcode_action", "gov_action"];
+const PROTOCOL_OPEN = /^[ \t]*```[ \t]*(fcode_action|gov_action)(?:[ \t].*)?$/i;
+const FENCE_CLOSE = /^[ \t]*```[ \t]*$/;
+const FENCE_PARTIAL = /^[ \t]*```([A-Za-z0-9_-]*)[ \t]*$/;
+
+/* The provider's action envelope is a control protocol, not answer prose.
+ * The server removes it from message.text, but historical and streaming
+ * blocks can still contain the original fenced block (including a partial
+ * fence while the model is still emitting). Keep it out of every render path. */
+export function chatVisibleText(value, opts = {}) {
+  const lines = String(value ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const kept = [];
+  let hiding = false;
+  let seam = false;
+  let blankAfter = false;
+  let removed = false;
+  for (const line of lines) {
+    if (hiding) {
+      if (FENCE_CLOSE.test(line)) { hiding = false; seam = true; blankAfter = false; }
+      continue;
+    }
+    if (PROTOCOL_OPEN.test(line)) {
+      hiding = true;
+      removed = true;
+      seam = false;
+      blankAfter = false;
+      continue;
+    }
+    if (seam) {
+      if (!line.trim()) { blankAfter = true; continue; }
+      if (blankAfter && kept.length && kept[kept.length - 1].trim()) kept.push("");
+      seam = false;
+      blankAfter = false;
+    }
+    kept.push(line);
+  }
+  if (opts.streaming && !hiding && kept.length) {
+    const partial = FENCE_PARTIAL.exec(kept[kept.length - 1]);
+    if (partial) {
+      const fragment = partial[1].toLowerCase();
+      if (!fragment || PROTOCOL_LANGUAGES.some(name => name.startsWith(fragment))) kept.pop();
+    }
+  }
+  if (!removed) return kept.join("\n").trim();
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  while (kept.length && !kept[0].trim()) kept.shift();
+  return kept.join("\n");
+}
+
+export function chatCodeBlockHtml(language, code) {
+  const lang = String(language || "").trim();
+  const source = String(code ?? "").replace(/\n$/, "");
+  const attr = lang ? ` data-lang="${esc(lang)}"` : "";
+  return `<div class="chat-code-wrap"><div class="chat-code-bar"><span>${esc(lang || "代码")}</span><button class="chat-code-copy" type="button" data-chat-code-copy aria-label="复制代码">复制代码</button></div><pre class="chat-code"><code${attr}>${esc(source)}</code></pre></div>`;
+}
+
+export function renderMarkdown(text, renderFence = null) {
   const raw = String(text || "");
   if (!raw.trim()) return `<span class="dim">…</span>`;
   const parts = raw.split(/```/);
@@ -17,7 +73,9 @@ export function renderMarkdown(text) {
       const newline = part.indexOf("\n");
       const language = newline >= 0 ? part.slice(0, newline).trim() : "";
       const code = newline >= 0 ? part.slice(newline + 1) : part;
-      html += `<pre class="chat-code"><code${language ? ` data-lang="${esc(language)}"` : ""}>${esc(code.replace(/\n$/, ""))}</code></pre>`;
+      const custom = typeof renderFence === "function" ? renderFence(language, code, index < parts.length - 1) : null;
+      if (typeof custom === "string") { html += custom; return; }
+      html += chatCodeBlockHtml(language, code);
       return;
     }
     html += markdownText(part);

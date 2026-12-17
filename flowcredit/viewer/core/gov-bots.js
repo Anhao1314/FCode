@@ -5,6 +5,7 @@
  * the team surface. No run state is invented here.
  */
 
+import { runActivityHtml } from "./gov-activity.js";
 import { esc, num } from "./format.js";
 import { renderMarkdown } from "./chat-format.js";
 import { aiAvatarHtml } from "./ai-avatar.js";
@@ -26,7 +27,7 @@ export function govAgentAvatarHtml(state = "idle", size = 32, bot = {}) {
   return `<span class="ai-avatar ai-avatar--${key}${key === "thinking" ? " is-thinking" : ""} gov-agent-avatar gov-agent-avatar--${role}" style="--ai-avatar-size:${Number(size) || 32}px" role="img" aria-label="${esc(bot.name || "子代理")}" data-ai-state="${key}" data-agent-role="${role}" data-live="1"><svg class="gov-agent-symbol gov-agent-symbol--${role}" viewBox="0 0 32 32" width="${Number(size) || 32}" height="${Number(size) || 32}" aria-hidden="true">${symbols[role]}</svg>${ring ? `<span class="ai-avatar-ring${key === "pending" ? " is-pending" : ""}" aria-hidden="true"></span>` : ""}<span class="gov-agent-status-dot" aria-hidden="true"></span></span>`;
 }
 
-/* 首页角色编组只呈现编制，不借动画伪造运行状态。FixAccept 主伙伴与三个
+/* 首页角色编组只呈现编制，不借动画伪造运行状态。FCode 主伙伴与三个
    子代理都保持 idle；子代理继续使用自己的职责符号。 */
 export function govHomeCrewHtml() {
   const crew = [
@@ -37,7 +38,7 @@ export function govHomeCrewHtml() {
   const agents = `<div class="gov-home-crew" aria-label="治理团队：审计员、复核员、分析员">${crew.map(bot =>
     `<div class="gov-home-agent">${govAgentAvatarHtml("idle", 44, bot)}<span>${esc(bot.name)}</span></div>`
   ).join("")}</div>`;
-  return `<div class="gov-home-cast"><div class="gov-home-companion">${aiAvatarHtml("idle", 72)}<span class="gov-home-companion-label">FIXACCEPT</span></div>${agents}</div>`;
+  return `<div class="gov-home-cast"><div class="gov-home-companion">${aiAvatarHtml("idle", 72)}<span class="gov-home-companion-label">FCODE</span></div>${agents}</div>`;
 }
 
 const STATUS_LABEL = {
@@ -50,7 +51,7 @@ const STATUS_LABEL = {
 };
 
 export function botStatusLabel(status) {
-  return STATUS_LABEL[status] || "待命";
+  return Object.prototype.hasOwnProperty.call(STATUS_LABEL, status) ? STATUS_LABEL[status] : status === "idle" ? "待命" : "状态未确认";
 }
 
 export function botStatusClass(status) {
@@ -58,7 +59,7 @@ export function botStatusClass(status) {
   if (status === "pending") return "warn";
   if (status === "failed" || status === "rejected") return "bad";
   if (status === "done") return "ok";
-  return "idle";
+  return status === "idle" ? "idle" : "warn";
 }
 
 function botOf(bots, id) {
@@ -66,7 +67,8 @@ function botOf(bots, id) {
 }
 
 function avatarState(status) {
-  if (status === "queued" || status === "running") return "running";
+  if (status === "running") return "running";
+  if (status === "queued") return "pending";
   if (status === "pending") return "pending";
   if (status === "failed" || status === "rejected") return "failed";
   if (status === "done") return "done";
@@ -96,29 +98,21 @@ export function govBotSummaryHtml(bots) {
   const pending = list.reduce((sum, bot) => sum + Number((bot.counts || {}).pending || 0), 0);
   const totalRuns = list.reduce((sum, bot) => sum + Number((bot.counts || {}).runs || 0), 0);
   const totalRoutines = list.reduce((sum, bot) => sum + Number((bot.counts || {}).routines || 0), 0);
+  const queued = list.filter(bot => bot.status === "queued").length;
   return `<div class="gov-team-summary">
-    <span><b>${num(list.length)}</b> 个常驻角色</span>
-    <span class="gov-dot-sep"></span>
-    <span><b>${num(running)}</b> 执行中</span>
-    <span class="gov-dot-sep"></span>
-    <span><b>${num(pending)}</b> 待批准</span>
-    <span class="gov-dot-sep"></span>
-    <span><b>${num(totalRuns)}</b> 次运行</span>
-    <span class="gov-dot-sep"></span>
-    <span><b>${num(totalRoutines)}</b> 个排程</span>
-    <span class="gov-team-note">Phase C · 手动 + 定时 + 审批；判定仍来自确定性管线</span>
+    ${[["常驻角色",list.length],["执行中",running],["排队",queued],["待批准记录",pending],["累计运行",totalRuns],["排程",totalRoutines]].map(([label,value])=>`<div class="gov-team-metric"><span>${label}</span><b>${num(value)}</b></div>`).join("")}
+    <span class="gov-team-note">来自团队服务的角色与运行记录；常驻角色不代表实时在线端点。</span>
   </div>`;
 }
 
 export function govBotCardHtml(bot) {
   const counts = bot.counts || {};
-  const status = bot.status === "running" ? "running"
-    : bot.status === "pending" ? "pending" : "idle";
-  const active = status === "running" ? bot.current : status === "pending" ? bot.pending : null;
+  const status = ["running","queued","pending","idle","done","failed","rejected"].includes(bot.status) ? bot.status : "unknown";
+  const active = (status === "running" || status === "queued" ? bot.current : status === "pending" ? bot.pending : null) || {};
   const last = bot.last;
-  const pill = status === "running" ? "执行中" : status === "pending" ? "待批准" : "待命";
-  const currentHtml = status === "running"
-    ? `<span class="gov-job-dot" aria-hidden="true"></span><span>${esc(targetLabel(active.target))}</span><span class="dim">正在执行…</span>`
+  const pill = botStatusLabel(status);
+  const currentHtml = status === "running" || status === "queued"
+    ? `<span class="gov-job-dot" aria-hidden="true"></span><span>${esc(targetLabel(active.target))}</span><span class="dim">${status === "queued" ? "等待执行" : "正在执行…"}</span>`
     : status === "pending"
       ? `<span>${esc(targetLabel(active.target))}</span><span class="dim">等待操作员批准</span>`
       : last
@@ -164,7 +158,7 @@ export function govBotDispatchHtml(bots, selected = "auditor") {
   const bot = botOf(list, active);
   const placeholder = bot && (bot.id === "verifier" || bot.id === "analyst")
     ? "审计 id（留空 = 最新一次）"
-    : "目标路径，如 fixtures/demo-target";
+    : "相对于工作区根目录的目标路径";
   return `<form class="gov-bot-dispatch" id="gov-bot-dispatch">
     <label class="gov-bot-dispatch-field">
       <span>派给</span>
@@ -307,8 +301,7 @@ function runActions(run, opts = {}) {
   }
   if (run.status !== "done") return "";
   const links = run.audit_id
-    ? `<button class="gov-wb-button quiet" type="button" data-gov-hist="${esc(run.audit_id)}">工作台 →</button>
-       <button class="gov-wb-button quiet" type="button" data-gov-open-bundle="${esc(run.audit_id)}">审计台 →</button>`
+    ? `<button class="gov-wb-button quiet" type="button" data-gov-hist="${esc(run.audit_id)}">审计台 →</button>`
     : "";
   const teach = opts.teach === false ? ""
     : `<button class="gov-wb-button quiet" type="button" data-gov-skill-run="${esc(run.run_id)}"
@@ -469,7 +462,8 @@ export function govBotRunHtml(bot, run, explanations = {}) {
         <time>${esc(formatTime(run.finished_at || run.started_at))}</time>
         <span class="gov-bot-run-state ${botStatusClass(run.status)}">${esc(botStatusLabel(run.status))}</span>
       </header>
-      ${runStatusLine(bot, run)}
+      ${runActivityHtml(run,bot.id)}
+      ${run.status === "done" && bot.id !== "auditor" ? runStatusLine(bot, run) : ""}
       ${runActions(run, { teach: !captured && bot.id !== "analyst", explain: bot.id !== "analyst" })}
       ${govTriageBlock(run)}
       ${govExplainBlock(explainByRun[run.run_id])}

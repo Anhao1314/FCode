@@ -11,19 +11,57 @@ side effects.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from ..core.contracts import AgentError, Task
 from .harness import Harness
 from .parallel import PARALLEL_READ_TOOLS
 
-__all__ = ["find_unfinished_tool", "reconcile_unknown_tool"]
+__all__ = ["find_open_calls", "find_unfinished_tool", "reconcile_unknown_tool"]
 
 _TERMINAL_TOOL_EVENTS = {"tool_succeeded", "tool_failed", "tool_unknown"}
 
 
 def _identity(detail: dict[str, Any]) -> tuple[int, str]:
     return int(detail.get("round") or 0), str(detail.get("tool") or "")
+
+
+def find_open_calls(
+    events: list[dict[str, Any]],
+    *,
+    started: str,
+    terminals: frozenset[str] | set[str] | tuple[str, ...],
+    identity: Callable[[dict[str, Any], dict[str, Any]], str],
+) -> list[dict[str, Any]]:
+    """Every ``started`` event whose identity never reached a terminal one.
+
+    The same question Work asks of its own chain (``find_unfinished_tool``),
+    asked without assuming Work's event names or its ordering strictness.
+    Chat's chain records ``chat_tool_started`` and ``chat_tool_result`` keyed by
+    ``call_id``; Work's records ``tool_started`` and its terminals. Both entries
+    must answer "is there a dispatched call with no durable outcome?" the same
+    way, so the loop lives here once.
+
+    Order is preserved (first start wins if an identity repeats). A terminal
+    for an identity with no start is ignored: this function reports open calls,
+    it does not audit ordering — that is each entry's own reconciliation path.
+    """
+    open_by_key: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    terminal_set = {str(kind) for kind in terminals}
+    for event in events:
+        kind = str(event.get("type") or "")
+        detail = dict((event.get("payload") or {}).get("detail") or {})
+        key = identity(detail, event)
+        if kind == started:
+            if not key or key in open_by_key:
+                continue
+            open_by_key[key] = {"sequence": event["sequence"], "detail": detail,
+                                "at": str(event.get("at") or "")}
+            order.append(key)
+        elif kind in terminal_set and key:
+            open_by_key.pop(key, None)
+    return [open_by_key[key] for key in order if key in open_by_key]
 
 
 def find_unfinished_tool(events: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -122,8 +160,7 @@ def reconcile_unknown_tool(
             "RECOVERY_EVIDENCE_INVALID",
             "side_effect must be observed, not_observed or unknown",
         )
-    task = harness.store.load(task_id)
-    events = harness.store.events(task_id)
+    task, events = harness.store.load_with_events(task_id)
     if any(event["type"] == "recovery_reconciled" for event in events):
         raise AgentError("RECOVERY_ALREADY_RESOLVED", "this task already has a recovery decision")
 
@@ -148,19 +185,22 @@ def reconcile_unknown_tool(
     }
     if batch_calls:
         detail["tools"] = [str(call.get("tool") or "") for call in batch_calls]
-    task = harness.record(task, "recovery_reconciled", detail)
-    if task.status not in ("failed", "denied", "succeeded"):
-        task = harness.finalize(
-            task,
-            "failed",
-            failure={
-                "code": "TOOL_OUTCOME_UNKNOWN",
-                "message": "tool outcome remains unknown after reconciliation; action was not retried",
-                "retryable": False,
-            },
-            event="task_failed",
-            detail={"code": "TOOL_OUTCOME_UNKNOWN", "recovered": True},
-        )
+    # A crash must leave both the decision and terminal state, or neither.
+    # The first save still checks the sequence of the verified read.
+    with harness.store.transaction():
+        task = harness.record(task, "recovery_reconciled", detail)
+        if task.status not in ("failed", "denied", "succeeded"):
+            task = harness.finalize(
+                task,
+                "failed",
+                failure={
+                    "code": "TOOL_OUTCOME_UNKNOWN",
+                    "message": "tool outcome remains unknown after reconciliation; action was not retried",
+                    "retryable": False,
+                },
+                event="task_failed",
+                detail={"code": "TOOL_OUTCOME_UNKNOWN", "recovered": True},
+            )
     return task, {
         "recovered": True,
         "unknown_outcome": True,

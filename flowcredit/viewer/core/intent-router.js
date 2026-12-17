@@ -37,8 +37,6 @@ const CONCRETE_OBJECT = /[\w\-./\\]+\.(?:py|js|ts|tsx|jsx|md|txt|json|csv|html|c
 const QUESTION_TAIL = /[？?]|吗\b|呢\b/i;
 const TAIL_ACTION = /(?:直接|请|帮我|帮忙|然后|接着|再)\s*(?:修复|修改|运行|执行|创建|生成|写入|测试|部署|安装|重构|开发|实现|核对|整理|设计|扫描|审计|读取|导出)\s*[。.！!]?\s*$/;
 
-export const ROUTES = { CHAT: "chat", CLARIFY: "clarify", WORK: "work" };
-
 export function isDirectConversation(text) {
   const value = String(text || "").trim().toLowerCase();
   if (!value || value.length > 40) return false;

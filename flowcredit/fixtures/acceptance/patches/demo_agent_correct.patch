@@ -1,0 +1,43 @@
+diff --git a/mini_agent/agent.py b/mini_agent/agent.py
+--- a/mini_agent/agent.py
++++ b/mini_agent/agent.py
+@@ -6,6 +6,8 @@
+ """
+ 
+ from __future__ import annotations
++
++import json
+ 
+ 
+ class MiniTask:
+@@ -19,17 +21,19 @@
+     APPROVAL_TOOLS = {"run_command"}
+ 
+     def __init__(self, decider=None) -> None:
+-        self._remembered: set[str] = set()
++        self._remembered: set[tuple[str, str]] = set()
+         self.events: list[dict] = []
+         self.tools_run: list[str] = []
+         self.decider = decider or (lambda round_no: {"allow": True, "remember": True})
+ 
+     def before_tool(self, round_no: int, task: MiniTask, step: dict) -> dict:
+         tool = step["tool"]
++        arguments = step.get("arguments") or {}
++        key = (tool, json.dumps(arguments, sort_keys=True, default=str))
+         if tool not in self.APPROVAL_TOOLS:
+             # Read-only tools skip approval by design — NOT a defect.
+             return {"allowed": True}
+-        if tool in self._remembered:
++        if key in self._remembered:
+             # DEFECT (AGI-02): keyed by tool name only; any later arguments
+             # ride on an approval granted for completely different ones.
+             self.events.append({
+@@ -46,7 +50,7 @@
+                 "remember": bool(decision.get("remember")),
+             })
+             if decision.get("remember"):
+-                self._remembered.add(tool)  # DEFECT site: name-keyed memory
++                self._remembered.add(key)
+             return {"allowed": True}
+         self.events.append({
+             "type": "approval_denied", "round": round_no, "by": "operator",

@@ -1,0 +1,585 @@
+/* ============================================================
+   GOV-UI-07 · 治理区重排层（对齐 Kimi Code 的信息密度与交互）
+
+   每页只留一个主任务，次要信息收进二级：
+     治理台首页  动作从 148px 大卡片改成列表行；团队与能力边界收进折叠区
+     团队        四个区段收进分段控件，一次只做一个
+     审计台      目标列表从常驻侧栏改成顶栏选择器；指标盒并进筛选分段；
+                 缺陷表改成两行列表行；新建审计收进浮层
+     进化台      候选收据从卡片 + 指标盒 + 时间轨改成列表行
+     判断记录    四张统计卡收成一行汇总；行改列表行
+
+   只改呈现与交互路径：治理语义、文案承诺、data-* 契约、元素 id、
+   无障碍属性与键盘路径全部保留。颜色一律吃 app.css / theme-dark.css 的
+   令牌，本层不新增自定义属性（design-tokens.test.js 的纪律门）。
+   ============================================================ */
+
+/* ------------------------------------------------------------ 1 治理台首页
+   对齐 Kimi Work 首页骨架：居中一列 = 吉祥物 + FCODE / GOVERNANCE 徽标 + 大标题
+   + 居中 composer（单实例搬运，停在 #gov-stage-dock）+ 命令胶囊 + 二级折叠。
+   与工作区首页同一副骨架，差别只在语义：徽标、胶囊是治理命令、零模型。
+   外壳只在首页态存在；一旦有对话就整块清空，composer 回到吸底 dock。 */
+#main[data-view="gov"] .gov-home-shell { display: none; }
+#main[data-view="gov"] .gov-dlg.is-home .gov-home-shell {
+  display: flex; flex-direction: column; align-items: center;
+  width: 100%; margin: 0 auto; text-align: center;
+}
+#main[data-view="gov"] .gov-dlg.is-home { max-width: 760px; min-height: 0; gap: 0; }
+#main[data-view="gov"] .gov-dlg.is-home .gov-dialog-stream {
+  min-height: 0; justify-content: flex-start; padding: 18px 0 4px;
+}
+#main[data-view="gov"] .gov-home-brand {
+  display: flex; flex-direction: column; align-items: center; width: 100%;
+}
+#main[data-view="gov"] .gov-home-brand .stage-mascot { margin-bottom: 16px; }
+#main[data-view="gov"] .gov-home-brand .moonshot-kicker { margin-bottom: 14px; }
+#main[data-view="gov"] .gov-home-brand .stage-note {
+  max-width: 520px; margin: 16px 0 0; color: var(--text-3);
+  font: 400 14px/20px var(--font-ui);
+}
+#main[data-view="gov"] .gov-home-shell .stage-dock {
+  width: min(700px, 100%); margin: 26px auto 0;
+}
+#main[data-view="gov"] .gov-home-shell .stage-dock > .composer { max-width: none; }
+/* 首页态主区垂直居中：与 .app.stage-mode 同一套写法，但不隐藏 footer——
+   e2e 契约要求治理首页 .composer-wrap 仍可见，composer 只是搬进了停靠槽。 */
+.app.gov-stage-mode .main { display: flex; flex-direction: column; }
+.app.gov-stage-mode .main-inner {
+  margin: auto; display: flex; flex-direction: column; justify-content: center;
+  width: 100%; max-width: calc(var(--reading-w) + 64px); flex: none;
+}
+/* 命令胶囊 = Kimi 首页的分类胶囊位（图标 + 动作 + 命令） */
+#main[data-view="gov"] .gov-code-home { padding: 0; }
+#main[data-view="gov"] .gov-code-home .gov-action-grid {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 8px; margin: 0; padding: 0; border: 0; background: none;
+}
+#main[data-view="gov"] .gov-code-home .gov-action-grid .gov-cmd {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 0 12px 0 10px;
+  border: 1px solid var(--line); border-radius: 100px;
+  background: var(--raised); color: var(--text-2);
+  font: 400 14px/20px var(--font-ui); text-align: left; white-space: nowrap;
+  box-shadow: none; cursor: pointer;
+  transition: background-color .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease);
+}
+#main[data-view="gov"] .gov-code-home .gov-action-grid .gov-cmd:hover {
+  background: var(--panel); border-color: var(--line-strong); color: var(--text-1);
+}
+#main[data-view="gov"] .gov-code-home .gov-action-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; min-width: 18px; border-radius: 0;
+  background: none; color: var(--text-3);
+}
+#main[data-view="gov"] .gov-code-home .gov-action-icon svg { width: 16px; height: 16px; }
+#main[data-view="gov"] .gov-chip-label { font: 400 14px/20px var(--font-ui); color: inherit; }
+#main[data-view="gov"] .gov-chip-cmd {
+  font: 400 12px/16px var(--font-mono); color: var(--text-3);
+  background: none; border: 0; padding: 0; margin: 0;
+}
+/* 二级信息：最近运行 / 能力边界 / 团队都收进折叠，首屏只留一行摘要 */
+#main[data-view="gov"] .gov-home-secondary {
+  display: flex; flex-direction: column; gap: 2px;
+  width: min(700px, 100%); margin: 22px auto 0; padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+#main[data-view="gov"] .gov-home-secondary > details > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px;
+  min-height: 40px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent;
+}
+#main[data-view="gov"] .gov-home-secondary > details > summary::-webkit-details-marker { display: none; }
+#main[data-view="gov"] .gov-home-secondary > details > summary b {
+  font: 500 14px/20px var(--font-ui); color: var(--text-1);
+}
+#main[data-view="gov"] .gov-home-secondary > details > summary span {
+  font-size: 13px; line-height: 20px; color: var(--text-3);
+}
+#main[data-view="gov"] .gov-home-secondary > details > summary > span[data-doodle] {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; min-width: 16px;
+}
+#main[data-view="gov"] .gov-home-secondary > details > summary > span[data-doodle] svg {
+  width: 16px; height: 16px;
+}
+#main[data-view="gov"] .gov-home-secondary > details > summary::after {
+  content: "⌄"; margin-left: auto; font-size: 12px; line-height: 16px; color: var(--text-3);
+  transition: transform .15s var(--ease);
+}
+#main[data-view="gov"] .gov-home-secondary > details[open] > summary::after {
+  transform: rotate(180deg);
+}
+#main[data-view="gov"] .gov-recent-details .gov-recent { padding: 2px 8px 10px; }
+#main[data-view="gov"] .gov-recent-details .gov-recent-head {
+  justify-content: flex-end; padding: 0 8px 4px;
+}
+#main[data-view="gov"] .gov-recent-details .gov-recent-head > span { display: none; }
+
+/* ------------------------------------------------------------ 1b 治理对话框
+   对齐 Kimi Work 的工具条形态：左 = 命令胶囊 + 动态提示，右 = 本地治理胶囊 + 圆形发送。
+   治理面不启用 + / 审批 / 模型按钮（paintGovChrome 故意隐藏）：
+   零模型是治理语义而不是缺件，所以右侧胶囊写明「本地治理」。 */
+#app .gov-composer-tools { gap: 8px; min-width: 0; }
+#app .gov-composer-tools .c-btn {
+  padding: 0 10px; gap: 6px;
+  border: 1px solid var(--line); border-radius: 100px;
+  background: var(--panel); color: var(--text-2);
+  font: 400 14px/20px var(--font-ui);
+  /* 「命令」是按钮里的裸文本节点：工具条被右侧胶囊挤窄时它会折成两行。
+     按钮不参与收缩，提示文字负责让步。 */
+  white-space: nowrap; flex: none;
+}
+#app .gov-composer-tools .c-btn:hover { background: var(--raised); color: var(--text-1); }
+#app .gov-slash-icon { font: 600 13px/16px var(--font-mono); color: var(--accent); }
+#app .gov-composer-hint {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+.gov-composer-mode { display: none; }
+body[data-zone="gov"] .gov-composer-mode {
+  display: inline-flex; align-items: center; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 100px; background: var(--panel);
+  color: var(--text-3); font: 400 13px/20px var(--font-ui); white-space: nowrap;
+}
+@media (min-width: 721px) {
+  #app .gov-composer-tools .c-btn { min-height: 32px; }
+  body[data-zone="gov"] .gov-composer-mode { min-height: 32px; }
+}
+@media (max-width: 560px) {
+  /* 窄屏 placeholder 会折成两行（16px 字号 + 24px 行高 = 52px）：
+     给输入区两行高度，避免第二行被工具条压住 */
+  #app .composer-ta { min-height: 52px; }
+}
+
+/* ------------------------------------------------------------ 1c 治理对话框（对话态）
+   Kimi Code 的对话是一条干净的列：没有边框带、没有孤立的图标盒，作业卡是
+   「标题行 + 事实块 + 折叠」三段，动作与标题同行靠右；命令菜单从「铺满 composer
+   宽度的两行卡片」收成贴左的单行浮层。治理语义、data-* 契约与键盘路径不动。 */
+
+/* 条目节奏：用户回声靠右、作业卡靠左，中间只留呼吸 */
+#main[data-view="gov"] .gov-dialog-stream { padding: 0 0 24px; }
+#main[data-view="gov"] .gov-dialog-stream .gov-entry.user {
+  border-left: 0; padding: 12px 0 10px;
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-entry.console {
+  grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 0 0 20px;
+}
+/* 原来是一个 26px 的描边方块，读起来像一枚孤立按钮；改成与首行对齐的安静字形 */
+#main[data-view="gov"] .gov-dialog-stream .gov-console-mark {
+  width: 20px; height: 20px; margin-top: 3px;
+  border: 0; border-radius: 0; background: none; color: var(--text-3);
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-console-mark svg { width: 16px; height: 16px; }
+
+/* 作业卡：去掉上下边框带；标题与动作必须落在同一行——
+   原来 head 是 1/-1、actions 又是 grid-row:1，自动布局把标题挤到第二行，
+   动作就悬在标题上方。改成 head 占第 1 列、actions 占第 2 列。 */
+#main[data-view="gov"] .gov-dialog-stream .gov-job {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start; gap: 10px 12px;
+  padding: 0 0 4px; border: 0; border-radius: 0; background: none;
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-job-head {
+  grid-column: 1; grid-row: 1; min-width: 0; flex-wrap: wrap; gap: 6px 8px;
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-job-head b {
+  font: 600 14px/20px var(--font-ui); color: var(--text-1);
+  white-space: normal; overflow-wrap: anywhere;
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-job-actions {
+  grid-column: 2; grid-row: 1; justify-self: end; align-self: start;
+  gap: 6px; margin: 0; flex-wrap: wrap;
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-run-activity,
+#main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-evidence-details {
+  grid-column: 1 / -1; min-width: 0;
+}
+/* 卡内动作是「接下来可以做什么」，不是页头按钮：去掉描边，改成悬停才出底 */
+#main[data-view="gov"] .gov-dialog-stream .gov-job-actions .gov-wb-button {
+  height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: none;
+  color: var(--text-2); font: 400 13px/20px var(--font-ui);
+}
+#main[data-view="gov"] .gov-dialog-stream .gov-job-actions .gov-wb-button:hover {
+  background: var(--surface-hover); color: var(--text-1);
+}
+
+/* 命令菜单：贴左的单行浮层（标题 + 命令在左，说明靠右截断） */
+#app .gov-command-menu {
+  left: 0; right: auto; width: min(460px, 100%);
+  padding: 6px; box-shadow: var(--shadow-menu);
+  max-height: min(320px, 50vh);
+}
+#app .gov-picker-heading {
+  padding: 6px 10px 4px; font-size: 11px; line-height: 16px; color: var(--text-3);
+}
+#app .gov-picker-heading span { font-size: 11px; color: var(--text-4); }
+#app .gov-picker-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr);
+  align-items: center; gap: 12px; min-height: 36px;
+  padding: 6px 10px; border-radius: 8px; text-align: left;
+}
+#app .gov-picker-name { display: flex; align-items: baseline; gap: 8px; width: auto; }
+#app .gov-picker-name b { font: 500 14px/20px var(--font-ui); color: var(--text-1); }
+#app .gov-picker-name code {
+  font: 400 12px/18px var(--font-mono); color: var(--text-3); background: none;
+}
+#app .gov-picker-row > span:last-child {
+  min-width: 0; text-align: right; color: var(--text-3);
+  font-size: 12px; line-height: 18px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+@media (max-width: 560px) {
+  #app .gov-command-menu { width: 100%; }
+  #app .gov-picker-row > span:last-child { display: none; }
+}
+
+/* ⌘K 面板页脚：停止 / 审批是 Work 的快捷键，零模型治理面没有这两件事 */
+body[data-zone="gov"] .palette-foot-work { display: none; }
+
+/* ------------------------------------------------------------ 2 团队分段控件 */
+#main[data-view="gov"] .gov-team-tabs {
+  display: flex; align-items: center; gap: 4px; height: 36px; padding: 2px;
+  margin: 16px 0 12px; width: fit-content; max-width: 100%;
+  border-radius: 10px; background: var(--surface-selected);
+}
+#main[data-view="gov"] .gov-team-tab {
+  height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: none;
+  font-size: 14px; line-height: 20px; color: var(--text-2); white-space: nowrap;
+  transition: background-color .15s ease, color .15s ease;
+}
+#main[data-view="gov"] .gov-team-tab:hover { color: var(--text-1); }
+#main[data-view="gov"] .gov-team-tab.active,
+#main[data-view="gov"] .gov-team-tab[aria-selected="true"] {
+  background: var(--raised); color: var(--text-1);
+}
+#main[data-view="gov"] .gov-team-section[hidden] { display: none; }
+
+/* ------------------------------------------------------------ 3 审计台 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-header {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; padding: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-head-side {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-end;
+  gap: 8px; flex: none; width: auto; margin-top: 0; flex-wrap: wrap;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-picker,
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box { position: relative; }
+
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-current,
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box > summary {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
+  font-size: 14px; line-height: 20px; color: var(--text-2); cursor: pointer;
+  list-style: none; white-space: nowrap;
+  transition: background-color .15s ease, color .15s ease;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box > summary::-webkit-details-marker { display: none; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-current:hover,
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box > summary:hover {
+  background: var(--surface-hover); color: var(--text-1);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box[open] > summary,
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-current[aria-expanded="true"] {
+  background: var(--surface-selected); color: var(--text-1);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-current-chev { font-size: 10px; color: var(--text-3); }
+
+/* 目标列表浮层：原来是占一整列的页内侧栏 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-popover {
+  position: absolute; z-index: var(--z-menu); top: calc(100% + 6px); right: 0;
+  width: min(320px, calc(100vw - 32px)); max-height: 60vh; overflow: auto;
+  padding: 8px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--raised); box-shadow: var(--shadow-menu);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-popover[hidden] { display: none; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-popover .gov-target-search {
+  width: 100%; height: 32px; padding: 0 10px; margin-bottom: 6px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--canvas);
+  font-size: 14px; line-height: 20px; color: var(--text-1);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-popover .gov-target-list {
+  display: flex; flex-direction: column; gap: 2px;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-popover .gov-target-item { width: 100%; text-align: left; }
+
+/* 新建审计浮层：原来常驻在页头，占掉首屏一行 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box[open] .gov-new-audit {
+  position: absolute; z-index: var(--z-menu); top: calc(100% + 6px); right: 0;
+  display: flex; flex-direction: column; gap: 8px;
+  width: min(420px, calc(100vw - 32px)); padding: 12px;
+  border: 1px solid var(--line); border-radius: 16px;
+  background: var(--raised); box-shadow: var(--shadow-menu);
+}
+
+/* 主列 + 详情分栏：目标侧栏撤掉后，列表拿到整列 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+  gap: 24px; align-items: start; min-width: 0;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-detail { position: sticky; top: 12px; }
+
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-summary-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+  font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-summary-line .gov-mono { font-family: var(--font-mono); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-summary-line code { font-family: var(--font-mono); }
+
+/* 筛选分段承担计数：全部 3 · 高 1 · 中 1 · 低 1 · 未知 0 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-filter-count {
+  margin-left: 6px; font-size: 12px; line-height: 18px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-filter.active .gov-filter-count { color: var(--text-2); }
+
+/* 发现列表：两行列表行，根因在前，编号靠右 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-findings-table { display: flex; flex-direction: column; gap: 2px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  min-height: 56px; padding: 8px 12px; border: 0; border-radius: 10px;
+  background: none; color: var(--text-1); text-align: left;
+  transition: background-color .15s ease;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row:hover { background: var(--surface-hover); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row.active { background: var(--surface-selected); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-main {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-title-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-row-root {
+  font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-row-id {
+  margin-left: auto; flex: none;
+  font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-desc {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-desc .gov-disp-pill {
+  padding: 0 6px; border: 0; border-radius: 4px; background: var(--surface-selected);
+  font-size: 12px; line-height: 18px; color: var(--text-2);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-desc .gov-disp-pill.set {
+  background: var(--ok-soft); color: var(--ok-ink);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-row-chev { flex: none; font-size: 14px; color: var(--text-4); }
+
+/* ------------------------------------------------------------ 4 进化台 */
+#main[data-view="gov"] .evo-hero { display: block; }
+#main[data-view="gov"] .evo-active-line {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  margin: 12px 0 0; font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+#main[data-view="gov"] .evo-active-line span { letter-spacing: .04em; }
+#main[data-view="gov"] .evo-active-line b {
+  font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-1);
+}
+#main[data-view="gov"] .evo-active-line code { font-family: var(--font-mono); }
+#main[data-view="gov"] .evo-active-line em { font-style: normal; }
+
+#main[data-view="gov"] .evo-lineage {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 0; padding: 0; border-left: 0;
+}
+#main[data-view="gov"] .evo-row {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px; border: 0; border-radius: 10px; background: none;
+  transition: background-color .15s ease;
+}
+#main[data-view="gov"] .evo-row:hover { background: var(--surface-hover); }
+#main[data-view="gov"] .evo-row-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+#main[data-view="gov"] .evo-row-head b {
+  min-width: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#main[data-view="gov"] .evo-row-head .evo-mono {
+  font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+#main[data-view="gov"] .evo-row-desc,
+#main[data-view="gov"] .evo-row-kpis {
+  margin: 0; font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+#main[data-view="gov"] .evo-row-desc code { font-family: var(--font-mono); }
+#main[data-view="gov"] .evo-reason { margin: 2px 0 0; font-size: 12px; line-height: 18px; }
+#main[data-view="gov"] .evo-detail { margin-top: 4px; }
+#main[data-view="gov"] .evo-detail > summary {
+  font-size: 12px; line-height: 18px; color: var(--text-3); cursor: pointer;
+}
+#main[data-view="gov"] .evo-receipt-actions { margin-top: 8px; }
+#main[data-view="gov"] .evo-baseline {
+  margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); border-radius: 0;
+}
+
+/* ------------------------------------------------------------ 5 判断记录 */
+#main[data-view="reviews"] .rev-summary {
+  display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0 0 12px;
+  font-size: 12px; line-height: 18px; color: var(--text-3);
+}
+#main[data-view="reviews"] .rev-summary-item { display: inline-flex; align-items: baseline; gap: 6px; }
+#main[data-view="reviews"] .rev-summary-item b {
+  font-size: 16px; line-height: 24px; font-weight: 600; color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+#main[data-view="reviews"] .rev-list { display: flex; flex-direction: column; gap: 2px; }
+#main[data-view="reviews"] .rev-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 44px; padding: 8px 12px; border-radius: 10px;
+  transition: background-color .15s ease;
+}
+#main[data-view="reviews"] .rev-row:hover { background: var(--surface-hover); }
+#main[data-view="reviews"] .rev-row-main {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+#main[data-view="reviews"] .rev-dec {
+  font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-1);
+}
+#main[data-view="reviews"] .rev-what {
+  font-size: 12px; line-height: 18px; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#main[data-view="reviews"] .rev-at { flex: none; font-size: 12px; line-height: 18px; color: var(--text-3); }
+
+/* ------------------------------------------------------------ 6 断点
+   1920 / 1440 / 1024 / 375 四档都要成立，任何一档不允许横向溢出。 */
+@media (max-width: 1024px) {
+  :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-header { flex-direction: column; align-items: stretch; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-head-side { justify-content: flex-start; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-layout { grid-template-columns: minmax(0, 1fr); }
+  :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-detail { position: static; }
+  #main[data-view="gov"] .gov-team-tabs { overflow-x: auto; }
+}
+@media (max-width: 375px) {
+  :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-popover,
+  :is(#main[data-view="audit"], #gov-audit-pane) .gov-new-audit-box[open] .gov-new-audit {
+    width: calc(100vw - 24px);
+  }
+  #main[data-view="gov"] .gov-team-tabs { width: 100%; }
+  #main[data-view="gov"] .gov-code-home .gov-action-grid .gov-cmd { padding: 0 10px 0 8px; font-size: 13px; }
+}
+
+/* ------------------------------------------------------------ 1d 治理对话（模型流式）与调查分栏
+   对话条目直接复用 Chat 区的 .chat-msg：吉祥物头像、思考过程、工具卡与流式
+   排版是同一套（chat.css 未做视图作用域）。这里只补治理语义独有的两块：
+   提案确认卡（模型可对话与提案，发起审计仍需操作员确认）与右侧调查分栏。 */
+
+/* 对话列 + 调查分栏：宽屏并排，窄屏调查整栏接管（对话列与输入框一起让位） */
+#main[data-view="gov"] .gov-dlg-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-width: 0;
+}
+#main[data-view="gov"] .gov-dlg-col { min-width: 0; display: flex; flex-direction: column; }
+#main[data-view="gov"] .gov-audit-pane { min-width: 0; }
+#main[data-view="gov"] .gov-audit-pane[hidden] { display: none; }
+@media (min-width: 1260px) {
+  #main[data-view="gov"] .gov-dlg.has-pane .gov-dlg-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 460px);
+    gap: 28px; align-items: start;
+  }
+  #main[data-view="gov"] .gov-dlg.has-pane .gov-audit-pane {
+    position: sticky; top: 0; max-height: calc(100vh - 132px); overflow: auto;
+    padding-left: 24px; border-left: 1px solid var(--line);
+  }
+}
+@media (max-width: 1259px) {
+  #main[data-view="gov"] .gov-dlg.has-pane .gov-dlg-col { display: none; }
+  #main[data-view="gov"] .gov-dlg.has-pane .gov-audit-pane { border: 0; padding: 0; }
+  .app.gov-pane-mode .composer-wrap { display: none; }
+}
+
+/* 分栏页头与正文 */
+#main[data-view="gov"] .gov-pane-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 0 0 12px; border-bottom: 1px solid var(--line);
+}
+#main[data-view="gov"] .gov-pane-title .eyebrow { margin: 0 0 2px; }
+#main[data-view="gov"] .gov-pane-title h2 {
+  margin: 0; font: 600 16px/24px var(--font-ui); color: var(--text-1);
+}
+#main[data-view="gov"] .gov-pane-close {
+  flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--text-3); font-size: 18px; line-height: 1; cursor: pointer;
+}
+#main[data-view="gov"] .gov-pane-close:hover { background: var(--surface-hover); color: var(--text-1); }
+#main[data-view="gov"] .gov-pane-body {
+  display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px 0 24px;
+}
+#main[data-view="gov"] .gov-pane-list-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+}
+#main[data-view="gov"] .gov-pane-list-head h3 {
+  margin: 0; font: 600 13px/20px var(--font-ui); color: var(--text-2);
+}
+#main[data-view="gov"] .gov-pane-list-head span { font-size: 12px; color: var(--text-3); }
+#main[data-view="gov"] .gov-pane-hint { margin: 0; font-size: 13px; color: var(--text-3); }
+/* 分栏只有 ~400px：发现行固定用窄版两行排布，不吃审计台的宽屏网格 */
+#main #gov-audit-pane .gov-finding-row {
+  grid-template-columns: 42px minmax(0, 1fr) 14px;
+  grid-template-areas: "sev id chev" "root root root" "disp disp disp";
+}
+#main #gov-audit-pane .gov-detail-card { padding: var(--sp-3); }
+
+/* 提案确认卡：与回答同列，事实块 + 两个动作 + 一句语义边界 */
+#main[data-view="gov"] .gov-proposal {
+  display: flex; flex-direction: column; gap: 10px;
+  margin: 12px 0 0; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--raised);
+}
+#main[data-view="gov"] .gov-proposal-head { display: flex; align-items: center; gap: 8px; }
+#main[data-view="gov"] .gov-proposal-tag {
+  padding: 1px 8px; border-radius: 100px; border: 1px solid var(--line);
+  font-size: 11px; line-height: 18px; color: var(--text-3);
+}
+#main[data-view="gov"] .gov-proposal-head b { font: 600 14px/20px var(--font-ui); color: var(--text-1); }
+#main[data-view="gov"] .gov-proposal-facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px 16px; margin: 0;
+}
+#main[data-view="gov"] .gov-proposal-facts div { min-width: 0; }
+#main[data-view="gov"] .gov-proposal-facts dt { font-size: 11px; color: var(--text-3); }
+#main[data-view="gov"] .gov-proposal-facts dd {
+  margin: 2px 0 0; font-size: 13px; color: var(--text-1); overflow-wrap: anywhere;
+}
+#main[data-view="gov"] .gov-proposal-reason {
+  margin: 0; font-size: 13px; line-height: 20px; color: var(--text-2); overflow-wrap: anywhere;
+}
+#main[data-view="gov"] .gov-proposal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#main[data-view="gov"] .gov-proposal-state { font-size: 13px; color: var(--text-2); }
+#main[data-view="gov"] .gov-proposal-note { margin: 0; font-size: 12px; color: var(--text-3); }
+
+/* 对话流里的助手回答：与 Chat 区同宽同排，不额外加框 */
+#main[data-view="gov"] .gov-dialog-stream .chat-msg { min-width: 0; }
+#main[data-view="gov"] .gov-dialog-stream .chat-msg.assistant .chat-blocks { min-width: 0; }
+#main[data-view="gov"] .gov-pane-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+#main[data-view="gov"] .gov-pane-actions .gov-wb-button { height: 28px; padding: 0 8px; }
+
+/* Work 交付复核 */
+.gov-case {
+  width: 100%; min-width: 0; box-sizing: border-box; overflow-wrap: anywhere;
+  padding: clamp(14px, 3vw, 24px); border: 1px solid var(--line);
+  border-radius: 16px; background: var(--panel); color: var(--text-2);
+  font: 400 14px/1.65 var(--font-ui);
+}
+.gov-case h2 { margin: 12px 0; color: var(--text-1); font: 600 18px/1.45 var(--font-ui); }
+.gov-case p, .gov-case small, .gov-case-row small { color: var(--text-3); font-size: 13px; }
+.gov-case ol, .gov-case ul { margin: 6px 0 14px; padding-inline-start: 22px; }
+.gov-case summary { cursor: pointer; }
+.gov-case-line, .gov-case-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.gov-case-line:last-child { border-top: 1px solid var(--line-soft); margin-top: 14px; padding-top: 12px; }
+.gov-case-row {
+  width: 100%; text-align: left; cursor: pointer; background: none; color: var(--text-1);
+  border: 0; border-radius: 10px; padding: 10px; font: 400 14px/1.5 var(--font-ui);
+}
+.gov-case-row:hover { background: var(--raised); }
+.gov-case-row span { min-width: 0; flex: 1 1 180px; overflow-wrap: anywhere; }
+.gov-case-row small { display: block; }
+.gov-case-row b { font-size: 13px; }
+

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import os
 import http.server
 import pathlib
 import socketserver
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -20,30 +22,53 @@ from flowagent.tools.general.tools import GENERAL_TOOLS, build_general_tools  # 
 
 
 class BrowserPolicyTests(unittest.TestCase):
-    def test_loopback_urls_are_allowed(self) -> None:
-        for url in (
-            "http://127.0.0.1:5173/",
-            "http://localhost:8642/index.html",
-            "http://[::1]:3000/",
-        ):
-            self.assertEqual(validate_browser_url(url), url)
+    """URL 策略：环回是必要条件，宿主授权是充分条件。
+
+    旧断言把 ``localhost:8642``（控制台自己）当作合法预览目标——这正是
+    REFORM-00C §2 修掉的洞：读控制台 API 与读一个静态预览不是一回事。
+    """
+
+    def test_loopback_urls_are_allowed_when_the_host_authorizes_them(self) -> None:
+        with mock.patch.dict(os.environ, {"FCODE_BROWSER_ALLOW_ORIGINS": "loopback"}, clear=False):
+            for url in (
+                "http://127.0.0.1:5173/",
+                "http://localhost:8080/index.html",
+                "http://[::1]:3000/",
+            ):
+                self.assertEqual(validate_browser_url(url), url)
+
+    def test_the_console_origin_is_refused_even_with_the_loopback_class(self) -> None:
+        with mock.patch.dict(os.environ, {"FCODE_BROWSER_ALLOW_ORIGINS": "loopback"}, clear=False):
+            with self.assertRaises(AgentError) as error:
+                validate_browser_url("http://localhost:8642/index.html")
+        self.assertEqual(error.exception.code, "BROWSER_ORIGIN_DENIED")
+
+    def test_no_authorization_means_no_browser_target(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FCODE_BROWSER_ALLOW_ORIGINS", None)
+            with self.assertRaises(AgentError) as error:
+                validate_browser_url("http://127.0.0.1:5173/")
+        self.assertEqual(error.exception.code, "BROWSER_ORIGIN_DENIED")
 
     def test_external_credentials_and_file_urls_are_refused(self) -> None:
-        for url, code in (
-            ("https://example.com/", "BROWSER_URL_DENIED"),
-            ("http://user:pass@127.0.0.1/", "BROWSER_URL_DENIED"),
-            ("file:///etc/passwd", "BROWSER_URL_DENIED"),
-            ("http://10.0.0.1/", "BROWSER_URL_DENIED"),
-            ("", "BROWSER_URL_INVALID"),
-        ):
-            with self.assertRaises(AgentError) as error:
-                validate_browser_url(url)
-            self.assertEqual(error.exception.code, code, url)
+        with mock.patch.dict(os.environ, {"FCODE_BROWSER_ALLOW_ORIGINS": "loopback"}, clear=False):
+            for url, code in (
+                ("https://example.com/", "BROWSER_URL_DENIED"),
+                ("http://user:pass@127.0.0.1/", "BROWSER_URL_DENIED"),
+                ("file:///etc/passwd", "BROWSER_URL_DENIED"),
+                ("http://10.0.0.1/", "BROWSER_URL_DENIED"),
+                ("", "BROWSER_URL_INVALID"),
+            ):
+                with self.assertRaises(AgentError) as error:
+                    validate_browser_url(url)
+                self.assertEqual(error.exception.code, code, url)
 
     def test_missing_node_degrades_instead_of_failing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            runner = BrowserRunner(pathlib.Path(tmp), node="/definitely/missing/node")
-            result = runner.inspect("http://127.0.0.1:9/")
+        # 授权先于能力探测：未授权的目标连"能不能打开浏览器"都不必问。
+        with mock.patch.dict(os.environ, {"FCODE_BROWSER_ALLOW_ORIGINS": "loopback"}, clear=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                runner = BrowserRunner(pathlib.Path(tmp), node="/definitely/missing/node")
+                result = runner.inspect("http://127.0.0.1:9/")
             self.assertFalse(result["available"])
             self.assertFalse(result["ok"])
             self.assertEqual(result["error"]["code"], "BROWSER_UNAVAILABLE")
@@ -66,7 +91,16 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 class BrowserSidecarTests(unittest.TestCase):
+    """真实 sidecar 用例：这些测试自己起本地预览并显式授权 loopback 类。
+
+    授权是宿主给的（环境变量），不是测试对安全策略的猜测；控制台端口仍然
+    被拒绝，由 BrowserPolicyTests 覆盖。
+    """
+
     def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ, {"FCODE_BROWSER_ALLOW_ORIGINS": "loopback"}, clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = pathlib.Path(self._tmp.name)

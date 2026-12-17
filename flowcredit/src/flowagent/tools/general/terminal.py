@@ -1,197 +1,414 @@
-"""持久终端：一个跨工具调用存活的 bash 会话。
+"""A terminal whose *state* persists between calls — not its process.
 
-与 ``run_command`` 的区别：``run_command`` 每次调用创建一个新进程、
-无 shell、参数逐个校验——适合单步操作。``terminal`` 维护一个持久的
-bash 进程，``cd`` / ``export`` / 管道 / venv 激活跨调用存活——适合
-多步工程循环（venv → install → test → fix → re-test）。
+Every call starts a fresh ``bash`` in its own process group and session. What
+survives the call is what the shell exported and where it ended up: the
+command runs in the main shell, then the shell reports the exit status,
+``$PWD`` and its whole environment (``env -0``) on a private channel, and the
+next call is launched from exactly that.
 
-治理模型：terminal 是 WRITE effect + 进审批集——操作者批准一次，
-会话即可在预算内自由使用。每次调用扣一次 call + 一次 read。
-会话生命周期 = 运行生命周期；run 终态后 bash 进程随服务退出。
+Why not one long-lived bash, the way a person uses a terminal? Because a
+single process cannot give a per-command deadline. Its stdout was read with a
+blocking ``readline()``: a command that printed nothing blocked past the
+deadline, and a timed-out command could not be killed without killing the
+shell that carried the state. Measured on that design — ``sleep 6`` with a
+2-second timeout returned after 6.01 seconds with exit code 0 and no timeout,
+and the output a first command left behind was returned as the second
+command's output.
 
-输出协议：往 stdin 写命令 + 唯一标记，从 stdout 读到标记即知道
-命令结束与退出码——不用 PTY 的简化方案，够用于非交互命令。
+What follows from one-process-per-command, stated rather than hidden:
+
+* an exit code is the process's own, never parsed out of its output;
+* a command that reads stdin gets EOF (stdin is /dev/null) instead of
+  swallowing the next command;
+* a timeout stops the command's whole process group and the session keeps
+  working; the timed-out command leaves no state behind;
+* only exported variables persist (``export X=1``). Shell-local variables,
+  functions and aliases die with the call.
+
+Background jobs are the honest form of "this outlives the call":
+:meth:`PersistentShell.run_background` starts the command in its own session
+with its output in a log file beside the workspace, and
+:meth:`PersistentShell.job_status` / :meth:`PersistentShell.job_kill` inspect
+and stop it. Nothing a foreground call left running outlives :meth:`close`.
 """
 
 from __future__ import annotations
 
 import os
-import site
+import signal
 import subprocess
-import sys
 import threading
+import time
+import weakref
 from pathlib import Path
 from typing import Any
 
 from ...core.contracts import AgentError
+from .exec import (
+    DEFAULT_TIMEOUT_SECONDS,
+    JOB_MAX_SECONDS,
+    KILL_GRACE_SECONDS,
+    MAX_TIMEOUT_SECONDS,
+    OUTPUT_HEAD_BYTES,
+    OUTPUT_TAIL_BYTES,
+    Drain,
+    build_launch,
+    decode,
+    exit_code_of,
+    jail_available,
+    kill_group,
+    read_until,
+    stop,
+    tail_of_file,
+)
 
-__all__ = ["PersistentShell", "TERMINAL_TIMEOUT_SECONDS", "TERMINAL_OUTPUT_CAP"]
+__all__ = ["PersistentShell", "JOB_OUTPUT_CHARS", "JOB_WAIT_MAX_SECONDS", "MAX_COMMAND_CHARS", "MAX_JOBS"]
 
-#: 每条命令的超时。挂起的命令不应挂起运行。
-TERMINAL_TIMEOUT_SECONDS = 60.0
-#: 单次返回的输出字符上限。完整输出仍在终端会话里，可 tail 查看。
-TERMINAL_OUTPUT_CAP = 8_000
+MAX_COMMAND_CHARS = 20_000
+MAX_JOBS = 4
+JOB_OUTPUT_CHARS = 8_000
+#: Longest a single ``job_status`` call may block waiting for a job.
+JOB_WAIT_MAX_SECONDS = 300.0
 
-_MARKER_FMT = "__FCODE_DONE_{n}_"
+_BASH = "/bin/bash"
+#: The command itself runs with the state fd closed, so no child it starts
+#: can hold the completion channel open; the shell writes the record there
+#: afterwards. The fd number is baked into the script per call: ``os.pipe()``
+#: hands out whatever number is free, and bash addresses fds by number.
+_FOREGROUND_SCRIPT = (
+    "{{\n{command}\n}} {state_fd}>&-\n"
+    "__fcode_rc=$?\n"
+    "printf '%s\\0' \"$__fcode_rc\" >&{state_fd}\n"
+    "env -0 >&{state_fd}\n"
+    "exit \"$__fcode_rc\"\n"
+)
+_BACKGROUND_SCRIPT = "{{\n{command}\n}}\nexit $?\n"
+#: The state record is small; anything past this is not kept.
+_STATE_BYTES = 256 * 1024
+#: Once the shell has exited, anything still on stdout is buffered output or
+#: an orphan the command left behind. This is how long buffered output gets.
+_QUIET_SECONDS = 0.25
+#: ``finished`` depends on the process exiting, which is not an fd event.
+_POLL_SECONDS = 0.05
+#: A job runs unattended; its log must not fill the disk.
+_JOB_LOG_CAP_BYTES = 4 * 1024 * 1024
+_JOB_LOG_KEEP_BYTES = 1024 * 1024
 
 
-def _seatbelt_profile(root: Path) -> str:
-    """macOS Seatbelt: read everywhere, write only under the workspace.
+def _abandon(jobs: dict[str, dict[str, Any]], lingering: set[int]) -> None:
+    """Last resort: the shell was dropped without ``close()``."""
+    for job in list(jobs.values()):
+        if job["process"].poll() is None:
+            kill_group(job["process"])
+    for pgid in list(lingering):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
 
-    The persistent shell is the one tool that can carry ``cd /abs`` and
-    absolute paths. A fast run must not edit the original project through it
-    (that would bypass the worktree and the apply-patch receipt). Reads stay
-    broad so interpreters and toolchains keep working; writes are the line.
+
+def _parse_state(data: bytes) -> tuple[int | None, dict[str, str] | None]:
+    """``rc\\0NAME=value\\0…`` → ``(rc, environment)``.
+
+    ``(None, None)`` when no record arrived — the command ended the shell
+    itself (``exit 3``), replaced it (``exec …``) or was not valid bash.
     """
-    resolved = root.resolve()
-    quoted = str(resolved).replace("\\", "\\\\").replace('"', '\\"')
-    return (
-        "(version 1)\n"
-        "(deny default)\n"
-        "(allow process*)\n"
-        "(allow file-read*)\n"
-        f'(allow file-write* (subpath "{quoted}") (literal "/dev/null"))\n'
-        "(allow sysctl-read)\n"
-        "(allow mach-lookup)\n"
-    )
+    if not data:
+        return None, None
+    parts = data.split(b"\0")
+    try:
+        rc = int(parts[0])
+    except (ValueError, IndexError):
+        return None, None
+    env: dict[str, str] = {}
+    for item in parts[1:]:
+        name, sep, value = item.partition(b"=")
+        if sep and name:
+            env[name.decode("utf-8", errors="replace")] = value.decode("utf-8", errors="replace")
+    if not env:
+        return rc, None
+    return rc, env
 
 
 class PersistentShell:
-    """跨工具调用存活的 bash 会话，绑定一个工作目录。
+    """A shell session whose exported state is carried from call to call.
 
-    线程安全：``execute`` 由运行线程串行调用（loop 不并行工具调用），
-    但加锁以防未来的并行执行或 stop 请求竞争。
+    Thread safety: ``execute`` is called serially by the run thread (the loop
+    does not run tools in parallel) and holds ``_lock`` for its whole
+    duration, so a second caller waits rather than interleaving. Job calls
+    use ``_jobs_lock`` only and never wait on a running command.
 
-    ``jail=True`` wraps the shell in macOS Seatbelt (write only under
-    ``cwd``); on other platforms it is a no-op and the caller must decide
-    whether that deployment can accept an unjailed shell.
+    ``jail`` defaults to whatever the host can enforce: confined wherever an
+    OS-level sandbox exists, open elsewhere. A caller that needs one or the
+    other says so explicitly; nothing here guesses.
     """
 
-    def __init__(self, cwd: Path, *, jail: bool = False) -> None:
+    def __init__(self, cwd: Path, *, jail: bool | None = None, log_dir: Path | None = None) -> None:
         self.cwd = Path(cwd)
         self.cwd.mkdir(parents=True, exist_ok=True)
-        self.jail = bool(jail) and sys.platform == "darwin"
-        self._lock = threading.Lock()
+        self.jail = jail_available() if jail is None else bool(jail)
+        self.log_dir = Path(log_dir) if log_dir is not None else self.cwd.parent / "terminal-jobs"
+        self._lock = threading.RLock()
+        self._jobs_lock = threading.RLock()
         self._call_count = 0
-        self._proc: subprocess.Popen | None = None
+        self._env: dict[str, str] | None = None
+        self._pwd: str | None = None
+        self._jobs: dict[str, dict[str, Any]] = {}
+        #: Process groups a foreground command left running without a writer.
+        self._lingering: set[int] = set()
+        self._closed = False
+        self._finalizer = weakref.finalize(self, _abandon, self._jobs, self._lingering)
 
-    def _ensure(self) -> subprocess.Popen:
-        if self._proc is not None and self._proc.poll() is not None:
-            # 进程已退出（模型发了 exit 或 crash）——诚实重置
-            self._proc = None
-        if self._proc is None:
-            command = ["/bin/bash", "--noprofile", "--norc"]
-            env = None
-            if self.jail:
-                self.cwd = self.cwd.resolve()
-                command = ["/usr/bin/sandbox-exec", "-p", _seatbelt_profile(self.cwd), *command]
-                env = dict(os.environ)
-                # ``site`` resolves the user site from HOME, so read it before
-                # HOME is redirected. Without this, a package installed in the
-                # operator's user site (Pillow on this machine, for example)
-                # imports under run_command but vanishes inside the jail.
-                user_sites = site.getusersitepackages()
-                if isinstance(user_sites, str):
-                    user_sites = [user_sites]
-                python_path = [
-                    part for part in (env.get("PYTHONPATH") or "").split(os.pathsep)
-                    if part
-                ]
-                for path in user_sites:
-                    if path and os.path.isdir(path) and path not in python_path:
-                        python_path.append(path)
-                if python_path:
-                    env["PYTHONPATH"] = os.pathsep.join(python_path)
-                # Keep caches/temp inside the writable jail; otherwise Python
-                # writes to $HOME and fails with EPERM.
-                env["HOME"] = str(self.cwd / ".shell-home")
-                env["TMPDIR"] = str(self.cwd / ".shell-tmp")
-                (self.cwd / ".shell-home").mkdir(exist_ok=True)
-                (self.cwd / ".shell-tmp").mkdir(exist_ok=True)
-            self._proc = subprocess.Popen(
-                command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                cwd=str(self.cwd),
-                text=True,
-                env=env,
+    # -------------------------------------------------------------- foreground
+
+    def execute(self, command: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any]:
+        """Run one command to completion and return what it did."""
+        command = self._validate(command)
+        timeout = float(timeout)
+        if not 0 < timeout <= MAX_TIMEOUT_SECONDS:
+            raise AgentError(
+                "TERMINAL_TIMEOUT_INVALID",
+                f"timeout must be greater than 0 and at most {MAX_TIMEOUT_SECONDS} seconds",
             )
-        return self._proc
+        with self._lock:
+            self._ensure_open()
+            self._call_count += 1
+            return self._foreground(command, timeout)
 
-    def execute(self, command: str, *, timeout: float = TERMINAL_TIMEOUT_SECONDS) -> dict[str, Any]:
-        """执行一条命令，返回 {output, exit_code, call_count}。"""
+    def _validate(self, command: Any) -> str:
         command = str(command or "").strip()
         if not command:
             raise AgentError("TERMINAL_CMD_EMPTY", "command must not be empty")
-        if len(command) > 4_000:
-            raise AgentError("TERMINAL_CMD_TOO_LONG", "command must be at most 4000 chars")
+        if "\x00" in command:
+            raise AgentError("TERMINAL_CMD_INVALID", "command must not contain NUL bytes")
+        if len(command) > MAX_COMMAND_CHARS:
+            raise AgentError(
+                "TERMINAL_CMD_TOO_LONG",
+                f"command must be at most {MAX_COMMAND_CHARS} chars",
+            )
+        return command
 
-        with self._lock:
-            proc = self._ensure()
-            self._call_count += 1
-            marker = _MARKER_FMT.format(n=self._call_count)
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise AgentError("TERMINAL_CLOSED", "this terminal session was closed")
 
-            try:
-                proc.stdin.write(f"{command}\necho {marker}_$?\n")
-                proc.stdin.flush()
-            except (BrokenPipeError, OSError) as err:
-                self._proc = None
-                raise AgentError("TERMINAL_DEAD", f"terminal session died: {err}") from err
+    def _cwd_now(self) -> Path:
+        if self._pwd and Path(self._pwd).is_dir():
+            return Path(self._pwd)
+        # The directory a previous command cd'd into is gone; start over at
+        # the workspace root rather than failing every later call.
+        self._pwd = None
+        return self.cwd
 
-            output_lines: list[str] = []
-            exit_code: int | None = None
-            import time as _time
+    def _launch(self, argv: list[str]):
+        return build_launch(argv, self.cwd, jail=self.jail, env=self._env)
 
-            deadline = _time.monotonic() + timeout
-            while _time.monotonic() < deadline:
-                line = proc.stdout.readline()
-                if not line:
-                    # EOF:进程死了
-                    self._proc = None
-                    raise AgentError("TERMINAL_DEAD", "terminal session closed unexpectedly")
-                stripped = line.rstrip("\n")
-                if stripped.startswith(marker):
-                    suffix = stripped[len(marker):]
-                    try:
-                        exit_code = int(suffix.lstrip("_"))
-                    except ValueError:
-                        exit_code = 1
-                    break
-                output_lines.append(stripped)
-            else:
+    def _start(
+        self, script: str, *, cwd: Path, pass_fds: tuple[int, ...] = (), stdout: Any = subprocess.PIPE,
+    ) -> tuple[subprocess.Popen, Any]:
+        """Launch one bash for ``script``; returns the process and its launch facts."""
+        launch = self._launch([_BASH, "--noprofile", "--norc", "-c", script])
+        try:
+            process = subprocess.Popen(
+                list(launch.argv),
+                cwd=str(cwd),
+                env=launch.env,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,  # own process group → stoppable on timeout
+                pass_fds=pass_fds,
+            )
+        except OSError as error:
+            raise AgentError("TERMINAL_DEAD", f"cannot start the shell: {error}") from error
+        return process, launch
+
+    def _foreground(self, command: str, timeout: float) -> dict[str, Any]:
+        read_fd, write_fd = os.pipe()
+        try:
+            process, launch = self._start(
+                _FOREGROUND_SCRIPT.format(command=command, state_fd=write_fd),
+                cwd=self._cwd_now(),
+                pass_fds=(write_fd,),
+            )
+        finally:
+            os.close(write_fd)
+        assert process.stdout is not None
+        output = Drain(OUTPUT_HEAD_BYTES, OUTPUT_TAIL_BYTES)
+        state = Drain(_STATE_BYTES)
+        started = time.monotonic()
+        try:
+            outcome = read_until(
+                {process.stdout.fileno(): output, read_fd: state},
+                timeout=timeout,
+                finished=lambda: process.poll() is not None,
+                quiet=_QUIET_SECONDS,
+                poll=_POLL_SECONDS,
+            )
+            if outcome == "timeout":
+                code = stop(process, interrupt=True, grace=2.0)
                 raise AgentError(
                     "TERMINAL_TIMEOUT",
-                    f"command did not complete within {timeout}s",
+                    f"command did not finish within {timeout:g}s; its process group was stopped — "
+                    "outcome unknown, not re-run",
+                    details={"outcome": "unknown", "exit_code": code, "seconds": timeout},
                 )
+            code = stop(process)
+        finally:
+            # Closing our end is what stops an orphan the command left behind:
+            # its next write fails. One that never writes is killed on close().
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
+            os.close(read_fd)
 
-            if exit_code is None:
-                exit_code = 1
+        rc, env = _parse_state(state.data()[0])
+        if rc is None:
+            rc = exit_code_of(code)
+        if env is not None:
+            self._env = env
+            self._pwd = env.get("PWD") or None
+        if not output.eof:
+            self._lingering.add(process.pid)
+        data, truncated = output.data()
+        return {
+            "output": decode(data),
+            "exit_code": rc,
+            "call_count": self._call_count,
+            "truncated": truncated,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "jailed": launch.jailed,
+            "job_id": None,
+            "log_path": None,
+        }
 
-            output = "\n".join(output_lines)
-            truncated = False
-            if len(output) > TERMINAL_OUTPUT_CAP:
-                output = output[:TERMINAL_OUTPUT_CAP]
-                truncated = True
+    # -------------------------------------------------------------- background
 
-            return {
-                "output": output,
-                "exit_code": exit_code,
-                "call_count": self._call_count,
-                "truncated": truncated,
+    def run_background(self, command: str, *, max_seconds: float = JOB_MAX_SECONDS) -> dict[str, Any]:
+        """Start a command that outlives the call; returns its job id and log."""
+        command = self._validate(command)
+        with self._jobs_lock:
+            live = [job for job in self._jobs.values() if job["process"].poll() is None]
+            if len(live) >= MAX_JOBS:
+                raise AgentError(
+                    "JOB_LIMIT",
+                    f"at most {MAX_JOBS} background jobs run at once; "
+                    "stop one with job_control(action=\"kill\")",
+                )
+            with self._lock:
+                self._ensure_open()
+                self._call_count += 1
+                number = self._call_count
+                cwd = self._cwd_now()
+            job_id = f"job-{number}"
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = self.log_dir / f"{job_id}.log"
+            with log_path.open("ab") as handle:
+                process, launch = self._start(
+                    _BACKGROUND_SCRIPT.format(command=command), cwd=cwd, stdout=handle,
+                )
+            self._jobs[job_id] = {
+                "process": process,
+                "log": log_path,
+                "command": command,
+                "started": time.monotonic(),
+                "max_seconds": float(max_seconds),
+                "end_status": None,
+                "exit_code": None,
+                "jailed": launch.jailed,
             }
+            return {"job_id": job_id, "log_path": str(log_path), "jailed": launch.jailed}
+
+    def job_status(self, job_id: str, *, wait_seconds: float = 0.0) -> dict[str, Any]:
+        """Inspect a job, optionally blocking until it finishes or ``wait_seconds`` pass."""
+        wait_seconds = max(0.0, min(float(wait_seconds or 0.0), JOB_WAIT_MAX_SECONDS))
+        end = time.monotonic() + wait_seconds
+        with self._jobs_lock:
+            job = self._job(job_id)
+            state = self._job_state(job)
+        while not state["finished"] and time.monotonic() < end:
+            time.sleep(min(0.2, max(0.01, end - time.monotonic())))
+            with self._jobs_lock:
+                state = self._job_state(job)
+        return state
+
+    def job_kill(self, job_id: str) -> dict[str, Any]:
+        """Stop a job's whole process group; a job that already ended is reported as it ended."""
+        with self._jobs_lock:
+            job = self._job(job_id)
+            if job["process"].poll() is None:
+                stop(job["process"])
+                job["end_status"] = "killed"
+                job["exit_code"] = exit_code_of(job["process"].returncode)
+            return self._job_state(job)
+
+    def _job(self, job_id: str) -> dict[str, Any]:
+        job = self._jobs.get(str(job_id or ""))
+        if job is None:
+            raise AgentError("JOB_UNKNOWN", f"no background job {job_id!r} in this session")
+        return job
+
+    def _job_state(self, job: dict[str, Any]) -> dict[str, Any]:
+        process: subprocess.Popen = job["process"]
+        code = process.poll()
+        if code is not None and job["end_status"] is None:
+            job["end_status"] = "succeeded" if code == 0 else "failed"
+            job["exit_code"] = exit_code_of(code)
+        elif code is None and time.monotonic() - job["started"] > job["max_seconds"]:
+            job["exit_code"] = exit_code_of(stop(process))
+            job["end_status"] = "timed_out"
+        self._trim_log(job["log"])
+        log = tail_of_file(job["log"], chars=JOB_OUTPUT_CHARS)
+        return {
+            "job_id": next(name for name, item in self._jobs.items() if item is job),
+            "status": job["end_status"] or "running",
+            "finished": job["end_status"] is not None,
+            "exit_code": job["exit_code"],
+            "output": log["tail"],
+            "truncated": log["truncated"],
+            "running_for_ms": int((time.monotonic() - job["started"]) * 1000),
+            "command": job["command"],
+        }
+
+    @staticmethod
+    def _trim_log(path: Path) -> None:
+        try:
+            if path.stat().st_size <= _JOB_LOG_CAP_BYTES:
+                return
+            with path.open("r+b") as stream:
+                stream.seek(-_JOB_LOG_KEEP_BYTES, os.SEEK_END)
+                kept = stream.read()
+                stream.seek(0)
+                stream.write(kept)
+                stream.truncate()
+        except OSError:
+            pass  # a log that cannot be read or cut is reported empty, never fatal
+
+    # ---------------------------------------------------------------- lifetime
 
     def close(self) -> None:
-        """终止 bash 进程。幂等。"""
-        with self._lock:
-            if self._proc is not None:
+        """Stop every job and everything a foreground command left running. Idempotent."""
+        with self._jobs_lock:
+            self._closed = True
+            for job in self._jobs.values():
+                if job["process"].poll() is None:
+                    job["exit_code"] = exit_code_of(stop(job["process"]))
+                    job["end_status"] = job["end_status"] or "killed"
+            for pgid in list(self._lingering):
                 try:
-                    self._proc.terminate()
-                    self._proc.wait(timeout=5)
-                except Exception:  # noqa: BLE001 — 进程可能已退出
-                    pass
-                self._proc = None
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    pass  # nothing left in the group
+            self._lingering.clear()
+        self._finalizer.detach()
 
     @property
     def alive(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        """Whether the session still accepts commands."""
+        return not self._closed
+
+    @property
+    def calls(self) -> int:
+        """Commands started in this session, foreground and background alike."""
+        return self._call_count

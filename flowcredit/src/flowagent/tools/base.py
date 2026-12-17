@@ -57,6 +57,12 @@ class Param:
     #: oversized write (a whole file in a proposal, say) is refused *before*
     #: execution rather than by the handler after approval.
     max_length: int | None = None
+    #: A parameter whose value is structured (an MCP tool's object/list
+    #: argument) carries the provider's own JSON Schema here, verbatim. When
+    #: set, the gate validates the value against it instead of against
+    #: ``kind``; ``kind`` stays ``"object"`` only as a label for humans. The
+    #: schema is never rewritten: the model must see what the server meant.
+    schema: dict[str, Any] | None = None
     #: True for an argument that *identifies* the target (a path, a doc id, a
     #: URL); False for a body the proposer authors (file content, edit anchors).
     #: Result todos bind to observations by identity: a model that writes a
@@ -70,6 +76,13 @@ class Param:
         return cls(name=name, kind=kind, required=required, nullable=nullable)
 
     def to_schema(self) -> dict[str, Any]:
+        if self.schema is not None:
+            # A structured parameter's contract is the provider's schema,
+            # verbatim — the gate enforces exactly what the model was shown.
+            shown = dict(self.schema)
+            if self.description and "description" not in shown:
+                shown["description"] = self.description
+            return shown
         schema: dict[str, Any] = {"type": self.kind, "required": self.required}
         if self.enum is not None:
             schema["enum"] = list(self.enum)
@@ -187,6 +200,20 @@ def validate_arguments(spec: ToolSpec, arguments: Mapping[str, Any]) -> dict[str
                 )
             continue
         value = arguments[param.name]
+        if param.schema is not None:
+            # A structured argument: the provider's JSON Schema is the contract.
+            from .json_schema import SchemaError, check_value_size, validate_value
+
+            try:
+                value = validate_value(value, param.schema, root=param.schema)
+                check_value_size(value)
+            except SchemaError as error:
+                raise AgentError(
+                    "TOOL_ARGUMENTS_INVALID",
+                    f"{spec.name} {error.message}",
+                ) from error
+            normalised[param.name] = value
+            continue
         if param.kind == "string":
             if not isinstance(value, str) or not value:
                 raise AgentError("TOOL_ARGUMENTS_INVALID", f"{param.name!r} must be a non-empty string")

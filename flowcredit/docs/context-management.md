@@ -50,11 +50,22 @@ blockers: []
 - 更早的轮次折叠成 `observation_index` 一行一条：
   `round · tool · arguments 头 · result_hash 前 12 位`——确定性 digest，
   零幻觉、零成本；
+- 观测参数进入 prompt 前经有界投影：durable record 与链事件保留完整
+  `arguments`；全量/摘要行在参数超过上限时按字段保留头尾，并携带
+  `arguments_truncated / arguments_chars / arguments_sha256`（小参数原样不变）。
+  一次 28k 的 `write_file` 正文不再把整条摘要行撑过预算，完整证据仍可由
+  记录/链和参数哈希核对，需要正文时可走 read_file/召回；
+- 预算可把全部非 pinned 观测（甚至全部观测）折成索引：此时
+  `observations` 为空，`pending_compaction.inlined_from_round` 为 `null`；
+  构建与折叠边界不再假设 inline 非空；
 - 新发生的折叠由 Loop 落成 **`context_compacted` 入链事件**
-  （from/through/inlined-from/folded-count）。这是与"悄悄截断"型框架的
+  （from/through/inlined-from/folded-count/levels）。这是与"悄悄截断"型框架的
   分界线：审计问题"第 3 轮看见了什么"永远可以从 store 回答。
 
-折叠单调：窗口不加深就不发第二个事件（`folded_through` 去重）。
+折叠单调：窗口不加深就不发第二个事件（`folded_through` 去重）。进程恢复时
+`Loop.restore` 从链上的 `context_compacted.through_round` 重建
+`folded_through`，索引行从已提交观测重放得到，恢复后不会为同一折叠边界
+重复发事件。
 
 ## 测试
 
@@ -78,6 +89,7 @@ blockers: []
 - 只读工具，`round` / `tool` / `contains` 三种查询（空查询拒绝——回捞不是
   批量导出），命中上限 5 条；
 - 返回**压缩摘要 + result_hash**，永不返回原始结果——原始记录只活在 store；
+  超长参数与上下文一样只返回有界投影与哈希元数据；
 - 与其他读同路径：过 gate、扣 reads 预算、`tool_succeeded` 入链，下一轮
   上下文自然携带。审计问题"模型拉回了什么、为什么"用现有机制就能答。
 

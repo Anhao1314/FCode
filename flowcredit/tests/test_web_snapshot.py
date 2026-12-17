@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import pathlib
 import socketserver
 import sys
@@ -53,6 +54,10 @@ class SnapshotUrlTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
+        # 环回目标默认被网络边界拒绝：本机测试站点由测试显式授权
+        allow = mock.patch.dict(os.environ, {"FCODE_AUDIT_ALLOW_HOSTS": "127.0.0.1"})
+        allow.start()
+        self.addCleanup(allow.stop)
         self.srv_dir = pathlib.Path(self._tmp.name) / "site"
         self.srv_dir.mkdir(parents=True)
         (self.srv_dir / "app.js").write_text("console.log(1);")
@@ -95,7 +100,7 @@ class SnapshotUrlTests(unittest.TestCase):
         self.assertEqual(detect_challenge(200, b"<html>normal</html>"), "")
         # 挑战在快照层是 fail-closed 的事实（覆盖受限），不是要破解的东西
         with mock.patch("web_snapshot._fetch",
-                        return_value=(403, {}, b"challenge")):
+                        return_value=(403, {}, b"challenge", "")):
             with self.assertRaises(ValueError) as blocked:
                 snapshot_url("http://127.0.0.1:1/x", pathlib.Path(self._tmp.name) / "s6", runtime=False)
         self.assertIn("反自动化挑战", str(blocked.exception))

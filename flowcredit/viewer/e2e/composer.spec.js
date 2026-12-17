@@ -29,8 +29,8 @@ test("新对话的模型菜单不越出视口", async ({ page }) => {
   await page.locator("#model-btn").click();
   const menu = page.locator("#chat-model-menu");
   await expect(menu).toBeVisible();
-  await expect(menu.locator(".tpl-item").first()).toBeVisible();
-  await expect(menu.locator(".model-current-dot")).toBeVisible();
+  await expect(menu.locator('[data-chatmodel-pick="mock"][aria-pressed="true"]')).toBeVisible();
+  await expect(menu.getByText("当前", { exact: true })).toBeVisible();
   const box = await menu.boundingBox();
   const chip = await page.locator("#model-btn").boundingBox();
   const viewport = page.viewportSize();
@@ -38,6 +38,67 @@ test("新对话的模型菜单不越出视口", async ({ page }) => {
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
   expect(box.y + box.height).toBeLessThanOrEqual(chip.y, "菜单应向上展开，卡片底边停在模型芯片上方");
+});
+
+test("对话模型强度支持键盘选择、徽章和发送参数", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 674 });
+  const models = [
+    { key: "mock", model: "mock", available: true, supportsEffort: false },
+    { key: "reasoner", label: "测试端点", model: "test-reasoner", available: true, supportsEffort: true },
+  ];
+  await page.route("**/api/chat/models", route => route.fulfill({ json: { models, default: "mock" } }));
+  await page.route("**/api/chat/send", async route => {
+    const frames = [
+      ["start", { thread_id: "effort-thread", thread_title: "强度测试", assistant_id: "effort-answer" }],
+      ["done", { message: { id: "effort-answer", text: "完成", usage: {} } }],
+    ];
+    await route.fulfill({
+      headers: { "Content-Type": "text/event-stream" },
+      body: frames.map(([type, data]) => `data: ${JSON.stringify({ type, ...data })}\n\n`).join(""),
+    });
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-booted", "1");
+  await page.getByRole("button", { name: "打开导航" }).click();
+  await page.getByRole("button", { name: /新对话/ }).first().click();
+  const badge = page.locator("#model-btn");
+  const menu = page.locator("#chat-model-menu");
+  const toggle = menu.getByRole("button", { name: /思考强度/ });
+  await badge.click();
+  await expect(toggle).toHaveCount(0);
+  await menu.locator('[data-chatmodel-pick="reasoner"]').click();
+  await expect(badge).toContainText("test-reasoner · 标准");
+
+  await badge.click();
+  await toggle.press("Enter");
+  const standard = menu.getByRole("button", { name: "标准", exact: true });
+  const high = menu.getByRole("button", { name: "极致", exact: true });
+  await expect(standard).toBeFocused();
+  await expect(high).toBeInViewport({ ratio: 1 });
+  await standard.press("ArrowDown");
+  await expect(high).toBeFocused();
+  await high.press("Escape");
+  await expect(toggle).toBeFocused();
+  await expect(high).toBeHidden();
+  await toggle.press("Enter");
+  await standard.press("ArrowDown");
+  await high.press("Enter");
+  await expect(badge).toContainText("test-reasoner · 极致");
+  await expect(badge).toBeFocused();
+  await expect(menu).toBeHidden();
+
+  const input = page.locator("#composer-ta");
+  await input.fill("检查思考强度");
+  const request = page.waitForRequest(req => req.method() === "POST" && new URL(req.url()).pathname === "/api/chat/send");
+  await input.press("Enter");
+  expect((await request).postDataJSON()).toMatchObject({ model: "reasoner", effort: "high" });
+
+  await badge.click();
+  await menu.locator('[data-chatmodel-pick="mock"]').click();
+  await expect(badge).toContainText("offline-mock");
+  await expect(badge).not.toContainText("极致");
+  await badge.click();
+  await expect(toggle).toHaveCount(0);
 });
 
 test("Chat 输入 @ 不打开 Work 引用器", async ({ page }) => {

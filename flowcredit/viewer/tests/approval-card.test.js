@@ -4,7 +4,22 @@ import assert from "node:assert/strict";
 import {
   fmtCountdown, isWriteLike, approvalVerb, approvalActionTitle,
   approvalCommandHtml, approvalDiffHtml, approvalImpactHtml, approvalComputerHtml,
+  approvalSpawnHtml,
 } from "../app/approval-card.js";
+
+test("approvalSpawnHtml:写明子代理免逐条审批与它们将拥有的命令类工具", () => {
+  const html = approvalSpawnHtml({
+    children: 2, write_access: true, child_shell: ["job_control", "run_command", "terminal"],
+    child_approval: "off",
+  });
+  assert.match(html, /派出子代理 · 2 个 · 可写/);
+  assert.match(html, /免逐条审批/);
+  assert.match(html, /terminal/);
+  const readonly = approvalSpawnHtml({ children: 1, write_access: false, child_shell: [], child_approval: "off" });
+  assert.match(readonly, /只读/);
+  assert.match(readonly, /无（不启动进程）/);
+  assert.doesNotMatch(readonly, /terminal/);
+});
 
 test("fmtCountdown:负数截 0,分钟补零", () => {
   assert.equal(fmtCountdown(65), "01:05");

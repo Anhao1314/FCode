@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  actorBadge, capabilityChips, createAuditSurface, groupFindings, mapOutcome, outcomeBadge,
+  actorBadge, capabilityChips, createAuditSurface, findingEvidenceHtml, groupFindings, mapOutcome, outcomeBadge,
   renderAuthorization, renderBundle, renderBundles, renderChain, renderGoDeps, renderEntitlementDiff, renderSidecarDetail, renderReaEvidence, renderReaFacts, renderRegression, renderSpecGap,
   renderUncovered, renderCoverage, renderExternalTools, summarizeBundle,
 } from "../audit/audit-view.js";
@@ -194,7 +194,7 @@ test("授权卡:operator/scope/granted_at 和目标信息来自 bundle", () => {
 
 test("provenance chain:事件列表和链完整性状态", () => {
   const html = renderChain({
-    chain_intact: true, count: 3,
+    chain_intact: true, verification: "kernel", count: 3,
     events: [
       { sequence: 1, type: "task_created", payload: { audit_id: "x" },
         prev_hash: null, hash: "a".repeat(64), at: "2026-11-01T00:00:00Z" },
@@ -279,18 +279,20 @@ test("sidecar 详情表:展示 flags", () => {
   assert.ok(html.includes("未授权 listener"), "unauth flag");
 });
 
-test("回归对比:known/new/fixed/unverified/regressed 五桶展示", () => {
+test("回归对比:known/new/verified-fixed/not-detected/unverified/regressed 六桶展示", () => {
   const html = renderRegression({
     prior_audit_id: "prior-001",
     known: [{ category: "AGI-07", root_cause_group: "entitlement" }],
     new: [{ category: "AGI-05", root_cause_group: "supply-chain" }],
     fixed: [{ category: "AGI-03", root_cause_group: "secret-leak" }],
+    not_detected: [{ category: "VIBE-03", root_cause_group: "silent-catch" }],
     unverified: [{ category: "WEB-06", root_cause_group: "missing-security-headers" }],
     regressed: [{ category: "AGI-02", root_cause_group: "approval" }],
   });
   assert.ok(html.includes("known"), "known badge");
   assert.ok(html.includes("new"), "new badge");
-  assert.ok(html.includes("fixed"), "fixed badge");
+  assert.ok(html.includes("已验收修复"), "verified-fixed label");
+  assert.ok(html.includes("未再次检出"), "not-detected label");
   assert.ok(html.includes("unverified"), "unverified badge");
   assert.ok(html.includes("regressed"), "regressed badge");
   assert.ok(html.includes("prior-001"), "prior audit id");
@@ -367,7 +369,7 @@ test("稳定指纹:finding 行显示 v2 exact/semantic 身份", () => {
 });
 
 test("回归对比:空数据不渲染", () => {
-  assert.equal(renderRegression({ known: [], new: [], fixed: [], regressed: [] }), "");
+  assert.equal(renderRegression({ known: [], new: [], fixed: [], not_detected: [], regressed: [] }), "");
   assert.equal(renderRegression(null), "");
 });
 
@@ -610,4 +612,26 @@ test("createAuditSurface:healAuditDeepLink 可独立调用(供 hashchange 使用
   surface.healAuditDeepLink();
   assert.deepEqual(replaceCalls, ["#/audit"]);
   assert.match(detail.innerHTML, /从右侧「发现账本」选择一次审计/);
+});
+
+
+test("findingEvidenceHtml:选中发现的证据、oracle、负对照与重放可见", () => {
+  const html = findingEvidenceHtml({
+    finding_id: "F-1", poc_refs: ["POC-0001"],
+  }, [{
+    poc_id: "POC-0001", rule_id: "RULE-AGI02-001",
+    oracle: { spec: "host re-reads facts" },
+    negative_control: { result: "as_expected" },
+    notes: "selected 1 row", replay: { outcome: "finding", threshold: "1/1" },
+    capability_manifest: { declared: [{ kind: "filesystem_read", scope: "facts" }] },
+  }], "dir-1");
+  assert.match(html, /PoC 证据/);
+  assert.match(html, /POC-0001/);
+  assert.match(html, /host re-reads facts/);
+  assert.match(html, /as_expected/);
+  assert.match(html, /selected 1 row/);
+  assert.match(html, /已验证/);
+  assert.match(html, /filesystem_read/);
+  const missing = findingEvidenceHtml({ finding_id: "F-2", poc_refs: ["POC-9999"] }, [], "dir-1");
+  assert.match(missing, /证据缺失/);
 });

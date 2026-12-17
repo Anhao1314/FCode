@@ -19,7 +19,6 @@ Failure semantics follow the runtime's discipline:
 from __future__ import annotations
 
 import json
-import os
 import queue
 import subprocess
 import threading
@@ -27,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.contracts import AgentError
+from ..general.exec import command_env
 from .config import McpServerConfig, resolve_env_value
 
 __all__ = ["McpStdioClient", "PROTOCOL_VERSION"]
@@ -54,9 +54,14 @@ class McpStdioClient:
         with self._lock:
             if self._process is not None and self._process.poll() is None:
                 return
-            environment = {**os.environ, **{
+            # Not a copy of the host environment: the same allowlist every tool
+            # process starts from, plus exactly what this server's entry in
+            # mcp.json names — that ``env`` block is the host's explicit
+            # decision to hand this process those specific credentials.
+            environment = command_env()
+            environment.update({
                 key: resolve_env_value(value) for key, value in self.config.env.items()
-            }}
+            })
             launch_cwd = str(self.config.cwd or self._cwd or Path.cwd())
             try:
                 self._process = subprocess.Popen(

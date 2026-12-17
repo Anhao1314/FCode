@@ -1002,9 +1002,10 @@ class GovBotService:
         snapshot_dir: str | None = None
         if str(target).startswith(("http://", "https://")):
             try:
-                from web_snapshot import snapshot_url
+                from web_snapshot import snapshot_dir_name, snapshot_url
 
-                parsed_host = urlsplit(target).netloc.replace(":", "-")
+                # 目录名由目标 URL 决定：只接受主机名（与端口）的规范形态。
+                parsed_host = snapshot_dir_name(target)
                 snapshot_path = Path(self.audit.repo) / "workspace-general" / "web" / parsed_host
                 provenance = snapshot_url(target, snapshot_path)
                 snapshot_dir = str(snapshot_path)

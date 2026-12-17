@@ -21,6 +21,7 @@ Design boundaries, deliberately inherited from the runtime's philosophy:
 from __future__ import annotations
 
 import json
+import secrets
 import time
 import urllib.error
 import urllib.request
@@ -80,12 +81,15 @@ class LocalProvider:
         timeout: float = 120.0,
         json_mode: bool = False,
         structured: bool = False,
+        request_sink: Any = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.temperature = temperature
         self.max_tokens = max_tokens
+        #: Optional transport-attempt sink; bound by the host to the ledger.
+        self.request_sink = request_sink
         self.timeout = timeout
         self.json_mode = json_mode
         self.structured = structured
@@ -119,14 +123,36 @@ class LocalProvider:
                 "Authorization": f"Bearer {self.api_key}",
             },
         )
+        request_id = f"pr-{secrets.token_hex(8)}"
+        sink = getattr(self, "request_sink", None)
+        if sink is not None:
+            sink({"request_id": request_id, "phase": "started",
+                  "attempt": 1, "provider": self.name, "model": self.model})
+        payload = None
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
+                payload = json.loads(response.read().decode("utf-8"))
+            if sink is not None:
+                sink({"request_id": request_id, "phase": "finished",
+                      "attempt": 1, "provider": self.name, "model": self.model,
+                      "outcome": "ok",
+                      "http_status": int(getattr(response, "status", 200) or 200)})
         except (urllib.error.URLError, TimeoutError, OSError) as error:
+            if sink is not None:
+                sink({"request_id": request_id, "phase": "finished",
+                      "attempt": 1, "provider": self.name, "model": self.model,
+                      "outcome": "http_error" if isinstance(error, urllib.error.HTTPError)
+                      else "unknown",
+                      "http_status": getattr(error, "code", None)})
             # Transport failure is an unknown outcome, never a silent retry.
             raise AgentError("MODEL_CALL_FAILED", f"local endpoint: {error}") from error
         except ValueError as error:
+            if sink is not None:
+                sink({"request_id": request_id, "phase": "finished",
+                      "attempt": 1, "provider": self.name, "model": self.model,
+                      "outcome": "invalid_response"})
             raise AgentError("MODEL_CALL_FAILED", f"endpoint returned non-JSON: {error}") from error
+        return payload
 
     # ------------------------------------------------------------- interface
 

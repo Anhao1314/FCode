@@ -76,7 +76,10 @@ def build_budget_extension_tool(
             Param(name="reason", kind="string", required=True,
                   description="Why more budget is needed (shown to the approver)"),
             Param(name="extra_calls", kind="integer", required=False,
-                  description="Additional model calls to request (default 0)"),
+                  description=(
+                      "Additional model calls to request (default 0). Request at least 2 "
+                      "calls: this request itself consumes one call, so +1 has no net effect."
+                  )),
             Param(name="extra_cost_microusd", kind="integer", required=False,
                   description="Additional cost budget in µUSD to request (default 0)"),
             Param(name="extra_tokens", kind="integer", required=False,

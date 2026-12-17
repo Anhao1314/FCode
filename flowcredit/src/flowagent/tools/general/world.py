@@ -21,12 +21,15 @@ normal task execution is evidence; it is never the proof.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import shutil
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable
 
 from ...core.contracts import AgentError
+from ...goal_contract import normalize_goal_contract
 from dataclasses import replace
 
 from ...core.verification import (
@@ -37,6 +40,7 @@ from ...core.verification import (
 )
 from ..base import Observation, ToolSpec
 from .ask import build_ask_tool
+from .artifact_probe import evaluate_goal_deliverables
 from .commands import CommandRunner, load_command_config
 from .planner import GENERAL_MODES, OPEN_REPORT_PATH
 from .summaries import summarize_ask_operator
@@ -61,6 +65,121 @@ _SNAPSHOT_DIRNAME = "verify-snapshot"
 def _allow_hosts_from_env() -> tuple[str, ...]:
     raw = os.environ.get("FCODE_FETCH_ALLOW_HOSTS", "")
     return tuple(host.strip() for host in raw.split(",") if host.strip())
+
+
+_MOTION_HTML_SUFFIXES = (".html", ".htm")
+_MOTION_PATH_SKIP = {
+    ".git", ".shell-home", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+}
+_TARGET_VERB = re.compile(
+    r"(?:新建|创建|生成|写入|写到|输出|产出|保存为?|交付|主产物(?:为|是)?|产物(?:为|是)"
+    r"|create|write|generate|build|output|save(?:\s+as)?)",
+    re.IGNORECASE,
+)
+_HTML_TOKEN = re.compile(r"[A-Za-z0-9_.\-/]+\.html?", re.IGNORECASE)
+
+
+def normalize_motion_artifact_path(raw: Any) -> str | None:
+    """Validate a relative HTML artifact path, or return None."""
+    text = str(raw or "").strip()
+    if not text or "\x00" in text or "\\" in text:
+        return None
+    while text.startswith("./"):
+        text = text[2:]
+    if not text or text.startswith("/") or text.startswith("~"):
+        return None
+    path = PurePosixPath(text)
+    if path.is_absolute() or not path.parts:
+        return None
+    if any(part in ("", ".", "..") for part in path.parts):
+        return None
+    if any(part in _MOTION_PATH_SKIP for part in path.parts):
+        return None
+    if path.suffix.lower() not in _MOTION_HTML_SUFFIXES:
+        return None
+    return path.as_posix()
+
+
+def objective_motion_targets(objective: str) -> list[str]:
+    """Extract explicitly requested HTML deliverables from the goal text.
+
+    Only paths following a creation/write verb are considered, so a reference
+    input like "参考 template.html 创建 index.html" names one deliverable.
+    """
+    text = str(objective or "")
+    targets: list[str] = []
+    for match in _TARGET_VERB.finditer(text):
+        tail = text[match.end(): match.end() + 260]
+        # Stop at an obvious sentence boundary; list punctuation is kept so
+        # "创建 a.html 与 b.html" names both deliverables.
+        tail = re.split(r"[。！？\n]", tail, maxsplit=1)[0]
+        for token in _HTML_TOKEN.findall(tail):
+            normalized = normalize_motion_artifact_path(token)
+            if normalized and normalized not in targets:
+                targets.append(normalized)
+    return targets
+
+
+def motion_observation_index(observations: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Collect produced/checked HTML paths and motion_check verdict evidence."""
+    produced: list[str] = []
+    checked: list[str] = []
+    checks: list[dict[str, Any]] = []
+    for item in observations or ():
+        if not isinstance(item, dict):
+            continue
+        tool = str(item.get("tool") or "")
+        arguments = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
+        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        if tool in ("write_file", "edit_file"):
+            if result.get("changed") is False:
+                continue
+            path = normalize_motion_artifact_path(result.get("path") or arguments.get("path"))
+            if path and path not in produced:
+                produced.append(path)
+        elif tool == "motion_check":
+            artifact = result.get("artifact") if isinstance(result.get("artifact"), dict) else {}
+            raw_path = (
+                artifact.get("path") or result.get("path")
+                or arguments.get("path") or "index.html"
+            )
+            path = normalize_motion_artifact_path(raw_path)
+            if path and path not in checked:
+                checked.append(path)
+            coverage = result.get("coverage") if isinstance(result.get("coverage"), dict) else {}
+            checks.append({
+                "path": path or "",
+                "sha256": str(artifact.get("sha256") or result.get("sha256") or ""),
+                "status": str(result.get("status") or ""),
+                "coverage_complete": bool(coverage.get("complete")),
+                "result_hash": str(item.get("result_hash") or ""),
+            })
+    return {"produced": produced, "checked": checked, "checks": checks}
+
+
+def _frames_digest(probe: dict[str, Any] | None) -> str:
+    frames = probe.get("frames") if isinstance(probe, dict) else None
+    if not isinstance(frames, list) or not frames:
+        return ""
+    bounded = [
+        {"time_ms": item.get("time_ms"), "sha256": str(item.get("sha256") or "")}
+        for item in frames if isinstance(item, dict)
+    ]
+    if not bounded:
+        return ""
+    return hashlib.sha256(
+        json.dumps(bounded, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _quality_summary(verdict: dict[str, Any]) -> dict[str, Any]:
+    summary = dict(verdict)
+    for key in ("frames", "contact", "foot_pedal_details"):
+        summary.pop(key, None)
+    for key in ("issues", "required_fixes"):
+        if isinstance(summary.get(key), list):
+            summary[key] = list(summary[key][:20])
+    return summary
 
 
 class GeneralWorld:
@@ -92,6 +211,10 @@ class GeneralWorld:
         coding_contract: Any = None,
     ) -> None:
         self.spec = dict(spec or {})
+        # Host-derived required deliverables. Admission freezes the contract in
+        # spec; direct/offline worlds may omit it and derive from objective at
+        # verification time. Full user words stay in goalContract.statement.
+        self.goal_contract = normalize_goal_contract(self.spec.get("goalContract"))
         # An unrecognised mode falls back to research, which is what a
         # delegation that named none has always got. ``open`` is the mode whose
         # plan the model may extend (see the planner), and it is never inferred:
@@ -115,7 +238,20 @@ class GeneralWorld:
         default_report = {"script": "results.md", "open": OPEN_REPORT_PATH}.get(
             self.mode, "research.md"
         )
-        self.report_path = str(self.spec.get("reportPath") or default_report)
+        # If the user explicitly named a document deliverable, the open-mode
+        # result obligation should land on that path instead of a generic
+        # report.md (otherwise a user asking for durable.txt never gets it).
+        contract_report = next(
+            (
+                str(item.get("path"))
+                for item in (self.goal_contract or {}).get("deliverables", [])
+                if item.get("kind") == "document" and item.get("path")
+            ),
+            "",
+        )
+        self.report_path = str(
+            self.spec.get("reportPath") or contract_report or default_report
+        )
         self.sandbox = sandbox or WorkspaceSandbox(Path.cwd() / "workspace-general")
         self.fetcher = fetcher or UrlFetcher(allow_hosts=_allow_hosts_from_env())
         #: The restricted terminal's policy: the host's commands.json (same
@@ -174,6 +310,20 @@ class GeneralWorld:
         #: The sandbox the command runner was pointed at before verification
         #: redirected it at a snapshot.
         self._verification_restore: Any = None
+        #: Callables that stop whatever the toolset started and that outlives
+        #: a tool call — the persistent shell's background jobs. Filled while
+        #: the tools are built; the owner of the run calls :meth:`teardown`
+        #: when the run ends.
+        self.teardowns: list[Callable[[], None]] = []
+
+    def teardown(self) -> None:
+        """Stop everything the toolset left running. Idempotent, best effort."""
+        pending, self.teardowns = self.teardowns, []
+        for call in pending:
+            try:
+                call()
+            except Exception:  # noqa: BLE001 — teardown must never mask a result
+                pass
 
     #: Optional provider of this run's compressed observation records; set by
     #: the assembly so ``recall_observation`` reads exactly what working memory
@@ -189,20 +339,275 @@ class GeneralWorld:
     ask_operator: Any = None
 
     def completion_gate(self) -> list[str]:
-        """Contract violations at completion time, for the loop's success gate.
+        """Contract violations at completion time, for the loop's success gate."""
+        return self.verify_completion()["violations"]
 
-        The loop consults this before it may finalize ``succeeded``. Empty list
-        means the contract holds (or there is no contract); every entry is a
-        plain reason string, safe for the chain.
+    def goal_contract_for(self, objective: str = "") -> dict[str, Any] | None:
+        """The admission-frozen contract only.
+
+        Derivation happens once at task creation (``resolve_task_contract``),
+        where the original user turn and host spec are available. Re-deriving
+        from a mutable objective late in a run would make acceptance depend on
+        prompt/objective text rather than the frozen delegation contract.
         """
-        if not self.coding_contract:
-            return []
-        from .coding_contract import coding_contract_violations
+        return self.goal_contract
 
-        return coding_contract_violations(
-            self.sandbox.root, self.coding_contract,
-            baseline=self.contract_baseline,
+    def goal_status(
+        self,
+        objective: str = "",
+        *,
+        ignore_kinds: tuple[str, ...] = (),
+    ) -> dict[str, Any] | None:
+        """Live required-deliverable verdicts against the workspace on disk.
+
+        Scans the current workspace (not just file-tool observations), so a
+        script-generated video/image is found whether it was written through
+        write_file or created by run_command. The result is the same object the
+        completion gate and the model's per-round ``goal_status`` use.
+        """
+        contract = self.goal_contract_for(objective)
+        if contract is None:
+            return None
+        return evaluate_goal_deliverables(
+            self.sandbox.root, contract, ignore_kinds=ignore_kinds,
         )
+
+    def resolve_motion_targets(
+        self,
+        objective: str = "",
+        observations: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Bind the motion deliverable to goal, observations or explicit spec.
+
+        Precedence: explicit spec.artifactPath/deliverablePath, targeted path(s)
+        named by the objective, then the model's observed write/edit or
+        motion_check paths. Untouched/preexisting HTML files are ignored. When
+        observations alone name multiple HTML files, the task is ambiguous and
+        fails closed instead of guessing or verifying every HTML in the tree.
+        """
+        index = motion_observation_index(observations)
+        index["observed"] = list(dict.fromkeys([*index["checked"], *index["produced"]]))
+        spec = self.spec or {}
+        for key in ("artifactPath", "deliverablePath"):
+            if key in spec and spec.get(key) not in (None, ""):
+                normalized = normalize_motion_artifact_path(spec.get(key))
+                if normalized is None:
+                    return {
+                        **index, "targets": [], "reason": "invalid-spec",
+                        "detail": f"spec.{key} must be a relative .html/.htm path",
+                    }
+                return {**index, "targets": [normalized], "reason": "spec"}
+        named = objective_motion_targets(objective)
+        if named:
+            return {**index, "targets": named, "reason": "objective"}
+        observed = index["observed"]
+        if len(observed) == 1:
+            return {**index, "targets": observed, "reason": "observed"}
+        if len(observed) > 1:
+            return {**index, "targets": [], "reason": "ambiguous"}
+        return {**index, "targets": [], "reason": "missing"}
+
+    def motion_verification_target(
+        self,
+        objective: str = "",
+        observations: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
+        """The {path, sha256} a declared verification snapshot must describe."""
+        if (self.spec or {}).get("fastProfile") != "motion-canvas":
+            return None
+        resolution = self.resolve_motion_targets(objective, observations)
+        targets = resolution.get("targets") or []
+        if not targets:
+            return None
+        try:
+            record = self.sandbox.read(targets[0])
+        except AgentError:
+            return None
+        return {"path": record["path"], "sha256": record["sha256"]}
+
+    def _probe_motion(self, path: str) -> dict[str, Any] | None:
+        if self.motion_probe is None:
+            return None
+        times = getattr(self.motion_probe, "host_verify_times_ms", None)
+        try:
+            probe = getattr(self.motion_probe, "probe", None)
+            if callable(probe):
+                if times is not None:
+                    try:
+                        return probe(path, times=times)
+                    except TypeError:
+                        pass
+                return probe(path)
+            if callable(self.motion_probe):
+                return self.motion_probe(path)
+        except Exception as error:  # noqa: BLE001 — unavailable probe is a verdict fact
+            return {"ok": False, "error": str(error)[:300]}
+        return None
+
+    def _verify_motion_completion(
+        self,
+        objective: str,
+        observations: list[dict[str, Any]] | None,
+    ) -> tuple[list[str], dict[str, Any]]:
+        from .motion_quality import analyze_motion, merge_quality
+
+        resolution = self.resolve_motion_targets(objective, observations)
+        targets = resolution.get("targets") or []
+        checks = resolution.get("checks") or []
+        violations: list[str] = []
+        artifacts: list[dict[str, Any]] = []
+        reason = str(resolution.get("reason") or "")
+        if reason == "invalid-spec":
+            violations.append(f"motion quality: {resolution.get('detail') or 'invalid artifact path'}")
+        elif not targets:
+            if reason == "ambiguous":
+                observed = ", ".join(resolution.get("observed") or [])[:220]
+                violations.append(f"motion quality: ambiguous HTML deliverables: {observed}")
+            else:
+                violations.append("motion quality: no HTML artifact found in the workspace")
+        for target in targets:
+            try:
+                record = self.sandbox.read(target)
+            except AgentError as error:
+                violations.append(
+                    f"motion quality: {target} is missing or unreadable ({error.code})"
+                )
+                artifacts.append({"path": target, "status": "missing"})
+                continue
+            sha = str(record.get("sha256") or "")
+            bytes_count = int(record.get("bytes") or 0)
+            probe = self._probe_motion(target)
+            probe_sha = (
+                str(probe.get("html_sha256") or "") if isinstance(probe, dict) else ""
+            )
+            if isinstance(probe, dict) and (
+                probe.get("artifact_changed")
+                or (probe_sha and probe_sha != sha)
+            ):
+                violations.append(
+                    "motion quality: "
+                    f"{target}: artifact changed or probe verified different content "
+                    f"(probe {probe_sha[:12] or 'unknown'}, current {sha[:12]})"
+                )
+                artifacts.append({
+                    "path": target, "sha256": sha, "bytes": bytes_count,
+                    "status": "changed_during_probe",
+                })
+                continue
+            try:
+                after = self.sandbox.read(target)
+            except AgentError as error:
+                violations.append(
+                    f"motion quality: {target} became unreadable during verification ({error.code})"
+                )
+                artifacts.append({
+                    "path": target, "sha256": sha, "bytes": bytes_count,
+                    "status": "changed_during_verification",
+                })
+                continue
+            if str(after.get("sha256") or "") != sha:
+                violations.append(
+                    "motion quality: "
+                    f"{target}: artifact changed during verification "
+                    f"({sha[:12]} -> {str(after.get('sha256') or '')[:12]})"
+                )
+                artifacts.append({
+                    "path": target, "sha256": sha, "bytes": bytes_count,
+                    "status": "changed_during_verification",
+                })
+                continue
+            static = analyze_motion(str(record.get("content") or ""))
+            verdict = merge_quality(static, probe)
+            coverage = verdict.get("coverage") or {}
+            status = str(verdict.get("status") or "")
+            related = [check for check in checks if check.get("path") == target]
+            matched = [
+                check for check in related
+                if check.get("sha256") == sha and check.get("status") == "pass"
+                and check.get("coverage_complete")
+            ]
+            stale = [
+                check for check in related
+                if check.get("sha256") and check.get("sha256") != sha
+            ]
+            unbound = [check for check in related if not check.get("sha256")]
+            evidence = {
+                "checked_sha256": sha,
+                "checked_after_probe": True,
+                "probe_html_sha256": probe_sha or sha,
+                "frames_digest": _frames_digest(probe),
+                "motion_check": {
+                    "matched": bool(matched),
+                    "matched_result_hash": (
+                        str(matched[-1].get("result_hash") or "") if matched else ""
+                    ),
+                    "stale_sha256": list(dict.fromkeys(
+                        str(check.get("sha256")) for check in stale
+                    ))[:5],
+                    "unbound_count": len(unbound),
+                },
+            }
+            artifact_entry = {
+                "path": target,
+                "sha256": sha,
+                "bytes": bytes_count,
+                "status": status or "unknown",
+                "quality": _quality_summary(verdict),
+                "evidence": evidence,
+            }
+            artifacts.append(artifact_entry)
+            if status != "pass" or not coverage.get("complete"):
+                issues = "; ".join(
+                    str(issue) for issue in (verdict.get("issues") or [])[:3]
+                )
+                violations.append(
+                    "motion quality: "
+                    f"{target}: status={status or 'unknown'}, "
+                    f"coverage_complete={bool(coverage.get('complete'))}"
+                    + (f" — {issues}" if issues else "")
+                )
+        motion = {
+            "status": "pass" if targets and not violations else "fail",
+            "target_reason": reason,
+            "artifacts": artifacts,
+            "violations": list(violations),
+        }
+        return violations, motion
+
+    def verify_completion(
+        self,
+        *,
+        objective: str = "",
+        observations: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Run contract and motion gates, returning bound verdict evidence."""
+        violations: list[str] = []
+        if self.coding_contract:
+            from .coding_contract import coding_contract_violations
+
+            violations.extend(coding_contract_violations(
+                self.sandbox.root, self.coding_contract,
+                baseline=self.contract_baseline,
+            ))
+        motion: dict[str, Any] | None = None
+        if (self.spec or {}).get("fastProfile") == "motion-canvas":
+            motion_violations, motion = self._verify_motion_completion(
+                objective, observations or [],
+            )
+            violations.extend(motion_violations)
+        # The motion capability has its own artifact+quality gate for HTML;
+        # other requested deliverables (e.g. a real video file) remain the host
+        # goal gate's job. Never let an HTML preview pass as a requested video.
+        goal = self.goal_status(
+            objective,
+            ignore_kinds=("web",) if motion is not None else (),
+        )
+        if goal is not None:
+            for item in goal.get("missing") or []:
+                violations.append(
+                    f"goal deliverable: {item.get('message') or item.get('label')}"
+                )
+        return {"violations": violations, "motion": motion, "goal": goal}
 
     def build_tools(self) -> list[ToolSpec]:
         runner = self.command_runner
@@ -240,7 +645,10 @@ class GeneralWorld:
             scaffolded = ensure_motion_scaffold(self.sandbox)
         tools = build_general_tools(
             self.sandbox, self.fetcher, command_runner=runner,
-            terminal_jail=bool(self.spec.get("fast")),
+            # The persistent shell follows the host: confined wherever it can
+            # be confined. It used to be confined in fast runs only, while the
+            # prompt promised every run that writes stay in the workspace.
+            teardowns=self.teardowns,
             motion_probe=self.motion_probe,
             # Motion repairs are diff-shaped: after the first write, a second
             # full regeneration spends output tokens and tends to reintroduce
@@ -269,6 +677,7 @@ class GeneralWorld:
         if self.subagent_channel is not None:
             from .subagents import (
                 build_spawn_tool,
+                build_subagent_join_tool,
                 build_subagent_read_tool,
                 build_subagent_status_tool,
             )
@@ -276,6 +685,8 @@ class GeneralWorld:
             tools.append(build_spawn_tool(self.subagent_channel.spawn))
             tools.append(build_subagent_status_tool(self.subagent_channel.status))
             tools.append(build_subagent_read_tool(self.subagent_channel.read))
+            # A non-blocking fan-out needs a way to collect it across rounds.
+            tools.append(build_subagent_join_tool(self.subagent_channel.join))
             # 写子代理的落地点:显式应用(冲突检测在通道里)。只读部署也注册
             # 无害(没有写子代理就没有可应用的东西,通道会拒绝)。
             from .apply_changes import build_apply_child_changes_tool

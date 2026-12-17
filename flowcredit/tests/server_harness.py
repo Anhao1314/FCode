@@ -71,8 +71,12 @@ class ConsoleServer:
         timeout: float | None = None,
         extra_env: dict[str, str] | None = None,
         extra_args: list[str] | None = None,
+        token: str | None = None,
     ) -> None:
         self.port = free_port()
+        #: Desktop mode needs the bearer token even for /api/health; the poll
+        #: below must present it, or every token-mode boot looks unhealthy.
+        self.token = token
         self.timeout = float(
             timeout if timeout is not None
             else os.environ.get("FCODE_TEST_SERVER_TIMEOUT", "30")
@@ -92,6 +96,8 @@ class ConsoleServer:
         env.update(extra_env or {})
         self._env = env
         self._args = [sys.executable, str(SERVER), "--repo", str(ROOT), "--port", str(self.port)]
+        if token:
+            self._args.extend(["--token", token])
         self._args.extend(extra_args or [])
         self.process: subprocess.Popen | None = None
         self._out = None
@@ -113,7 +119,10 @@ class ConsoleServer:
                     f" (exit {self.process.returncode})\n{self.diagnostics()}"
                 )
             try:
-                status, _ = request(f"{self.base}/api/health", timeout=2.0)
+                status, _ = request(
+                    f"{self.base}/api/health", timeout=2.0,
+                    headers=({"Authorization": f"Bearer {self.token}"} if self.token else None),
+                )
                 if status == 200:
                     if os.environ.get("FCODE_TEST_SERVER_VERBOSE") == "1":
                         sys.stderr.write(self.diagnostics())

@@ -17,7 +17,11 @@ import uuid
 from typing import Any
 
 from flowagent.core.contracts import AgentError
-from flowagent.runtime.budget import BudgetAdjustment, plan_adjustment
+from flowagent.runtime.budget import (
+    BudgetAdjustment,
+    MODEL_EXTENSION_MIN_CALLS,
+    plan_model_adjustment,
+)
 
 __all__ = ["BudgetChannel"]
 
@@ -62,7 +66,7 @@ class BudgetChannel:
                 "BUDGET_EXTENSION_INVALID",
                 f"reason must be at most {MAX_REASON_CHARS} characters",
             )
-        adjustment: BudgetAdjustment = plan_adjustment(
+        adjustment: BudgetAdjustment = plan_model_adjustment(
             self._base,
             self._current,
             delta={
@@ -71,12 +75,30 @@ class BudgetChannel:
                 "tokens": extra_tokens,
             },
         )
+        requested_calls = int(adjustment.requested.get("calls") or 0)
+        granted_calls = int(adjustment.granted.get("calls") or 0)
         if adjustment.exhausted:
             raise AgentError(
                 "BUDGET_EXTENSION_EXHAUSTED",
                 "no extension headroom remains for this run",
                 details={"requested": adjustment.requested},
             )
+        if requested_calls == 1 and granted_calls == 0:
+            raise AgentError(
+                "BUDGET_EXTENSION_INVALID",
+                "extra_calls=1 cannot make net progress because this request call is "
+                "already charged; request at least 2 calls or finish with the remaining call",
+                details={"requested": adjustment.requested},
+            )
+        # Policy version 3 marks a grant where the model-request liveness floor
+        # made the requested call grant larger than the historical 50% cap.
+        historical = min(
+            int(self._base.max_calls) // 2,
+            max(0, 2 * int(self._base.max_calls) - int(self._current.max_calls)),
+        )
+        liveness_applied = requested_calls > 0 and granted_calls > min(
+            requested_calls, max(0, historical),
+        )
         request_id = f"budget-{uuid.uuid4().hex[:16]}"
         return {
             "granted": True,
@@ -99,12 +121,18 @@ class BudgetChannel:
             "requested_tokens": adjustment.requested["tokens"],
             "capped": any(adjustment.capped.values()),
             "limits": adjustment.after.to_dict(),
+            "liveness_applied": bool(liveness_applied),
+            "liveness": (
+                f"granted a minimum of {MODEL_EXTENSION_MIN_CALLS} calls so this "
+                "request does not consume its own net gain; act on the remaining calls"
+                if liveness_applied else ""
+            ),
         }
 
     def audit_detail(self, result: dict[str, Any]) -> dict[str, Any]:
         """The chain fact committed beside ``tool_succeeded``."""
         return {
-            "policy_version": 2,
+            "policy_version": 3 if result.get("liveness_applied") else 2,
             "request_id": result.get("request_id"),
             "by": "model-request",
             "decision_source": result.get("decision_source"),
@@ -114,6 +142,7 @@ class BudgetChannel:
             "requested": result.get("requested"),
             "granted": result.get("granted_dimensions"),
             "capped": result.get("capped_dimensions"),
+            **({"liveness_applied": True} if result.get("liveness_applied") else {}),
         }
 
     def apply(self, result: dict[str, Any]) -> None:

@@ -77,7 +77,7 @@ class McpClientTests(unittest.TestCase):
             self.assertEqual(client.server_info.get("name"), "fake")
             tools = client.list_tools()
             self.assertEqual({tool["name"] for tool in tools},
-                             {"echo", "add", "blob", "slow", "fail", "die"})
+                             {"echo", "add", "blob", "Docs-Search", "external_ref", "slow", "fail", "die"})
             result = client.call_tool("echo", {"text": "hi"})
             self.assertEqual(result["content"][0]["text"], "echo: hi")
         finally:
@@ -116,19 +116,23 @@ class McpBridgeTests(unittest.TestCase):
             statuses = bridge.statuses()
             self.assertTrue(statuses[0]["connected"])
             imported = set(statuses[0]["tools"])
-            # blob's object parameter cannot be validated by the gate: refused,
-            # visibly, instead of silently widened.
-            self.assertEqual(imported, {"mcp__fake__echo", "mcp__fake__add", "mcp__fake__slow",
+            # blob's nested object now imports with its own schema attached;
+            # the tool name is normalised, the wire name is not.
+            self.assertEqual(imported, {"mcp__fake__echo", "mcp__fake__add", "mcp__fake__blob",
+                                        "mcp__fake__docs_search", "mcp__fake__slow",
                                         "mcp__fake__fail", "mcp__fake__die"})
+            # An external $ref cannot be resolved offline: refused, visibly.
             refused = {item["tool"]: item["reason"] for item in statuses[0]["refused"]}
-            self.assertIn("blob", refused)
+            self.assertIn("external_ref", refused)
+            self.assertIn("$ref", refused["external_ref"])
 
             echo = bridge.specs_map()["mcp__fake__echo"]
             self.assertEqual(echo.effect, "read")  # host said readonly
             add = bridge.specs_map()["mcp__fake__add"]
             self.assertEqual(add.effect, "write")  # default consequential
             self.assertEqual(bridge.approval_names(),
-                             ("mcp__fake__add", "mcp__fake__slow", "mcp__fake__fail", "mcp__fake__die"))
+                             ("mcp__fake__add", "mcp__fake__blob", "mcp__fake__docs_search",
+                              "mcp__fake__slow", "mcp__fake__fail", "mcp__fake__die"))
         finally:
             bridge.disconnect()
 
@@ -142,6 +146,45 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, "TOOL_ARGUMENTS_INVALID")
             with self.assertRaises(AgentError):
                 validate_arguments(add, {"a": "one", "b": 2})
+        finally:
+            bridge.disconnect()
+
+    def test_nested_schema_imports_and_the_call_round_trips(self) -> None:
+        """嵌套参数走完整条链：导入 → 网关校验 → 真调用 → 结果回来。"""
+        bridge = self._bridge()
+        try:
+            blob = bridge.specs_map()["mcp__fake__blob"]
+            payload = {"kind": "task", "tags": ["a", "b"], "detail": {"priority": 3}}
+            checked = validate_arguments(blob, {"payload": payload})
+            self.assertEqual(checked["payload"], payload)
+            result = blob.handler(checked)
+            self.assertIn('"kind": "task"', result["text"])
+            self.assertIn('"priority": 3', result["text"])
+
+            # 网关按提供方的 schema 拒绝：枚举越界 / 未知字段 / 缺必填。
+            for bad in (
+                {"payload": {"kind": "other"}},
+                {"payload": {"kind": "note", "surprise": 1}},
+                {"payload": {"kind": "note", "detail": {"priority": 9}}},
+                {},
+            ):
+                with self.subTest(bad=bad), self.assertRaises(AgentError) as ctx:
+                    validate_arguments(blob, bad)
+                self.assertEqual(ctx.exception.code, "TOOL_ARGUMENTS_INVALID")
+
+            # 整数值的浮点归一成整数再上线（证据链不能哈希浮点）。
+            normalized = validate_arguments(blob, {"payload": {"kind": "note", "detail": {"priority": 4.0}}})
+            self.assertEqual(normalized["payload"]["detail"]["priority"], 4)
+        finally:
+            bridge.disconnect()
+
+    def test_hyphenated_and_capitalised_tool_names_are_normalised(self) -> None:
+        bridge = self._bridge()
+        try:
+            spec = bridge.specs_map()["mcp__fake__docs_search"]
+            # 模型看到归一后的名字；server 收到的仍是原名（"Docs-Search"）。
+            result = spec.handler(validate_arguments(spec, {"query": "x", "files": ["a.py"]}))
+            self.assertEqual(result["text"], "search: x in a.py")
         finally:
             bridge.disconnect()
 
@@ -227,9 +270,18 @@ class SchemaMappingTests(unittest.TestCase):
         self.assertEqual(kinds["n"], ("integer", False))
         self.assertEqual(kinds["b"], ("boolean", False))
         self.assertEqual(params[-1].enum, ("fast", "slow"))
-        self.assertIsNone(params_from_schema({"type": "object", "properties": {"o": {"type": "object"}}}))
+        # 嵌套结构不再被拒绝：参数带原始 schema 导入，由网关按同一份 schema 校验。
+        nested = params_from_schema({"type": "object", "properties": {"o": {"type": "object"}}})
+        assert nested is not None and nested[0].schema == {"type": "object"}
+        numeric = params_from_schema({"type": "object", "properties": {
+            "a": {"type": "array", "items": {"type": "number"}}}})
+        assert numeric is not None and numeric[0].schema["items"]["type"] == "number"
+        # 顶层 union 与外部 $ref 仍然拒绝（前者没有命名参数可调用，后者无法离线解析）。
         self.assertIsNone(params_from_schema({"oneOf": []}))
-        self.assertIsNone(params_from_schema({"type": "object", "properties": {"a": {"type": "array", "items": {"type": "number"}}}}))
+        with self.assertRaises(AgentError) as ctx:
+            params_from_schema({"type": "object", "properties": {
+                "x": {"$ref": "https://example.test/s.json"}}})
+        self.assertEqual(ctx.exception.code, "MCP_SCHEMA_REFUSED")
 
 
 if __name__ == "__main__":

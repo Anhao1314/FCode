@@ -128,6 +128,32 @@ class MotionQualityTests(unittest.TestCase):
         self.assertEqual(result["wheel_speed_px_s"], 628)
         self.assertEqual(result["status"], "pass")
 
+    def test_inner_group_animation_and_use_reference_are_measured(self) -> None:
+        # Valid SVG: the wheel hook wraps an inner animated group and the
+        # circle lives in <defs> behind <use>. The animation name, not the
+        # selector spelling, is the semantic fact the gate must follow.
+        html = page().replace(
+            ".wheel { animation: wheel-spin", ".wr { animation: wheel-spin",
+        ).replace(
+            '<g class="wheel"><circle cx="100" cy="100" r="100"></circle></g>',
+            '<defs><g id="sp"><circle cx="0" cy="0" r="100"></circle></g></defs>'
+            '<g class="wheel"><g class="wr"><use href="#sp"></use></g></g>',
+        )
+        result = analyze_motion(html)
+        self.assertEqual(result["wheel_radius_px"], 100)
+        self.assertEqual(result["wheel_rotation_deg"], 360)
+        self.assertEqual(result["wheel_speed_px_s"], 628)
+        self.assertEqual(result["status"], "pass")
+
+    def test_inner_group_background_animation_is_measured(self) -> None:
+        html = page().replace(
+            ".scenery { animation: scenery-scroll",
+            ".scenery-track { animation: scenery-scroll",
+        )
+        result = analyze_motion(html)
+        self.assertEqual(result["background_speed_px_s"], 628)
+        self.assertEqual(result["status"], "pass")
+
     def test_rotate_property_and_explicit_from_to_are_measured(self) -> None:
         html = page(bg_px=314).replace(
             "to { transform: rotate(360deg); }",

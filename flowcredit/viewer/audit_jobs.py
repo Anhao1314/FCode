@@ -65,7 +65,8 @@ def _repo_file(repo: Path, value: str | None, label: str) -> Path | None:
 
 def start_audit_run(repo: Path, target: str, adapter: str | None = None,
                     *, target_md: str | None = None,
-                    osv_snapshot: str | None = None) -> str:
+                    osv_snapshot: str | None = None, runtime_src: Path | None = None,
+                    audit_dir: Path | None = None) -> str:
     repo = Path(repo).resolve()
     resolved = (repo / target).resolve()
     if not any(_within(resolved, root) for root in _audit_roots(repo)):
@@ -79,8 +80,12 @@ def start_audit_run(repo: Path, target: str, adapter: str | None = None,
     with _LOCK:
         _JOBS[job_id] = {"job_id": job_id, "status": "running", "target": str(resolved)}
 
-    env = {**os.environ, "PYTHONPATH": str(repo / "src")}
-    command = [sys.executable, "-m", "flowaudit.cli", "audit", str(resolved),
+    # The workspace is the target boundary. Import the CLI from the selected
+    # runtime, without letting a working-directory package shadow that source.
+    env = {**os.environ, "PYTHONPATH": str(runtime_src or repo / "src")}
+    if audit_dir is not None:
+        env["FCODE_AUDIT_DIR"] = str(audit_dir)
+    command = [sys.executable, "-P", "-m", "flowaudit.cli", "audit", str(resolved),
                "--adapter", resolved_adapter]
     if descriptor is not None:
         command.extend(["--target-md", str(descriptor)])

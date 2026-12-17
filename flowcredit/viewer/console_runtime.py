@@ -8,7 +8,6 @@ It does not know about HTTP or the run history index.
 from __future__ import annotations
 
 import importlib
-import hashlib
 import json
 import os
 import sqlite3
@@ -23,10 +22,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from console_common import DOMAIN_KEY
-from flowagent.runtime.budget import find_budget_request, plan_adjustment
 
 class StopRequested(Exception):
     """Raised inside an observer callback when the operator stops the run."""
@@ -65,24 +62,31 @@ class ScopedPlanner:
 class Runtime:
     """A lazily imported flowagent checkout, exposing just what the console needs."""
 
-    def __init__(self, repo: Path) -> None:
-        src = None
-        for candidate in (repo / "flowcredit" / "src", repo / "src", repo):
-            if (candidate / "flowagent" / "__init__.py").exists():
-                src = candidate.resolve()
-                break
+    def __init__(self, repo: Path, *, runtime_root: Path | str | None = None) -> None:
+        import runtime_identity
+
+        requested_root = Path(runtime_root).expanduser() if runtime_root else Path(repo).expanduser()
+        src = runtime_identity.resolve_source_root(requested_root)
         if src is None:
-            raise RuntimeError(f"no flowagent package found under {repo}")
-        self.repo = repo.resolve()
+            raise RuntimeError(f"no flowagent package found under {requested_root}")
+        self.repo = Path(repo).expanduser().resolve()
+        self.requested_runtime_root = requested_root.resolve()
         self.src = src
-        if str(src) not in sys.path:
-            sys.path.insert(0, str(src))
+        # Put the chosen runtime source first; a previously loaded package from
+        # another checkout cannot be displaced, so verify it immediately after
+        # imports and fail closed instead of silently mixing versions.
+        if str(src) in sys.path:
+            sys.path.remove(str(src))
+        sys.path.insert(0, str(src))
 
         def imp(name: str):
             return importlib.import_module(name)
 
         m = imp("flowagent.core.contracts")
         self.AgentError = m.AgentError
+        # 工具输出入链前扣留凭据：让扣留模块知道运行时自己的凭据来自哪里
+        # （同一个设置文件；只在进程内做精确匹配，不落日志）。
+        imp("flowagent.core.redact").configure(imp("flowagent.chat_config").default_chat_config_path())
         m = imp("flowagent.core.receipts")
         self.ReceiptStore = m.ReceiptStore
         m = imp("flowagent.core.store")
@@ -152,10 +156,24 @@ class Runtime:
         m = imp("flowagent.tools.general.project")
         self.import_project = m.import_project
         self.project_delivery = m.project_delivery
+        self.link_dependency_dirs = m.link_dependency_dirs
         self.validate_project_spec = m.validate_project_spec
         self.PROJECT_REPORT_PATH = m.PROJECT_REPORT_PATH
         m = imp("flowagent.providers.catalog")
         self.provider_catalog = m.provider_catalog
+        records = runtime_identity.loaded_package_records()
+        mismatches = runtime_identity.package_mismatches(src, records)
+        if mismatches:
+            sample = mismatches[0]
+            raise RuntimeError(
+                "RUNTIME_IDENTITY_MISMATCH: loaded "
+                f"{sample.get('name')} from {sample.get('file')} "
+                f"outside expected {sample.get('expected')}"
+            )
+        self.loaded_modules = records
+        self.package_file = next(
+            (item["file"] for item in records if item["name"] == "flowagent"), "",
+        )
 
     def _module_for(self, template_key: str | None):
         """The domain module a template runs on.
@@ -420,8 +438,13 @@ class RunControl:
         classify_consequential=None,
         persist=None,
         base_limits=None,
+        workspace: str = "",
     ) -> None:
         self.run = run
+        #: The run's sandbox root. Remembered approvals are keyed on it, so an
+        #: operator's "allow for this run" cannot match the same call in
+        #: another checkout even if a remembered set were ever shared.
+        self.workspace = workspace
         self.harness = harness
         #: Immutable envelope captured at run creation; the only cap reference.
         self.base_limits = base_limits
@@ -763,44 +786,26 @@ class RunControl:
                 required = True
         return required
 
-    #: High-risk tools never become a run-wide memory, even if the operator
-    #: clicks "allow for this run". Budget decisions are per-request by design.
-    REMEMBER_NEVER = (
-        "terminal",
-        "request_budget_extension",
-        "computer_request",
-        "apply_child_changes",
-        "spawn_subagents",
-    )
-
+    #: ``runtime.permissions.REMEMBER_NEVER`` is the one list; see
+    #: :func:`approval_match_key` there.
     def _remember_key(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Risk-aware key for "allow for this run" (empty = not rememberable).
+        """Key for "allow for this run" (empty = not rememberable).
 
-        run_command matches its complete argument set; fetch_url matches the
-        host; file writes match the path; browser actions match action+target.
-        High-risk tools and unclassified MCP imports are never remembered by
-        name.
+        The rule itself is ``runtime.permissions.approval_match_key`` — the
+        same function the Chat loop uses, evaluated against the run's own
+        sandbox root and the schema-normalised arguments the handler will
+        receive. High-risk tools (``terminal`` above all) are never remembered.
         """
-        name = str(tool or "")
-        if not name or name in self.REMEMBER_NEVER or name.startswith("mcp__"):
-            return ""
+        from flowagent.core.contracts import AgentError as _AgentError
+        from flowagent.tools.base import validate_arguments as _validate
+        from flowagent.runtime.permissions import approval_match_key
+
         args = dict(arguments or {})
-        if name == "run_command":
-            # Key on every argument, not one assumed schema: a remembered
-            # "ls -la" must not exempt "python payload.py", and an unfamiliar
-            # shape (e.g. {"argv": [...]}) must not collapse to a constant.
-            material = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
-            return "run_command:" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
-        if name == "fetch_url":
-            host = urlsplit(str(args.get("url") or "")).hostname or ""
-            return f"fetch_url:{host}" if host else ""
-        if name in ("write_file", "edit_file"):
-            path = str(args.get("path") or "")
-            return f"{name}:{path}" if path else ""
-        if name == "browser_act":
-            target = str(args.get("selector") or args.get("url") or "")
-            return f"browser_act:{args.get('action')}:{target}"
-        return name
+        try:
+            args = _validate(self.harness.registry.get(tool), args)
+        except (_AgentError, AttributeError):
+            pass  # the gate refuses invalid calls; unknown tools keep their raw shape
+        return approval_match_key(tool, args, workspace=self.workspace)
 
     def prepare_approval(self, *, round_no: int, task, step: dict):
         """before_tool 的挂起段（无等待）：提交 approval_requested + paused，
@@ -1031,6 +1036,8 @@ class RunControl:
             }
         except (KeyError, TypeError, ValueError) as exc:
             return self._reject(task, round_no, "budget", f"invalid limits: {exc}")
+        from flowagent.runtime.budget import find_budget_request, plan_adjustment
+
         request_id = str(command.get("requestId") or f"operator-{self.run.id}-{round_no}")
         existing = find_budget_request(self.harness.store.events(task.id), request_id)
         if existing is not None:

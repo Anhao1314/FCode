@@ -25,6 +25,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,69 @@ MAX_WRITE_CHARS = 65_536
 MAX_EDIT_LINES = 200
 #: The approval dialog shows the head of the diff; the chain keeps everything.
 DIFF_PREVIEW_LINES = 240
+_READ_CHUNK = 64 * 1024
+
+#: Source-level bounds for inventories/searches. A chat workspace may be a
+#: repository root with hundreds of thousands of files; listings and searches
+#: stop at explicit entry/byte/time ceilings and report truncation honestly.
+MAX_LS_ENTRIES = 500
+MAX_LS_SCAN_BYTES = 32 * 1024 * 1024
+MAX_LS_SECONDS = 5.0
+MAX_WALK_ENTRIES = 20_000
+MAX_WALK_SECONDS = 5.0
+MAX_READ_RANGE_BYTES = 16 * 1024 * 1024
+MAX_READ_RANGE_SECONDS = 5.0
+MAX_READ_LINE_CHARS = 4_000
+MAX_EDIT_SOURCE_BYTES = 2 * 1024 * 1024
+MAX_PREVIEW_SOURCE_BYTES = 512 * 1024
+
+
+def _read_limited(target: Path, relative: str, max_bytes: int) -> bytes:
+    """Read a file without ever asking for more than ``max_bytes + 1`` bytes.
+
+    A pre-read ``stat`` is only a fast refusal: a writer can grow the file
+    between the stat and the read. The loop enforces the ceiling itself, so the
+    race can no longer make the host allocate the whole grown file. The digest
+    returned by ``read`` is computed over exactly these bounded bytes.
+    """
+    try:
+        reported = target.stat().st_size
+    except OSError:
+        raise AgentError(
+            "SANDBOX_FILE_NOT_FOUND",
+            f"{relative!r} does not exist in the workspace",
+        ) from None
+    if reported > max_bytes:
+        raise AgentError(
+            "SANDBOX_FILE_TOO_LARGE",
+            f"{relative!r} is larger than {max_bytes} bytes",
+            details={"path": relative, "bytes": reported, "max_bytes": max_bytes},
+        )
+    data = bytearray()
+    with target.open("rb") as handle:
+        while len(data) <= max_bytes:
+            chunk = handle.read(min(_READ_CHUNK, max_bytes + 1 - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+    if len(data) > max_bytes:
+        raise AgentError(
+            "SANDBOX_FILE_TOO_LARGE",
+            f"{relative!r} is larger than {max_bytes} bytes",
+            details={"path": relative, "bytes": len(data), "max_bytes": max_bytes},
+        )
+    if target.stat().st_size > max_bytes:
+        raise AgentError(
+            "SANDBOX_FILE_TOO_LARGE",
+            f"{relative!r} is larger than {max_bytes} bytes",
+            details={
+                "path": relative,
+                "bytes": max_bytes + 1,
+                "max_bytes": max_bytes,
+            },
+        )
+    return bytes(data)
+
 
 _GIT_IDENTITY = [
     "-c", "user.name=fcode-runtime",
@@ -60,6 +124,11 @@ def _is_internal(relative: str) -> bool:
         any(part in _INTERNAL_PARTS for part in parts)
         or relative.endswith(_INTERNAL_SUFFIXES)
     )
+
+
+#: Root-level files only the host edits. ``commands.json`` is the argv
+#: whitelist; ``mcp.json`` names server processes and the credentials each may use.
+HOST_REVIEWED_CONFIG = frozenset({"mcp.json", "commands.json"})
 
 
 def _sha256(data: bytes) -> str:
@@ -142,6 +211,13 @@ class WorkspaceSandbox:
         # ".gitignore"、".gitattributes" 是普通可读文件，子串会把全仓 grep 打死。
         if ".git" in parts:
             raise AgentError("SANDBOX_PATH_DENIED", "the sandbox metadata directory is not addressable")
+        # 宿主审阅过的运行时配置（命令白名单、MCP 服务器及其凭据授权）：模型可写
+        # 就等于给自己扩权——多一个程序、或一个不受沙箱约束的服务器进程。
+        if len(parts) == 1 and parts[0] in HOST_REVIEWED_CONFIG:
+            raise AgentError(
+                "SANDBOX_PATH_DENIED",
+                f"{relative} is host-reviewed runtime configuration and is not addressable by tools",
+            )
 
         root_resolved = self.root.resolve()
         target = (root_resolved / relative).resolve()
@@ -154,37 +230,255 @@ class WorkspaceSandbox:
 
     # ------------------------------------------------------------------- reads
 
-    def ls(self) -> list[dict[str, Any]]:
-        """List files (never ``.git``) with size and content hash."""
+    def _iter_inventory(self, *, deadline: float | None = None):
+        """Walk project files in deterministic order, pruning metadata.
+
+        Pruning happens before descending so a repository root's ``.git``,
+        caches and symlinks are never traversed. The deadline check bounds a
+        hostile/deep tree even before the entry cap is reached.
+        """
         self.ensure()
+        root = self.root
+
+        def walk(directory: Path):
+            if deadline is not None and time.monotonic() > deadline:
+                return
+            try:
+                children = sorted(directory.iterdir(), key=lambda item: item.name)
+            except OSError:
+                return
+            for path in children:
+                if deadline is not None and time.monotonic() > deadline:
+                    return
+                if path.is_symlink():
+                    continue
+                name = path.name
+                if name == ".git" or name in _INTERNAL_PARTS:
+                    continue
+                try:
+                    if path.is_dir():
+                        yield from walk(path)
+                        continue
+                    if not path.is_file():
+                        continue
+                    relative = path.relative_to(root).as_posix()
+                except OSError:
+                    continue
+                if self._is_metadata(path) or _is_internal(relative):
+                    continue
+                yield path, relative
+
+        yield from walk(root)
+
+    @staticmethod
+    def _file_entry(path: Path, relative: str) -> dict[str, Any]:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as handle:
+            while True:
+                chunk = handle.read(_READ_CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                digest.update(chunk)
+        return {"path": relative, "bytes": size, "sha256": digest.hexdigest()}
+
+    def ls(
+        self,
+        limit: int | None = None,
+        *,
+        max_bytes: int | None = None,
+        max_seconds: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """List files (never ``.git``) with size and content hash.
+
+        Defaults preserve historical callers; model/UI callers must use the
+        bounded ``ls_inventory``/``list_files_bounded`` methods.
+        """
+        if limit is not None and limit <= 0:
+            return []
+        deadline = time.monotonic() + max_seconds if max_seconds is not None else None
         out: list[dict[str, Any]] = []
-        for path in sorted(self.root.rglob("*")):
-            # Never follow a workspace link while hashing an inventory. Direct
-            # reads still use resolve(); listings fail closed by omitting links.
-            if path.is_symlink() or not path.is_file() or self._is_metadata(path):
+        scanned = 0
+        for path, relative in self._iter_inventory(deadline=deadline):
+            if limit is not None and len(out) >= limit:
+                break
+            try:
+                size = path.stat().st_size
+                if max_bytes is not None and scanned + size > max_bytes:
+                    break
+                entry = self._file_entry(path, relative)
+            except OSError:
                 continue
-            relative = path.relative_to(self.root).as_posix()
-            if _is_internal(relative):
-                continue
-            data = path.read_bytes()
-            out.append({
-                "path": relative,
-                "bytes": len(data),
-                "sha256": _sha256(data),
-            })
+            scanned += entry["bytes"]
+            out.append(entry)
         return out
 
-    def read(self, path: str) -> dict[str, Any]:
+    def ls_inventory(
+        self,
+        max_entries: int = MAX_LS_ENTRIES,
+        *,
+        max_bytes: int = MAX_LS_SCAN_BYTES,
+        max_seconds: float = MAX_LS_SECONDS,
+    ) -> dict[str, Any]:
+        """Bounded inventory for model/UI consumption with honest truncation."""
+        ceiling = max(1, int(max_entries))
+        if float(max_seconds) <= 0:
+            return {
+                "entries": [], "count": 0, "truncated": True,
+                "truncated_reason": "time_limit",
+                "note": "workspace inventory skipped: time budget was zero",
+            }
+        deadline = time.monotonic() + float(max_seconds)
+        entries: list[dict[str, Any]] = []
+        truncated = False
+        reason = ""
+        scanned_bytes = 0
+        for path, relative in self._iter_inventory(deadline=deadline):
+            if len(entries) >= ceiling:
+                truncated, reason = True, "entry_limit"
+                break
+            if time.monotonic() > deadline:
+                truncated, reason = True, "time_limit"
+                break
+            try:
+                size = path.stat().st_size
+                if scanned_bytes + size > max_bytes:
+                    truncated, reason = True, "byte_limit"
+                    break
+                entry = self._file_entry(path, relative)
+            except OSError:
+                continue
+            scanned_bytes += entry["bytes"]
+            entries.append(entry)
+        result: dict[str, Any] = {
+            "entries": entries,
+            "count": len(entries),
+            "truncated": truncated,
+        }
+        if truncated:
+            result["truncated_reason"] = reason
+            result["note"] = (
+                f"workspace inventory truncated ({reason}) at {ceiling} files; "
+                "use find_files, grep_workspace or read_file on a narrower path"
+            )
+        return result
+
+    def list_files_bounded(
+        self,
+        *,
+        max_entries: int = MAX_WALK_ENTRIES,
+        max_seconds: float = MAX_WALK_SECONDS,
+    ) -> dict[str, Any]:
+        """List path+size only (no content hashing) with entry/time bounds."""
+        if float(max_seconds) <= 0:
+            return {"entries": [], "count": 0, "truncated": True,
+                    "truncated_reason": "time_limit"}
+        deadline = time.monotonic() + float(max_seconds)
+        entries: list[dict[str, Any]] = []
+        truncated = False
+        reason = ""
+        for path, relative in self._iter_inventory(deadline=deadline):
+            if len(entries) >= max_entries:
+                truncated, reason = True, "entry_limit"
+                break
+            if time.monotonic() > deadline:
+                truncated, reason = True, "time_limit"
+                break
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            entries.append({"path": relative, "bytes": size})
+        return {
+            "entries": entries,
+            "count": len(entries),
+            "truncated": truncated,
+            "truncated_reason": reason,
+        }
+
+    def read(self, path: str, *, max_bytes: int | None = None) -> dict[str, Any]:
         target, relative = self.resolve(path)
         if not target.exists() or target.is_dir():
             raise AgentError("SANDBOX_FILE_NOT_FOUND", f"{relative!r} does not exist in the workspace")
-        data = target.read_bytes()
+        # Attachment and artifact readers must be bounded *before* the bytes
+        # enter memory: a client-side cap cannot protect the host. The default
+        # stays unbounded for tools that need a whole file.
+        data = (_read_limited(target, relative, max_bytes)
+                if max_bytes is not None else target.read_bytes())
         return {
             "path": relative,
             "content": data.decode("utf-8", errors="replace"),
             "sha256": _sha256(data),
             "bytes": len(data),
         }
+
+    def read_lines(
+        self,
+        path: str,
+        *,
+        start: int = 1,
+        count: int = 200,
+        max_line_chars: int = MAX_READ_LINE_CHARS,
+        max_bytes: int = MAX_READ_RANGE_BYTES,
+        max_seconds: float = MAX_READ_RANGE_SECONDS,
+    ) -> dict[str, Any]:
+        """Stream a 1-based line range without loading the whole file at once.
+
+        The file digest is computed over the bytes actually scanned, so a range
+        response stays evidence-bound without an unbounded memory read.
+        """
+        target, relative = self.resolve(path)
+        if not target.exists() or target.is_dir():
+            raise AgentError("SANDBOX_FILE_NOT_FOUND", f"{relative!r} does not exist in the workspace")
+        deadline = time.monotonic() + max(0.0, float(max_seconds))
+        digest = hashlib.sha256()
+        total_lines = 0
+        scanned = 0
+        selected: list[str] = []
+        line_truncated = False
+        wanted_first = max(1, int(start))
+        wanted_last = wanted_first + max(0, int(count)) - 1
+        try:
+            with target.open("rb") as handle:
+                for raw in handle:
+                    if time.monotonic() > deadline:
+                        raise AgentError(
+                            "READ_RANGE_TOO_LARGE",
+                            f"line scan for {relative!r} exceeded {max_seconds:.0f}s; read a smaller file",
+                        )
+                    scanned += len(raw)
+                    if scanned > max_bytes:
+                        raise AgentError(
+                            "READ_RANGE_TOO_LARGE",
+                            f"line scan for {relative!r} exceeded {max_bytes} bytes",
+                            details={"path": relative, "max_bytes": max_bytes},
+                        )
+                    digest.update(raw)
+                    total_lines += 1
+                    if wanted_first <= total_lines <= wanted_last:
+                        text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                        if len(text) > max_line_chars:
+                            text = text[:max_line_chars] + f"…[+{len(text)-max_line_chars} chars]"
+                            line_truncated = True
+                        selected.append(text)
+        except OSError as error:
+            raise AgentError("SANDBOX_FILE_NOT_FOUND", f"cannot read {relative!r}: {error}") from error
+        slice_text = "\n".join(selected)
+        result: dict[str, Any] = {
+            "path": relative,
+            "content": slice_text,
+            "sha256": _sha256(slice_text.encode("utf-8")),
+            "bytes": len(slice_text.encode("utf-8")),
+            "file_sha256": digest.hexdigest(),
+            "start_line": wanted_first,
+            "end_line": wanted_first + len(selected) - 1 if selected else wanted_first - 1,
+            "total_lines": total_lines,
+            "range": True,
+        }
+        if line_truncated:
+            result["line_truncated"] = True
+        return result
 
     def status(self) -> dict[str, Any]:
         """Read-only git query: branch, pending changes, recent commits.
@@ -246,7 +540,11 @@ class WorkspaceSandbox:
             raise AgentError("SANDBOX_WRITE_DENIED", f"{relative!r} is a directory")
         before: str | None = None
         if target.exists():
-            before = _sha256(target.read_bytes())
+            digest = hashlib.sha256()
+            with target.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(_READ_CHUNK), b""):
+                    digest.update(chunk)
+            before = digest.hexdigest()
         after = _sha256(content.encode("utf-8"))
         # Preserve the same bounded, host-computed diff shown at approval time
         # in the executed observation. The review thread can then render the
@@ -301,7 +599,7 @@ class WorkspaceSandbox:
         target, relative = self.resolve(path)
         if not target.exists() or target.is_dir():
             raise AgentError("SANDBOX_EDIT_TARGET_MISSING", f"{relative!r} does not exist; edits never create files")
-        current = target.read_text(encoding="utf-8", errors="replace")
+        current = _read_limited(target, relative, MAX_EDIT_SOURCE_BYTES).decode("utf-8", errors="replace")
         new_content, changed_lines, _candidates = self._apply_anchor(current, old_text, new_text, relative)
         if changed_lines > MAX_EDIT_LINES:
             raise AgentError(
@@ -324,7 +622,7 @@ class WorkspaceSandbox:
             target, relative = self.resolve(path)
             if not target.exists() or target.is_dir():
                 raise AgentError("SANDBOX_EDIT_TARGET_MISSING", f"{relative!r} does not exist")
-            current = target.read_text(encoding="utf-8", errors="replace")
+            current = _read_limited(target, relative, MAX_EDIT_SOURCE_BYTES).decode("utf-8", errors="replace")
             new_content, changed_lines, _candidates = self._apply_anchor(current, old_text, new_text, relative)
             if changed_lines > MAX_EDIT_LINES:
                 raise AgentError(
@@ -406,19 +704,26 @@ class WorkspaceSandbox:
         target, relative = self.resolve(path)
         current = ""
         exists = target.exists() and not target.is_dir()
+        source_truncated = False
         if exists:
-            current = target.read_text(encoding="utf-8", errors="replace")
+            try:
+                current = _read_limited(
+                    target, relative, MAX_PREVIEW_SOURCE_BYTES,
+                ).decode("utf-8", errors="replace")
+            except AgentError:
+                current = "[existing file is too large to include in the diff preview]"
+                source_truncated = True
         diff_lines = list(difflib.unified_diff(
             current.splitlines(keepends=True),
             content.splitlines(keepends=True),
             fromfile=f"a/{relative}",
             tofile=f"b/{relative}",
         ))
-        preview = "".join(diff_lines[:DIFF_PREVIEW_LINES])
-        truncated = len(diff_lines) > DIFF_PREVIEW_LINES
+        preview = "".join(diff_lines[:DIFF_PREVIEW_LINES])[:64_000]
+        truncated = len(diff_lines) > DIFF_PREVIEW_LINES or len("".join(diff_lines[:DIFF_PREVIEW_LINES])) > 64_000
         additions = sum(1 for line in diff_lines if line.startswith("+") and not line.startswith("+++"))
         removals = sum(1 for line in diff_lines if line.startswith("-") and not line.startswith("---"))
-        return {
+        result = {
             "path": relative,
             "created": not exists,
             "additions": additions,
@@ -426,6 +731,9 @@ class WorkspaceSandbox:
             "truncated": truncated,
             "diff": preview,
         }
+        if source_truncated:
+            result["source_truncated"] = True
+        return result
 
     # ----------------------------------------------------------------- private
 

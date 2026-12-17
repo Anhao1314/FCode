@@ -40,9 +40,11 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
   padding: 3px; margin: 0 0 10px; border: 0; border-radius: 10px;
   background: var(--surface-hover); box-shadow: none;
 }
+/* 侧栏最小宽度 200px 时，两区切换器的两个标签必须完整落在侧栏内：
+   12px 内边距会把 Governance 推到侧栏右边界之外。 */
 .zone-switch .zone-btn {
-  min-height: 30px; border: 0; border-radius: 7px; color: var(--text-2);
-  font-size: var(--fs-2); box-shadow: none;
+  min-height: 30px; padding: 0 8px; border: 0; border-radius: 7px;
+  color: var(--text-2); font-size: var(--fs-2); box-shadow: none;
 }
 .zone-switch .zone-btn:hover { color: var(--text-1); background: transparent; }
 .zone-switch .zone-btn.active {
@@ -65,14 +67,14 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
 .side-search:hover, .side-search:focus-within {
   border: 0; background: var(--surface-hover); color: var(--text-1);
 }
-.side-market, .side-desk, .gov-surface-nav .gov-surface-btn {
+.side-market, .gov-surface-nav .gov-surface-btn{
   min-height: var(--row-h); border-radius: var(--radius); color: var(--text-2);
   font-size: var(--fs-2);
 }
-.side-market:hover, .side-desk:hover, .gov-surface-nav .gov-surface-btn:hover {
+.side-market:hover, .gov-surface-nav .gov-surface-btn:hover{
   background: var(--surface-hover); color: var(--text-1);
 }
-.gov-surface-nav .gov-surface-btn.active, .side-desk.active {
+.gov-surface-nav .gov-surface-btn.active{
   background: var(--surface-selected); color: var(--text-1); box-shadow: none;
 }
 .side-section, .side-head-label {
@@ -89,7 +91,7 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
   background: var(--surface-selected); color: var(--text-1); box-shadow: none;
 }
 .session.run-row::before { display: none; }
-.session .smeta, .run-row .r-sub, .side-count, .side-empty, .foot-text {
+.session .smeta, .run-row .r-sub, .side-count, .foot-text{
   color: var(--text-3); font-size: 11px;
 }
 .run-row .r-top .slabel { font-weight: 450; }
@@ -236,7 +238,7 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
 /* ---------------------------------------------------------------- chat + work thread */
 #app.chat-mode .main-inner, #main[data-view="run"] { max-width: 860px; }
 .chat-thread { gap: 24px; }
-.chat-bubble.user {
+#app.chat-mode .chat-msg.user .chat-bubble {
   padding: 10px 14px; border: 0; border-radius: 14px 14px 4px 14px;
   background: var(--panel); color: var(--text-1); box-shadow: none;
 }
@@ -300,9 +302,6 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
 }
 .th-tool { border-radius: var(--radius-card); }
 .th-tool-head { min-height: 38px; padding: 6px 10px; }
-.th-tool-name, .th-tool-summary { font-size: var(--fs-1); }
-.th-tool-name { color: var(--text-1); }
-.th-tool-summary { color: var(--text-2); }
 .th-answer { padding: 14px 10px 8px; }
 .th-error {
   padding: 14px; border: 1px solid var(--bad); border-left: 1px solid var(--bad);
@@ -327,20 +326,20 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
 .page-meta, .gov-wb-intro .page-meta, .gov-dlg-head .page-meta {
   color: var(--text-2); font-size: var(--fs-2); line-height: 1.6;
 }
-.gov-job, .gov-dialog-intro, .gov-bot-card, .gov-bot-dispatch, .gov-swarm-form,
-.gov-swarm-card, .gov-routine-row, .gov-triage, .gov-fix-box {
+.gov-job, .gov-bot-card, .gov-bot-dispatch, .gov-swarm-form,
+.gov-swarm-card, .gov-routine-row, .gov-triage, .gov-fix-box{
   border: 1px solid var(--line); border-radius: var(--radius-card);
   background: var(--raised); box-shadow: none;
 }
 .gov-job { padding: 12px; }
 .gov-job-head b { font-size: var(--fs-2); }
-.gov-job-meta, .gov-job-state { color: var(--text-2); font-size: 11px; }
+.gov-job-state{ color: var(--text-2); font-size: 11px; }
 .gov-job-actions { gap: 6px; }
 .gov-bot-card { padding: 16px; }
 .gov-bot-card:hover { border-color: var(--line-strong); box-shadow: none; }
 .gov-bot-charter { color: var(--text-2); font-size: var(--fs-1); }
 .gov-bot-current { border-radius: var(--radius); background: var(--panel); }
-.gov-target-field input, .chatcfg-field input, .gov-wb input, .gov-wb textarea {
+.gov-target-field input, .chatcfg-field input{
   min-height: 38px; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--raised); color: var(--text-1); font-size: var(--fs-2);
 }
@@ -351,13 +350,13 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
   color: var(--text-2); font-family: var(--font-mono); font-size: 11px;
   overflow-wrap: anywhere; word-break: normal; line-height: 1.6;
 }
-.gov-wb-table, .at-table { font-size: var(--fs-1); }
-.gov-wb-table th, .at-table th { color: var(--text-2); font-weight: 500; }
-.gov-wb-table td, .at-table td { border-bottom-color: var(--line-soft); }
+.at-table{ font-size: var(--fs-1); }
+.at-table th{ color: var(--text-2); font-weight: 500; }
+.at-table td{ border-bottom-color: var(--line-soft); }
 
 /* ---------------------------------------------------------------- audit ledger */
 .at-title { font-size: 24px; font-weight: 600; letter-spacing: -.02em; }
-.at-eyebrow, .at-kv .k { color: var(--text-2); letter-spacing: .03em; }
+.at-kv .k{ color: var(--text-2); letter-spacing: .03em; }
 .at-auth {
   padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card);
   background: var(--raised); box-shadow: none;
@@ -491,7 +490,10 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
   width: 6px; height: 6px; background: var(--accent);
   animation: codexLivePulse 1.8s ease-in-out infinite;
 }
-#main[data-view="run"] .th-status .th-mini { min-height: 25px; padding: 2px 7px; opacity: 0; }
+#main[data-view="run"] .th-status .th-mini {
+  min-height: 28px; padding: 3px 8px; opacity: 1;
+  border: 1px solid var(--line-soft); border-radius: var(--radius);
+}
 #main[data-view="run"] .th-status:hover .th-mini,
 #main[data-view="run"] .th-status:focus-within .th-mini { opacity: 1; }
 #main[data-view="run"] .th-status-facts { padding: 0 0 0 13px; }
@@ -538,11 +540,6 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
 #main[data-view="run"] .th-tool-head .th-ic { width: 18px; height: 20px; color: var(--text-3); }
 #main[data-view="run"] .th-tool.running .th-ic { color: var(--accent); }
 #main[data-view="run"] .th-tool.succeeded .th-ic { color: var(--text-3); }
-#main[data-view="run"] .th-tool-name { flex: none; font-size: var(--fs-1); font-weight: 500; color: inherit; }
-#main[data-view="run"] .th-tool-summary {
-  min-width: 0; overflow: hidden; color: var(--text-2); font: 11px/18px var(--font-mono);
-  text-overflow: ellipsis; white-space: nowrap;
-}
 #main[data-view="run"] .th-tool-head .th-badge {
   min-height: 19px; padding: 0; border: 0; background: transparent;
   color: var(--text-3); font-size: 10px;
@@ -657,7 +654,6 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
   #main[data-view="run"] .th-operator { max-width: 92%; }
   #main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) { margin-left: 0; }
   #main[data-view="run"] .th-tool-body { margin-left: 9px; padding-left: 14px; }
-  #main[data-view="run"] .th-tool-summary { flex: 1; }
   #main[data-view="run"] .th-tool-head .th-badge { display: none; }
   #main[data-view="run"] .th-artifact-state { flex-basis: 100%; margin-left: 0; padding-left: 20px; }
 }
@@ -666,4 +662,559 @@ button:disabled, [role="button"][aria-disabled="true"] { cursor: not-allowed; }
   #main[data-view="run"] .th-status.running .th-status-dot,
   #main[data-view="run"] .th-plan-row.active .th-plan-glyph,
   #main[data-view="run"] .th-tool[data-open="true"] .th-tool-body { animation: none; }
+}
+
+/* ============================================================ 刀 1b · Work 任务舞台与过程流
+   只改呈现：不改 data-* 契约、不改投影语义、不新增令牌。
+   三件事：① Work 是任务舞台，不是聊天记录；② 过程流按时间读下去，
+   工具行一行一件事，细节在展开区；③ 状态不撒谎，等待/失败/未知都要有文字。 */
+
+/* ---- ① 任务指令是舞台标题，不是右对齐的聊天气泡 ---- */
+#main[data-view="run"] .th-user,
+#main[data-view="run"] .th-operator {
+  display: block; width: auto; max-width: 100%; margin: 0 0 14px; padding: 0;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+#main[data-view="run"] .th-user-head {
+  justify-content: flex-start; flex-wrap: wrap; gap: 6px;
+  margin-bottom: 4px;
+}
+#main[data-view="run"] .th-user-head .th-who {
+  display: inline-flex;
+  font: 500 var(--fs-1)/1.5 var(--font-ui); color: var(--text-3);
+}
+#main[data-view="run"] .th-user-head .th-chips {
+  min-width: 0; flex-wrap: wrap; justify-content: flex-start;
+}
+#main[data-view="run"] .th-user-text,
+#main[data-view="run"] .task-thread .th-user-text {
+  max-width: none; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--text-1);
+  font-size: var(--fs-5); line-height: 1.4; font-weight: 600;
+  letter-spacing: -.02em; white-space: pre-wrap;
+}
+#main[data-view="run"] .th-operator {
+  margin: 10px 0 12px; padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+}
+#main[data-view="run"] .th-operator.steered { border-left-color: var(--warn); }
+#main[data-view="run"] .th-operator .th-user-text,
+#main[data-view="run"] .task-thread .th-operator .th-user-text {
+  font-size: var(--fs-3); font-weight: 400; letter-spacing: 0;
+}
+
+/* ---- ② 过程流：一条时间线轨，条目挂在轨上 ---- */
+#main[data-view="run"] .task-thread {
+  position: relative; gap: 0; padding-top: 2px;
+}
+#main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) {
+  position: relative; margin-left: 43px; padding-left: 18px;
+}
+#main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator)::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 1px; background: var(--line-soft);
+}
+/* 条目之间不留缝，轨才连续；相邻条目的呼吸靠行内 padding。 */
+#main[data-view="run"] .task-thread .th-status ~ .th-item + .th-item { margin-top: 0; }
+
+/* 计划、过程、结果细节是三种不同性质的折叠行，不能长成一个样。 */
+#main[data-view="run"] .th-plan { margin: 2px 0; }
+#main[data-view="run"] .th-plan-head,
+#main[data-view="run"] .th-process-toggle {
+  min-height: 30px; padding: 3px 8px 3px 0; gap: 8px;
+  color: var(--text-2); font-size: var(--fs-1);
+}
+#main[data-view="run"] .th-plan-title,
+#main[data-view="run"] .th-process-label { font-size: var(--fs-2); font-weight: 550; color: var(--text-1); }
+#main[data-view="run"] .th-plan-meta,
+#main[data-view="run"] .th-process-count { font: 11px/18px var(--font-mono); color: var(--text-3); }
+#main[data-view="run"] .th-plan-list { margin: 2px 0 6px 4px; padding: 2px 0 2px 14px; }
+#main[data-view="run"] .th-plan-row { min-height: 26px; padding: 2px 0; font-size: var(--fs-2); }
+/* 结果细节不是过程：它挂在最终回复下面，不占时间线。 */
+#main[data-view="run"] .th-answer-detail { margin-top: 10px; }
+#main[data-view="run"] .th-answer-detail > summary { padding: 6px 0; color: var(--text-3); font-size: var(--fs-1); }
+
+/* ---- 工具行：一行一件事；成功也要有状态文字 ---- */
+#main[data-view="run"] .th-tool-head { min-height: 32px; padding: 4px 6px 4px 0; gap: 8px; }
+#main[data-view="run"] .th-tool-head .th-badge {
+  display: inline-flex; min-height: 18px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-pill); background: transparent;
+  color: var(--text-3); font-size: 10px;
+}
+#main[data-view="run"] .th-tool.succeeded .th-badge { display: inline-flex; color: var(--text-3); }
+#main[data-view="run"] .th-tool.succeeded .th-badge .dot { background: var(--ok); }
+#main[data-view="run"] .th-tool.waiting .th-badge { color: var(--warn); }
+#main[data-view="run"] .th-tool.waiting .th-badge .dot { background: var(--warn); }
+#main[data-view="run"] .th-tool.unknown .th-badge,
+#main[data-view="run"] .th-tool.stopped .th-badge { color: var(--warn); }
+#main[data-view="run"] .th-tool.unknown .th-badge .dot,
+#main[data-view="run"] .th-tool.stopped .th-badge .dot { background: var(--warn); }
+/* 调用行（⏺ 名称 参数）与结论行（⎿ 一句话）必须一眼分得开：结论退一档字号与色。 */
+#main[data-view="run"] .th-result-line { padding: 0 6px 4px 22px; margin-top: -1px; }
+#main[data-view="run"] .th-result-mark { color: var(--text-4); font-size: 12px; }
+#main[data-view="run"] .th-result-text { font-size: 12px; line-height: 18px; color: var(--text-2); }
+
+/* 展开体：参数 / 输出 / 差异各有一段小标题，长内容只在自身容器里横向滚动。 */
+#main[data-view="run"] .th-tool-body {
+  margin: 1px 0 10px; padding: 4px 0 6px 22px; border-left: 0;
+}
+#main[data-view="run"] .th-tool-meta { margin: 0 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
+#main[data-view="run"] .th-args,
+#main[data-view="run"] .th-code,
+#main[data-view="run"] .th-output,
+#main[data-view="run"] .th-diff,
+#main[data-view="run"] .th-files { position: relative; margin: 10px 0 8px; }
+#main[data-view="run"] .th-args::before,
+#main[data-view="run"] .th-code::before,
+#main[data-view="run"] .th-output::before,
+#main[data-view="run"] .th-diff::before,
+#main[data-view="run"] .th-files::before {
+  position: absolute; left: 0; top: 0;
+  font: 10px/14px var(--font-mono); letter-spacing: .06em; color: var(--text-4);
+}
+#main[data-view="run"] .th-code::before { content: "命令"; }
+#main[data-view="run"] .th-args::before { content: "参数"; }
+#main[data-view="run"] .th-output::before { content: "输出"; }
+#main[data-view="run"] .th-diff::before { content: "差异"; }
+#main[data-view="run"] .th-files::before { content: "文件"; }
+/* 标题必须落在滚动容器内部：overflow 会裁掉负偏移的伪元素。 */
+#main[data-view="run"] .th-code,
+#main[data-view="run"] .th-output,
+#main[data-view="run"] .th-diff { padding-top: 22px; }
+#main[data-view="run"] .th-args { margin-top: 12px; padding-top: 16px; }
+#main[data-view="run"] .th-files { padding-top: 16px; }
+#main[data-view="run"] .th-code,
+#main[data-view="run"] .th-output,
+#main[data-view="run"] .th-diff {
+  max-width: 100%; overflow: auto; overscroll-behavior-x: contain;
+}
+#main[data-view="run"] .th-code,
+#main[data-view="run"] .th-output { white-space: pre; overflow-wrap: normal; }
+#main[data-view="run"] .th-diff-line { white-space: pre; overflow-wrap: normal; min-width: max-content; }
+#main[data-view="run"] .th-inline-out { overflow-x: auto; }
+#main[data-view="run"] .th-out-line { white-space: pre; word-break: normal; min-width: max-content; }
+
+/* 等待授权的那一次调用：审批卡已经说全了，这条行只留一行"哪一步在等"。 */
+#main[data-view="run"] .th-tool[data-awaiting-approval="1"] .th-tool-body,
+#main[data-view="run"] .th-tool[data-awaiting-approval="1"] .th-result-line,
+#main[data-view="run"] .th-tool[data-awaiting-approval="1"] .th-inline-diff,
+#main[data-view="run"] .th-tool[data-awaiting-approval="1"] .th-inline-out { display: none; }
+#main[data-view="run"] .th-tool[data-awaiting-approval="1"] .th-tool-head { cursor: default; }
+#main[data-view="run"] .th-tool[data-awaiting-approval="1"] .th-chev { display: none; }
+
+/* ---- ③ 状态诚实：审批、失败、未知都要有文字与语义色 ---- */
+#main[data-view="run"] .th-approval {
+  margin: 8px 0; padding: 12px 14px;
+  border: 1px solid var(--line); border-left: 2px solid var(--warn);
+  border-radius: var(--radius-card); background: var(--raised);
+}
+#main[data-view="run"] .th-approval.write { border-left-color: var(--warn); }
+#main[data-view="run"] .th-approval.resolved {
+  margin: 2px 0; padding: 4px 0; border: 0; background: transparent;
+}
+#main[data-view="run"] .th-approval-head { margin-bottom: 8px; }
+#main[data-view="run"] .th-approval-title { font-size: var(--fs-3); font-weight: 600; }
+#main[data-view="run"] .th-error {
+  margin: 10px 0; padding: 12px 14px;
+  border: 0; border-left: 2px solid var(--bad);
+  border-radius: 0 var(--radius) var(--radius) 0; background: var(--bad-soft);
+}
+#main[data-view="run"] .th-error.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+#main[data-view="run"] .th-error-head { min-height: 24px; }
+#main[data-view="run"] .th-error-title { font-size: var(--fs-3); font-weight: 600; }
+#main[data-view="run"] .th-error-text { margin: 6px 0 2px; font-size: var(--fs-3); line-height: 1.6; }
+
+/* 状态点跟语义色走，不跟状态名走：同一个状态名可以因为原因不同而换色
+   （终态 denied + APPROVAL_TIMEOUT 是 warn，不是 bad）。 */
+#main[data-view="run"] .th-status[data-tone="ok"] .th-status-dot { background: var(--ok); }
+#main[data-view="run"] .th-status[data-tone="bad"] .th-status-dot { background: var(--bad); }
+#main[data-view="run"] .th-status[data-tone="warn"] .th-status-dot { background: var(--warn); }
+#main[data-view="run"] .th-status[data-tone="live"] .th-status-dot { background: var(--accent); }
+/* 已请求停止：不是运行中（不闪），也不是已停止（那是终态）。 */
+#main[data-view="run"] .th-status.stopping .th-status-dot { animation: none; }
+#main[data-view="run"] .th-status.stopping .th-status-label { color: var(--warn); }
+
+/* 授权没通过的那一次调用：已取消，和「未知」「已停止」同一档语义色。 */
+#main[data-view="run"] .th-tool.cancelled .th-tool-head { color: var(--text-2); }
+#main[data-view="run"] .th-tool.cancelled .th-badge { color: var(--warn); }
+#main[data-view="run"] .th-tool.cancelled .th-badge .dot { background: var(--warn); }
+
+/* 折叠的过程行自己点名是哪一步出的问题，读者不必先展开。 */
+#main[data-view="run"] .th-process-blocked {
+  color: var(--warn); font: 11px/18px var(--font-ui); white-space: nowrap;
+}
+
+/* ---- composer：运行结束后不再抢过程流的阅读焦点 ---- */
+.center:has(#main[data-view="run"] [data-thread-item="answer"], #main[data-view="run"] [data-thread-item="error"]) .composer-wrap {
+  padding-top: 8px; padding-bottom: 12px;
+}
+.center:has(#main[data-view="run"] [data-thread-item="answer"], #main[data-view="run"] [data-thread-item="error"]) .composer-box {
+  border-color: var(--line-soft); background: var(--canvas); box-shadow: none;
+}
+.center:has(#main[data-view="run"] [data-thread-item="answer"], #main[data-view="run"] [data-thread-item="error"]) .composer-ta {
+  min-height: 44px; padding: 12px 16px 0; font-size: var(--fs-3); line-height: 22px;
+}
+.center:has(#main[data-view="run"] [data-thread-item="answer"], #main[data-view="run"] [data-thread-item="error"]) .composer-ta::placeholder {
+  color: var(--text-4);
+}
+
+/* ---- 窄屏：过程流不再整体右移，长内容只在自身容器滚动 ---- */
+@media (max-width: 900px) {
+  #main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) {
+    margin-left: 0; padding-left: 14px;
+  }
+  #main[data-view="run"] .th-user-text { font-size: 19px; }
+  #main[data-view="run"] .th-status .th-mini { opacity: 1; }
+}
+@media (max-width: 640px) {
+  #main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) {
+    margin-left: 0; padding-left: 12px;
+  }
+  #main[data-view="run"] .th-user-text { font-size: 17px; }
+}
+
+
+/* F-1b checkpoint: keep operational facts readable without hover or color.
+   This layer only lays out the real task-thread projection; no new state. */
+#main[data-view="run"] .th-user-text,
+#main[data-view="run"] .th-plan-text,
+#main[data-view="run"] .th-result-text,
+#main[data-view="run"] .th-status-detail {
+  overflow-wrap: anywhere;
+}
+#main[data-view="run"] .th-tool-head {
+  min-width: 0; flex-wrap: wrap; column-gap: 8px; row-gap: 3px;
+}
+#main[data-view="run"] .th-tool-head > .grow { display: none; }
+#main[data-view="run"] .th-tool-call {
+  flex: 1 1 12rem; min-width: 0;
+}
+#main[data-view="run"] .th-tool-id {
+  min-width: 0; flex: 0 0 auto; max-width: min(70%, 26ch);
+  overflow: hidden; text-overflow: ellipsis;
+}
+#main[data-view="run"] .th-tool-target { min-width: 0; flex: 1 1 auto; }
+#main[data-view="run"] .th-tool-head .th-badge {
+  display: inline-flex; flex: none; white-space: nowrap;
+  font-size: var(--fs-1); padding-inline: 4px;
+}
+#main[data-view="run"] .th-tool-code {
+  order: 5; flex: 0 1 calc(100% - 24px);
+  margin-left: 24px; max-width: calc(100% - 24px);
+  white-space: normal; overflow-wrap: anywhere;
+}
+#main[data-view="run"] .th-tool:not(.succeeded) .th-result-text {
+  white-space: normal; overflow: visible; text-overflow: clip;
+}
+#main[data-view="run"] .th-status .th-mini:focus-visible,
+#main[data-view="run"] .th-process-toggle:focus-visible,
+#main[data-view="run"] .th-plan-head:focus-visible {
+  outline: var(--focus-ring); outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  #main[data-view="run"] .th-tool-head { min-height: 38px; }
+  #main[data-view="run"] .th-tool-call { flex-basis: 7rem; }
+  #main[data-view="run"] .th-process-toggle { flex-wrap: wrap; }
+  #main[data-view="run"] .th-process-blocked { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #main[data-view="run"] .th-mark,
+  #main[data-view="run"] .th-thinking-text,
+  #main[data-view="run"] .th-tool-body,
+  #main[data-view="run"] .th-group-body { animation: none; }
+}
+
+/* UI-02: Work shell geometry. The existing chrome controller owns visibility,
+   focus, modal/docked semantics and the 1180px breakpoint. */
+#app:has(#main[data-view="run"]) .content,
+#app:has(#main[data-view="run"]) .center {
+  min-width: 0; min-height: 0;
+}
+#app:has(#main[data-view="run"]) .main { overscroll-behavior-y: contain; }
+#app #main[data-view="run"] {
+  max-width: calc(var(--reading-w) + 64px);
+  padding: var(--sp-5) clamp(16px, 2.2vw, 32px) var(--sp-6);
+}
+#app .center:has(#main[data-view="run"]) .composer-wrap {
+  padding-inline: clamp(16px, 2.2vw, 32px);
+  border-top: 1px solid var(--line-soft);
+}
+#app .center:has(#main[data-view="run"]) .composer { max-width: var(--reading-w); }
+#app:has(#main[data-view="run"]) .topbar {
+  min-width: 0; gap: var(--sp-2);
+}
+#app:has(#main[data-view="run"]) .tb-title {
+  flex: 0 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-3);
+}
+#app:has(#main[data-view="run"]) .topbar > .icon-btn { flex: none; }
+#app:has(#main[data-view="run"]) #rail-toggle:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center;
+}
+#app:has(#main[data-view="run"]) #rail-toggle[aria-expanded="true"] {
+  background: var(--surface-selected); color: var(--accent);
+}
+#app:has(#main[data-view="run"]):not(.side-collapsed) .side-list .session.active {
+  background: var(--surface-selected); color: var(--text-1);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+#app:has(#main[data-view="run"]) .side-list .session .slabel { min-width: 0; }
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] .rail-head {
+  padding: var(--sp-4); gap: var(--sp-3);
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] .rail-title {
+  align-items: center;
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] .rail-kicker {
+  color: var(--text-1); font-size: var(--fs-4); letter-spacing: 0;
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] .rail-close {
+  width: 30px; height: 30px; margin-left: var(--sp-1);
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] #rail-tabs:not([hidden]) {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-1);
+  padding: var(--sp-1); background: var(--inset); border-radius: var(--radius);
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] #rail-tabs button {
+  min-width: 0; min-height: 32px; padding: 4px 2px; border: 0;
+  border-radius: var(--radius); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] #rail-tabs button.active {
+  background: var(--raised); box-shadow: 0 1px 2px var(--line-soft);
+  color: var(--text-1); font-weight: 600;
+}
+#app:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] .rail-body {
+  padding: var(--sp-4); overscroll-behavior: contain;
+}
+#app:has(#main[data-view="run"]) .rail-ov-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#app:has(#main[data-view="run"]) .rail-ov-grid .cell {
+  min-width: 0; padding: var(--sp-2); background: var(--canvas);
+}
+#app:has(#main[data-view="run"]) .rail-ov-grid .v,
+#app:has(#main[data-view="run"]) .rail-ov-file .p,
+#app:has(#main[data-view="run"]) .rail-ov-code {
+  min-width: 0; overflow-wrap: anywhere;
+}
+@media (min-width: 1181px) {
+  #app.rail-open:has(#main[data-view="run"]) .rail[data-rail-mode="trace"] {
+    width: clamp(300px, 25vw, var(--evidence-w));
+    flex: 0 0 clamp(300px, 25vw, var(--evidence-w));
+  }
+}
+@media (max-width: 560px) {
+  #app:has(#main[data-view="run"]) .topbar { padding-inline: var(--sp-2); gap: var(--sp-1); }
+  #app:has(#main[data-view="run"]) .tb-title { max-width: none; }
+  #app:has(#main[data-view="run"]) .rail .tab-count { margin-left: 2px; }
+  #app #main[data-view="run"] { padding-inline: var(--sp-3); }
+  #app .center:has(#main[data-view="run"]) .composer-wrap { padding-inline: var(--sp-3); }
+  #app .center:has(#main[data-view="run"]) .composer-bar { flex-wrap: wrap; }
+}
+
+/* UI-03: shared composer and provider selector. Only presentation, no grants. */
+#app .composer-box .composer-bar { min-width: 0; gap: var(--sp-2); align-items: center; }
+#app .composer-box .composer-bar > .grow { min-width: 0; flex: 1 1 0; }
+#app .composer-box #model-btn {
+  min-width: 0; max-width: min(48%, 320px); flex: 0 1 auto;
+  border: 1px solid var(--line-soft); padding-inline: var(--sp-2);
+}
+#app .composer-box #model-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#app .composer-box #model-btn > svg { flex: none; }
+#app .composer-box #model-btn[aria-expanded="true"] { background: var(--surface-selected); border-color: var(--line); }
+#app .composer-box #model-btn.readonly { color: var(--text-3); border-style: dashed; }
+#app .composer-box #approval-btn { min-width: 0; flex: 0 1 auto; }
+#app .composer-box .send { width: 36px; height: 36px; flex: none; }
+#app .composer-box .send.stop { background: var(--inset); color: var(--text-1); border: 1px solid var(--line-strong); }
+#app .composer-box .send:disabled { opacity: 1; color: var(--text-3); }
+#app.chat-mode .main-inner { padding-inline: clamp(16px, 2.2vw, 32px); max-width: calc(var(--reading-w) + 64px); }
+#app.chat-mode .composer-wrap { padding-inline: clamp(16px, 2.2vw, 32px); }
+#app.chat-mode .chat-msg.user .chat-bubble { max-width: min(85%, 680px); overflow-wrap: anywhere; }
+#app.chat-mode .chat-md { overflow-wrap: anywhere; }
+:is(#chat-model-menu, #work-model-menu) { padding: var(--sp-2); border-radius: var(--radius-card); }
+:is(#chat-model-menu, #work-model-menu) .tpl-item { gap: var(--sp-1); padding: var(--sp-2); }
+:is(#chat-model-menu, #work-model-menu) .tpl-item .t { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-3); line-height: 1.5; }
+:is(#chat-model-menu, #work-model-menu) .tpl-item .t > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+:is(#chat-model-menu, #work-model-menu) .tpl-item .m { order: 3; flex: 1 0 100%; margin-left: 0; font-size: var(--fs-0); overflow-wrap: anywhere; white-space: normal; }
+:is(#chat-model-menu, #work-model-menu) .model-item.active { background: var(--surface-selected); }
+:is(#chat-model-menu, #work-model-menu) .model-item.disabled { opacity: 1; cursor: not-allowed; }
+:is(#chat-model-menu, #work-model-menu) .tpl-item .d {
+  display: block; overflow: visible; -webkit-line-clamp: unset; white-space: normal; overflow-wrap: anywhere;
+  color: var(--text-3); font-size: var(--fs-1); line-height: 1.5;
+}
+:is(#chat-model-menu, #work-model-menu) .tpl-note { display: block; font-size: var(--fs-0); }
+:is(#chat-model-menu, #work-model-menu) .me-opt.active { background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 560px) {
+  #app .composer-box .composer-bar { flex-wrap: wrap; gap: var(--sp-1); }
+  #app .composer-box #approval-label { display: inline; font-size: var(--fs-0); }
+  #app .composer-box #model-btn { max-width: 44%; }
+  #app.chat-mode .main-inner, #app.chat-mode .composer-wrap { padding-inline: var(--sp-3); }
+}
+
+@media (max-height: 460px) {
+  #app.stage-mode .moonshot-stage { min-height: 0; justify-content: flex-start; padding-block: var(--sp-3); }
+  #app.stage-mode .moonshot-title { font-size: var(--fs-5); }
+  #app.stage-mode .moonshot-stage .stage-dock { margin-top: var(--sp-3); }
+  #app.stage-mode .moonshot-kicker { margin-bottom: var(--sp-1); }
+  #app.stage-mode .moonshot-stage .stage-note { margin-top: var(--sp-2); }
+}
+
+/* UI-04: task inspector. Status, verification, budget and evidence are independent. */
+.rail[data-rail-mode="trace"] .rail-ov { gap: var(--sp-3); }
+.rail[data-rail-mode="trace"] .rail-ov-state {
+  align-items: flex-start; background: var(--raised); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-card); padding: var(--sp-3);
+}
+.rail[data-rail-mode="trace"] .rail-ov-dot { margin-top: 6px; }
+.rail[data-rail-mode="trace"] .rail-ov-state > div { min-width: 0; }
+.rail[data-rail-mode="trace"] .rail-ov-state .t { flex-wrap: wrap; overflow-wrap: anywhere; }
+.rail[data-rail-mode="trace"] .rail-ov-code { max-width: 100%; overflow-wrap: anywhere; }
+.rail[data-rail-mode="trace"] .rail-ov-sec { min-width: 0; border-top: 1px solid var(--line-soft); padding-top: var(--sp-2); }
+.rail[data-rail-mode="trace"] .rail-ov-sec .rail-sec-title { padding: 2px 0 var(--sp-2); letter-spacing: 0; font-size: var(--fs-2); }
+.rail[data-rail-mode="trace"] .rail-ov-grid { gap: var(--sp-2); padding: 0; }
+.rail[data-rail-mode="trace"] .rail-ov-grid .cell { min-width: 0; }
+.rail[data-rail-mode="trace"] .rail-ov-grid .v { font-size: var(--fs-2); font-weight: 600; overflow-wrap: anywhere; }
+.rail-budget-limit, .rail-proof-note { color: var(--text-3); font-size: var(--fs-1); line-height: 1.55; overflow-wrap: anywhere; }
+.rail-budget-progress { display: block; width: 100%; height: 4px; margin-top: 5px; accent-color: var(--accent); }
+.rail-budget-cell.over { border-color: var(--bad); }
+.rail-budget-over { color: var(--bad); font-size: var(--fs-1); }
+.rail-proof { display: grid; gap: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.rail-proof-title { font-size: var(--fs-2); font-weight: 600; }
+.rail-proof.ok .rail-proof-title { color: var(--ok); }
+.rail-proof.bad .rail-proof-title { color: var(--bad); }
+.rail-proof.warn .rail-proof-title { color: var(--warn); }
+.rail[data-rail-mode="trace"] .rail-filters { gap: var(--sp-2); padding: 0 0 var(--sp-2); }
+.rail[data-rail-mode="trace"] .rail-filters .rf { padding: 5px 9px; border-radius: var(--radius); border: 1px solid var(--line-soft); }
+.rail[data-rail-mode="trace"] .rail-filters .rf.active { background: var(--surface-selected); color: var(--text-1); }
+.rail[data-rail-mode="trace"] .ev-item { padding-inline: var(--sp-1); }
+.rail[data-rail-mode="trace"] .ev-line, .rail[data-rail-mode="trace"] .tr-head { flex-wrap: wrap; gap: var(--sp-1); }
+.rail[data-rail-mode="trace"] .ev-phrase, .rail[data-rail-mode="trace"] .tr-name { min-width: 0; overflow-wrap: anywhere; }
+.rail[data-rail-mode="trace"] .seal-hash { background: none; border: none; padding: 0; text-align: left; font: inherit; overflow-wrap: anywhere; min-width: 0; }
+.rail[data-rail-mode="trace"] .seal-head { flex-wrap: wrap; }
+.rail[data-rail-mode="trace"] .seal .rail-proof-note { margin-top: var(--sp-2); }
+.rail[data-rail-mode="trace"] button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+/* UI-06: shared identity and final readability. FixAccept remains the audit domain. */
+.shell-brand-name { font: 650 var(--fs-3)/1 var(--font-ui); color: var(--text-1); letter-spacing: -.035em; white-space: nowrap; }
+#app.side-collapsed .shell-brand-name { display: none; }
+#app .side-head { gap: var(--sp-2); }
+#app .side-head .side-flavor { flex: none; }
+#app .page-title { font-size: var(--fs-6); line-height: 1.25; letter-spacing: -.025em; }
+#app .page-meta { font-size: var(--fs-2); line-height: 1.65; max-width: 68ch; }
+#app .stage-suggestion { min-height: var(--control-h); font-size: var(--fs-1); }
+#app .moonshot-stage .stage-note { line-height: 1.65; }
+#app :is(.gov-wb-button,.gov-filter,.rail-close,.model-item,.stage-suggestion) { touch-action: manipulation; }
+#app :is(.gov-wb-button,.gov-filter,.rail-close,.stage-suggestion):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+#app .statusline { gap: var(--sp-2); min-width: 0; }
+#app .statusline > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) {
+ #app .page-title { font-size: var(--fs-5); }
+ #app .stage-suggestions { scrollbar-width: thin; }
+ #app .stage-suggestion { min-height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+ #app .moonshot-title-line { clip-path: none; animation: none !important; }
+ #app .moonshot-cursor { animation: none !important; }
+}
+
+/* 对话模型选择器沿用控制台主题，强度档位在卡片内展开。 */
+#chat-model-menu {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-1);
+}
+
+.chat-model-card {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.chat-model-list {
+  display: grid;
+  gap: var(--sp-1);
+  max-height: min(260px, 42vh);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.chat-model-option, .chat-model-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.chat-model-option:hover:not(:disabled), .chat-model-action:hover {
+  background: var(--surface-hover);
+}
+.chat-model-option[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.chat-model-option:disabled { cursor: not-allowed; color: var(--text-3); }
+
+.chat-model-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.chat-model-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.chat-model-desc {
+  color: var(--text-3);
+  font-size: var(--fs-1);
+  overflow-wrap: anywhere;
+}
+.chat-model-current {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+
+.chat-model-effort {
+  display: grid;
+  border-top: 1px solid var(--line-soft);
+  padding-top: var(--sp-1);
+}
+.chat-effort-value, .chat-model-settings { color: var(--text-3); font-size: var(--fs-1); }
+.chat-model-chevron { display: inline-block; margin-left: var(--sp-1); }
+.chat-model-action[aria-expanded="true"] .chat-model-chevron { transform: rotate(180deg); }
+.chat-effort-options:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+.chat-effort-option {
+  min-height: 32px;
+  padding: var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+}
+.chat-effort-option:hover { background: var(--surface-hover); }
+.chat-effort-option[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+.chat-model-card button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }

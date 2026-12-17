@@ -4,9 +4,11 @@
 /* Deterministic motion-frame probe.
  *
  * Usage: node motion_frames.js <index.html> <out-dir> <times-json>
- * Pauses every CSS animation, seeks to each requested millisecond, screenshots
- * the SVG, and reports part geometry. No model call and no network access.
- * Run with NODE_PATH pointing at viewer/node_modules. */
+ * For declarative CSS/SVG animations: pauses every CSS animation, seeks to
+ * each requested millisecond, screenshots the scene, and reports part
+ * geometry. For Canvas/rAF animations: samples rendered canvas frames over
+ * wall-clock time and reports canvas non-blank/motion facts. No model call and
+ * no network access. Run with NODE_PATH pointing at viewer/node_modules. */
 
 import { chromium } from "playwright";
 import crypto from "node:crypto";
@@ -23,19 +25,57 @@ fs.mkdirSync(outDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   const frames = [];
   const geometry = [];
+  const pageErrors = [];
   try {
+    const htmlBytes = fs.readFileSync(htmlPath);
+    const htmlSha256 = crypto.createHash("sha256").update(htmlBytes).digest("hex");
     const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+    page.on("pageerror", error => {
+      pageErrors.push(String(error && error.message || error).slice(0, 300));
+    });
+    await page.addInitScript(() => {
+      window.__fcodeProbe = { raf: 0 };
+      const original = window.requestAnimationFrame;
+      if (typeof original === "function") {
+        window.requestAnimationFrame = function (callback) {
+          window.__fcodeProbe.raf += 1;
+          return original.call(window, callback);
+        };
+      }
+    });
     await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "load" });
     await page.waitForTimeout(200);
-    const scene = await page.locator("#scene").boundingBox();
-    for (const time of times) {
-      await page.evaluate(ms => {
-        for (const animation of document.getAnimations()) {
-          animation.pause();
-          animation.currentTime = ms;
-        }
-      }, Number(time));
-      await page.waitForTimeout(60);
+    const scene = await page.evaluate(() => {
+      const element = document.querySelector("#scene")
+        || document.querySelector("canvas")
+        || document.querySelector("svg");
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      if (!(rect.width > 0) || !(rect.height > 0)) return null;
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    });
+    const state = await page.evaluate(() => ({
+      canvas_count: document.querySelectorAll("canvas").length,
+      raf_calls: window.__fcodeProbe ? Number(window.__fcodeProbe.raf || 0) : 0,
+      css_animations: document.getAnimations ? document.getAnimations().length : 0,
+    }));
+    const implementation = state.canvas_count > 0 ? "canvas" : "declarative";
+    const sampleTimes = times.map(Number);
+    let lastTime = 0;
+    for (const time of sampleTimes) {
+      if (implementation === "canvas") {
+        const delta = Math.max(0, time - lastTime);
+        if (delta > 0) await page.waitForTimeout(delta);
+        lastTime = time;
+      } else {
+        await page.evaluate(ms => {
+          for (const animation of document.getAnimations()) {
+            animation.pause();
+            animation.currentTime = ms;
+          }
+        }, time);
+        await page.waitForTimeout(60);
+      }
       const name = `frame-${String(Number(time)).padStart(4, "0")}.png`;
       const target = path.join(outDir, name);
       await page.screenshot({ path: target, clip: scene || undefined });
@@ -47,7 +87,7 @@ fs.mkdirSync(outDir, { recursive: true });
         width: scene ? Math.round(scene.width) : 0,
         height: scene ? Math.round(scene.height) : 0,
       });
-      geometry.push(await page.evaluate(ms => {
+      const sample = await page.evaluate(ms => {
         const box = selector => {
           const element = document.querySelector(selector);
           if (!element) return null;
@@ -169,6 +209,44 @@ fs.mkdirSync(outDir, { recursive: true });
               Math.max(0, right - left) * Math.max(0, bottom - top));
           }
         }
+        const canvases = [...document.querySelectorAll("canvas")];
+        const signatureParts = [];
+        const canvasSamples = canvases.map(canvas => {
+          let distinct = 0;
+          let nonblank = false;
+          try {
+            const ctx = canvas.getContext("2d");
+            const width = Number(canvas.width || 0);
+            const height = Number(canvas.height || 0);
+            if (ctx && width > 0 && height > 0) {
+              const stepX = Math.max(1, Math.floor(width / 32));
+              const stepY = Math.max(1, Math.floor(height / 32));
+              const colors = new Set();
+              const values = [];
+              for (let y = 0; y < height; y += stepY) {
+                for (let x = 0; x < width; x += stepX) {
+                  const pixel = ctx.getImageData(x, y, 1, 1).data;
+                  const key = `${pixel[0]},${pixel[1]},${pixel[2]},${pixel[3]}`;
+                  if (colors.size < 256) colors.add(key);
+                  values.push(key);
+                }
+              }
+              distinct = colors.size;
+              nonblank = distinct > 1;
+              signatureParts.push(values.join(";"));
+            }
+          } catch (_error) {
+            // A tainted or unreadable canvas is reported as unmeasured.
+          }
+          const rect = canvas.getBoundingClientRect();
+          return {
+            width: Number(canvas.width || 0),
+            height: Number(canvas.height || 0),
+            box: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+            distinct_colors: distinct,
+            nonblank,
+          };
+        });
         return {
           time_ms: Number(ms),
           feet: feet.length,
@@ -191,11 +269,25 @@ fs.mkdirSync(outDir, { recursive: true });
           leg_leg_overlap_px2: Math.round(legLegOverlap),
           pelican: box(".pelican"),
           bicycle: box(".bicycle"),
+          canvas: { count: canvases.length, samples: canvasSamples },
+          canvas_signature_raw: signatureParts.join("|"),
         };
-      }, Number(time)));
+      }, time);
+      const signatureRaw = String(sample.canvas_signature_raw || "");
+      delete sample.canvas_signature_raw;
+      sample.canvas_signature = signatureRaw
+        ? crypto.createHash("sha256").update(signatureRaw).digest("hex")
+        : "";
+      geometry.push(sample);
     }
     process.stdout.write(JSON.stringify({
       ok: true,
+      implementation,
+      html_sha256: htmlSha256,
+      canvas_count: state.canvas_count,
+      raf_calls: state.raf_calls,
+      css_animations: state.css_animations,
+      page_errors: pageErrors,
       frames,
       geometry,
       contact: "",

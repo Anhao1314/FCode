@@ -249,7 +249,9 @@ class DeclarationTests(unittest.TestCase):
             {"command": "/bin/sh"},                      # a path, not a bare name
             {"command": "python3", "args": [1]},         # args must be strings
             {"command": "python3", "expectExitCode": "0"},
-            {"command": "python3", "timeoutSeconds": 600},
+            # 900 秒是上限（与命令策略同一个数）；超过它才是非法。
+            {"command": "python3", "timeoutSeconds": 901},
+            {"command": "python3", "timeoutSeconds": 0},
             {"command": "python3", "surprise": 1},
             {"args": ["x"]},                             # no command
             5, "text",
@@ -953,13 +955,44 @@ class EvidenceLabelTests(unittest.TestCase):
             (step("ls_workspace", {}), [add("m_list", "ls_workspace")]),
             (step("write_file", {"path": "SUMMARY.md", "content": "# x\n"}),
              [], [{"claim": "c", "tool": "read_file", "path": "p", "sha256": "not-a-digest"}]),
+            # The retry is still malformed: bounded retry must not loop forever
+            # or let an invalid citation become a silent success.
+            (step("write_file", {"path": "SUMMARY.md", "content": "# x\n"}),
+             [], [{"claim": "c", "tool": "read_file", "path": "p", "sha256": "still-bad"}]),
         ]
         provider, harness, recorder, final = stack.run(rounds, max_rounds=6)
         self.assertEqual(final.status, "failed")
         self.assertEqual(final.failure["code"], "EVIDENCE_INVALID")
         events = stack.events(harness, final)
+        self.assertIn("proposal_retry", [e["type"] for e in events])
         self.assertIn("model_invalid", [e["type"] for e in events])
         self.assertNotIn("task_succeeded", [e["type"] for e in events])
+        stack.close()
+
+    def test_malformed_evidence_gets_one_bounded_retry_then_continues(self) -> None:
+        """An optional malformed citation must not kill an otherwise valid action."""
+        stack = Stack(self._tmp.name, spec_with(None))
+        rounds = [
+            (step("ls_workspace", {}), [add("m_list", "ls_workspace"),
+                                        add("m_read", "read_file", {"path": "stats.py"})]),
+            (step("read_file", {"path": "stats.py"}), []),
+            (step("write_file", {"path": "SUMMARY.md", "content": "# x\n"}),
+             [], [{"claim": "c", "tool": "read_file", "path": "p", "sha256": "not-a-digest"}]),
+            (step("write_file", {"path": "SUMMARY.md", "content": "# x\n"}), []),
+        ]
+        provider, harness, recorder, final = stack.run(rounds, max_rounds=6)
+        self.assertEqual(final.status, "succeeded", final.failure)
+        events = stack.events(harness, final)
+        retry = next(e for e in events if e["type"] == "proposal_retry")
+        self.assertEqual(retry["payload"]["detail"]["cause"], "EVIDENCE_INVALID")
+        self.assertNotIn("evidence", final.result or {})
+        retried_context = next(
+            c for c in provider.contexts if isinstance(c.get("retry_feedback"), dict)
+        )
+        feedback = retried_context["retry_feedback"]
+        self.assertEqual(feedback["code"], "EVIDENCE_INVALID")
+        self.assertIn("Omit `evidence`", feedback["instruction"])
+        self.assertIn("64-character", feedback["instruction"])
         stack.close()
 
 

@@ -44,14 +44,15 @@ test("Bot 状态文案与语气", () => {
   assert.equal(botStatusClass("idle"), "idle");
 });
 
-test("团队摘要:角色数、执行中、待批准、运行数与 Phase C 标注", () => {
+test("团队摘要:六项指标与端点说明", () => {
   const html = govBotSummaryHtml(bots);
-  assert.match(html, /<b>3<\/b> 个常驻角色/);
-  assert.match(html, /<b>1<\/b> 执行中/);
-  assert.match(html, /<b>6<\/b> 次运行/);
-  assert.match(html, /<b>0<\/b> 个排程/);
-  assert.match(html, /Phase C/);
-  assert.match(html, /确定性管线/);
+  assert.match(html, /<span>常驻角色<\/span><b>3<\/b>/);
+  assert.match(html, /<span>执行中<\/span><b>1<\/b>/);
+  assert.match(html, /<span>排队<\/span><b>0<\/b>/);
+  assert.match(html, /<span>待批准记录<\/span><b>0<\/b>/);
+  assert.match(html, /<span>累计运行<\/span><b>6<\/b>/);
+  assert.match(html, /<span>排程<\/span><b>0<\/b>/);
+  assert.match(html, /常驻角色不代表实时在线端点/);
 });
 
 test("Bot 卡片:头像、职责、运行态、最近目标与派活入口", () => {
@@ -93,12 +94,12 @@ test("子代理角色符号:三种职责、状态与身份转义", () => {
   assert.match(escaped, /&lt;img&gt;/);
 });
 
-test("治理首页角色编组:FixAccept 主伙伴与三种子代理都不伪造运行态", () => {
+test("治理首页角色编组:FCode 主伙伴与三种子代理都不伪造运行态", () => {
   const html = govHomeCrewHtml();
   const crew = html.slice(html.indexOf('<div class="gov-home-crew"'));
   assert.match(html, /class="gov-home-companion"/);
   assert.match(html, /ai-avatar-mascot/);
-  assert.match(html, /class="gov-home-companion-label">FIXACCEPT/);
+  assert.match(html, /class="gov-home-companion-label">FCODE/);
   assert.equal((crew.match(/class="gov-home-agent"/g) || []).length, 3);
   assert.equal((crew.match(/data-ai-state="idle"/g) || []).length, 3);
   for (const role of ["auditor", "verifier", "analyst"]) {
@@ -133,7 +134,7 @@ test("派活表单:角色选项、审计员默认目标提示、复核员可留�
   assert.match(analyst, /审计 id（留空 = 最新一次）/);
 });
 
-test("运行消息:审计员完成态带发现数、工作台与审计台出口", () => {
+test("运行消息:审计员完成态带发现数与审计台出口", () => {
   const run = {
     run_id: "r2", bot_id: "auditor", target: "/repo/fixtures/demo-target",
     status: "done", audit_id: "demo-2026", findings: 2, evidence: 2,
@@ -141,10 +142,9 @@ test("运行消息:审计员完成态带发现数、工作台与审计台出口"
   };
   const html = govBotRunHtml(bots[0], run);
   assert.match(html, /@审计员 扫描 demo-target/);
-  assert.match(html, /2 发现/);
-  assert.match(html, /2 证据记录/);
+  assert.match(html, /2<\/b> 登记发现/);
+  assert.match(html, /2<\/b> 证据记录/);
   assert.match(html, /data-gov-hist="demo-2026"/);
-  assert.match(html, /data-gov-open-bundle="demo-2026"/);
   assert.match(html, /09:30/);
 });
 
@@ -319,7 +319,7 @@ test("分析员:只读优先级，不显示教一次与 AI 解读", () => {
   assert.match(html, /@分析员 分析 demo-2026/);
   assert.match(html, /1 条优先级/);
   assert.match(html, /只提议，不裁决/);
-  assert.match(html, /data-gov-open-bundle="demo-2026"/);
+  assert.match(html, /data-gov-hist="demo-2026"/);
   assert.doesNotMatch(html, /data-gov-skill-run/, "分析员不产生技能");
   assert.doesNotMatch(html, /data-gov-explain/, "分析员不再套一层模型解读");
 });

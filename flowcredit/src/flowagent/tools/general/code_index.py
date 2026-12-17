@@ -294,7 +294,9 @@ class WorkspaceIndex:
                 "path": path,
                 "start_line": start_line,
                 "end_line": start_line + max(0, snippet.count("\n")),
-                "score": round(score, 4),
+                # BM25 is a ranking signal only. Floats cannot enter the hash
+                # chain, so publish integer basis points (1 bp = 0.01%).
+                "score_bp": int(round(score * 10_000)),
                 "snippet": snippet,
             })
         return {

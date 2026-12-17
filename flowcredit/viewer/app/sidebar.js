@@ -4,7 +4,7 @@
 
    范围：
    - 段落折叠（fa.sections）
-   - 区切换器与治理导航点亮（治理台/团队/工作台/审计台）
+   - 区切换器与治理导航点亮（治理台/团队/审计台）
    - 置顶段（对话）、首次使用卡（当前收敛为空壳）
    - 三类外壳接线：拖拽调宽 / 滚动遮罩淡入 / 长标题跑马灯
 
@@ -12,7 +12,7 @@
    运行历史、项目过滤状态耦合，仍留在 app.js，由 renderNav 通过 deps 编排。
    置顶（fa.pins）状态留在 app.js：聊天行渲染（chat-ui）也要读它。 */
 
-import { pinnedSectionHtml, projectSectionHtml, govHistorySectionHtml, runSectionHtml, zoneOf, zoneSwitchHtml } from "../core/side-nav.js";
+import { pinnedSectionHtml, projectSectionHtml, govHistorySectionHtml, runSectionHtml, zoneOf, zoneSwitchHtml } from "../core/side-nav.js?v=2";
 import { govSurfaceSwitchHtml } from "../core/gov-workbench.js";
 import { esc, num } from "../core/format.js";
 
@@ -43,7 +43,7 @@ export function createSidebar(deps) {
     document.body.dataset.zone = zonePainted;
     const flavor = document.getElementById("side-flavor");
     if (flavor) flavor.textContent = zonePainted === "gov" ? "GOV" : "WORK";
-    // 治理台四面（治理台/团队/工作台/审计台）切换收进侧栏：进 gov 区就点亮当前面。
+    // 治理台三面（治理台/团队/审计台）切换收进侧栏：进 gov 区就点亮当前面。
     if (zonePainted === "gov") paintGovSurfaceNav();
     // 插件市场是功能页不是区：按钮自己点亮，不改变 Work/Governance 分区。
     const marketButton = document.querySelector(".side-market");
@@ -111,16 +111,18 @@ export function createSidebar(deps) {
     paintZoneSwitch();
   }
 
-  /* 治理台三面切换（团队/工作台/审计台）：从主区头部收进侧栏。
-     data-gov-mode 由全局委托处理，data-open=audit 走 renderMode；
-     active 跟随当前视图（审计台是独立视图，不是 govSurface）。 */
+  /* 治理台三面切换（治理台/团队/进化）：从主区头部收进侧栏。
+     data-gov-mode 由全局委托处理；审计台是独立 view（#/audit 深链），
+     不在这个切换器里，进入时保持进入前的治理面高亮。 */
   function paintGovSurfaceNav() {
     const host = document.getElementById("gov-surface-nav");
     if (!host) return;
-    const view = document.getElementById("main")?.dataset.view || "";
     const surface = d.getGovSurface?.() || "dialog";
-    // Bot 详情属于团队面，保持团队行点亮；审计台是独立 view。
-    const active = view === "audit" ? "audit" : (surface === "bot" ? "team" : surface);
+    // Bot 详情属于团队面，保持团队行点亮。
+    // 审计台迁出侧栏后这里只剩 dialog/team/evolution 三个面：审计台不是这个
+    // 切换器的一项，传 "audit" 会让三个按钮全部落选（aria-selected 全 false，
+    // 侧栏无高亮）。审计台是独立 view，保持进入前的治理面即可。
+    const active = surface === "bot" ? "team" : surface;
     host.innerHTML = govSurfaceSwitchHtml(active);
     d.hydrateDoodles?.(host);
   }
@@ -153,6 +155,10 @@ export function createSidebar(deps) {
     if (frame) d.hydrateDoodles(frame);
     // 内容换了但没滚动时，滚动遮罩的显隐也要跟上（否则停在上一轮的判断上）
     paintScrollMasks();
+    // 段标题模板写死 aria-expanded="true"，重建后必须重新投影折叠态，
+    // 否则 body[data-hide] 与 aria 会停在上一轮（首次进 Work 区时 data-hide
+    // 干脆没被写过——运行记录默认收起的投影就丢了）。
+    paintSections();
   }
 
   /* --------------------------------------------------------------- 置顶 */
@@ -234,12 +240,24 @@ export function createSidebar(deps) {
   /* --------------------------------------------------------------- 段落折叠 */
 
   const SECTIONS_KEY = "fa.sections";
+  /* 聊天历史只留对话：运行记录默认收起。
+     旧版「任务」段的折叠是死规则（desktop.css 认领的 #run-nav 当时并不存在），
+     所以历史 fa.sections 从未真正表达过这一段的偏好——只有用户本轮显式切换过
+     （写入 fa.sections.tasksTouched）之后才尊重存储值，否则一律默认收起。 */
+  const SECTIONS_TASKS_TOUCHED_KEY = "fa.sections.tasksTouched";
 
   function hiddenSections() {
+    let hidden = [];
     try {
-      const raw = JSON.parse(localStorage.getItem(SECTIONS_KEY) || "[]");
-      return Array.isArray(raw) ? raw : [];
-    } catch { return []; }
+      const raw = localStorage.getItem(SECTIONS_KEY);
+      const parsed = raw === null ? [] : JSON.parse(raw);
+      if (Array.isArray(parsed)) hidden = parsed;
+    } catch { hidden = []; }
+    if (hidden.includes("tasks")) return hidden;
+    try {
+      if (localStorage.getItem(SECTIONS_TASKS_TOUCHED_KEY)) return hidden;
+    } catch { /* 读不到就按默认收起 */ }
+    return hidden.concat("tasks");
   }
 
   function paintSections() {
@@ -254,7 +272,10 @@ export function createSidebar(deps) {
     const key = button.dataset.sectionToggle;
     const hidden = hiddenSections();
     const next = hidden.includes(key) ? hidden.filter(item => item !== key) : hidden.concat(key);
-    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify(next)); } catch { /* quota */ }
+    try {
+      localStorage.setItem(SECTIONS_KEY, JSON.stringify(next));
+      if (key === "tasks") localStorage.setItem(SECTIONS_TASKS_TOUCHED_KEY, "1");
+    } catch { /* quota */ }
     paintSections();
   }
 
@@ -459,20 +480,18 @@ export function createSidebar(deps) {
     if (projects.length) runs = runs.filter(run => !run.projectId);
     // 置顶的运行由「置顶」分组渲染，主列表不再重复
     runs = runs.filter(run => !run.pinned);
-    const title = "任务";
+    // 段名从「任务」改成「运行记录」：它不是聊天历史的一节，而是与聊天
+    // 分开、收在侧栏底部的一组运行（见 index.html .side-runs）。
+    const title = "运行记录";
 
+    let rows = "";
     if (!runs.length) {
-      const emptyHtml = query
-        ? `<div class="section-empty side-empty-search">没有匹配的任务</div>`
-        : `<div class="section-empty">${projects.length ? "没有未归属的运行" : "任务会出现在这里"}</div>`;
-      chatTasks.innerHTML = runSectionHtml(title, 0) + emptyHtml;
-      return;
-    }
-
-    let html = runSectionHtml(title, runs.length);
-    if (query) {
-      html += `<div class="side-head-label">${runs.length} 条结果</div>`;
-      html += runs.map(runRowHtml).join("");
+      rows = query
+        ? `<div class="section-empty side-empty-search">没有匹配的运行</div>`
+        : `<div class="section-empty">${projects.length ? "没有未归属的运行" : "运行会出现在这里"}</div>`;
+    } else if (query) {
+      rows = `<div class="side-head-label">${runs.length} 条结果</div>`;
+      rows += runs.map(runRowHtml).join("");
     } else {
       const groups = [
         { label: "今天", items: [] },
@@ -482,17 +501,21 @@ export function createSidebar(deps) {
       for (const run of runs) groups[runGroupOf(run.created)].items.push(run);
       for (const group of groups) {
         if (!group.items.length) continue;
-        html += `<div class="side-head-label"><span>${group.label}</span></div>`;
+        rows += `<div class="side-head-label"><span>${group.label}</span></div>`;
         const visible = group.label === "更早" && !olderOpen ? group.items.slice(0, 5) : group.items;
-        html += visible.map(runRowHtml).join("");
+        rows += visible.map(runRowHtml).join("");
         if (group.label === "更早" && group.items.length > 5) {
-          html += olderOpen
+          rows += olderOpen
             ? `<button class="side-more" data-collapse-older>收起</button>`
             : `<button class="side-more" data-more-older>显示全部 ${group.items.length} 条</button>`;
         }
       }
     }
-    chatTasks.innerHTML = html;
+    // 段标题留在折叠区外面，行区包在 .run-rows 里（折叠由 desktop.css 的
+    // body[data-hide~="tasks"] 接管；不用 .side-block-inner 是因为它给子节点
+    // 加 overflow:hidden，会裁掉行内「更多」浮层）。
+    chatTasks.innerHTML = runSectionHtml(title, runs.length)
+      + `<div class="run-rows"><nav class="nav" id="run-nav">${rows}</nav></div>`;
   }
 
   /* ================================================================= 外壳接线

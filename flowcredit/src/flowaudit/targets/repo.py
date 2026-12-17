@@ -10,27 +10,26 @@ a conclusion.
 from __future__ import annotations
 
 import hashlib
-import shutil
 import tempfile
 from pathlib import Path
 
-#: Never copied into a replay substrate. Heavy, hostile or irrelevant
-#: material is excluded at copy time, not filtered later.
-COPY_IGNORE = shutil.ignore_patterns(
-    ".git", ".github", "node_modules", ".venv", "__pycache__",
-    "work", "runs", "*.sqlite", "*.sqlite-wal", "*.sqlite-shm",
-    "chat-config.json*", ".fcode-artifacts",
-)
-
+from ..acceptance.copy import safe_copy_target
 
 def copy_target(target_root: Path, workdir: Path) -> Path:
-    """Copy the target tree into ``workdir`` and return the copy root."""
+    """Copy the target tree with bounded, symlink-aware semantics.
+
+    The audit substrate is isolated by content, not by an OS sandbox. External
+    symlinks are skipped rather than followed; a tree over the cap fails before
+    copying. The filter (heavy/hostile/credential paths) lives in
+    :func:`safe_copy_target`.
+    """
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     copy_root = workdir / "target"
-    if copy_root.exists():
-        shutil.rmtree(copy_root)
-    shutil.copytree(Path(target_root), copy_root, ignore=COPY_IGNORE)
+    safe_copy_target(
+        Path(target_root), copy_root,
+        max_files=20_000, max_bytes=500 * 1024 * 1024,
+    )
     return copy_root
 
 

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  AVATAR_CANVAS, AVATAR_INK, AVATAR_STYLE, aiAvatarHtml, avatarStateFor,
+  AVATAR_CANVAS, AVATAR_INK, AVATAR_PALETTE, AVATAR_STYLE, aiAvatarHtml, avatarStateFor,
   userAvatarHtml,
 } from "../core/ai-avatar.js";
 
@@ -24,23 +24,54 @@ test("锚定的运行决定状态：只有 succeeded 才算完成", () => {
   assert.equal(avatarStateFor({ status: "done", text: "hi" }), "idle");
 });
 
-test("官方像素机器人比例：暖橙机体、两只竖眼、短四肢与 FixAccept 识别件", () => {
+test("Kimi 同款球形：正圆机体、柔和渐变、两只竖眼，没有四肢与嘴", () => {
   const html = aiAvatarHtml("idle", 64);
   assert.match(html, /class="ai-avatar ai-avatar--idle ai-avatar-mascot"/);
   assert.match(html, /--ai-avatar-size:64px/);
   assert.match(html, /viewBox="0 0 64 64"/);
-  assert.match(html, /shape-rendering="crispEdges"/);
   assert.match(html, /data-ai-state="idle"/);
   assert.match(html, /data-live="1"/);
   assert.equal((html.match(/class="ai-eye"/g) || []).length, 2);
-  assert.match(html, /class="ai-avatar-body"/);
-  assert.match(html, /class="ai-avatar-antenna"/);
-  assert.match(html, /class="ai-avatar-tail"/);
-  assert.match(html, /class="ai-avatar-mouth"/);
-  assert.equal((html.match(/ai-avatar-arm ai-avatar-arm--/g) || []).length, 2);
-  assert.equal((html.match(/ai-avatar-leg ai-avatar-leg--/g) || []).length, 2);
-  assert.match(html, /fill="#2FA371"/);
+  assert.match(html, /<circle class="ai-avatar-body" cx="32" cy="32" r="29"/);
+  assert.match(html, /<radialGradient/);
+  assert.match(html, /class="ai-avatar-rim"/);
+  assert.doesNotMatch(html, /ai-avatar-antenna|ai-avatar-tail|ai-avatar-arm|ai-avatar-leg|ai-avatar-mouth/);
+  assert.doesNotMatch(html, /shape-rendering="crispEdges"/);
   assert.doesNotMatch(html, /ellipse/);
+});
+
+test("每个实例自带同一份渐变定义：删掉任一头像都不会让其余头像掉色", () => {
+  const htmls = [aiAvatarHtml("idle", 28), aiAvatarHtml("thinking", 28), aiAvatarHtml("ok", 28)];
+  const ids = htmls.map(html => html.match(/<radialGradient id="([^"]+)"/)[1]);
+  assert.equal(new Set(ids).size, 1, "渐变 id 固定，相同状态必须渲染出相同 HTML");
+  for (const html of htmls) {
+    const id = html.match(/<radialGradient id="([^"]+)"/)[1];
+    assert.ok(html.includes(`fill="url(#${id})"`), "球体填充指向自己的渐变");
+    assert.ok(html.includes("</radialGradient></defs>"), "定义随实例一起输出");
+  }
+});
+
+test("相同状态重复渲染必须逐字节一致（线程增量 diff 依赖这一点）", () => {
+  assert.equal(aiAvatarHtml("ok", 32), aiAvatarHtml("ok", 32));
+  assert.equal(aiAvatarHtml("thinking", 28), aiAvatarHtml("thinking", 28));
+});
+
+test("调色只有一处真相：模板里不再有散落的旧品牌绿字面量", () => {
+  for (const state of Object.keys(AVATAR_STYLE)) {
+    const html = aiAvatarHtml(state, 28);
+    assert.doesNotMatch(html, /#2FA371|#1F7A54|#27875D|#5FC493|#1F2A24/i, `${state} 不含旧绿`);
+    for (const value of Object.values(AVATAR_PALETTE)) {
+      assert.ok(
+        html.includes(`fill="${value}"`) || html.includes(`stop-color="${value}"`),
+        `${state} 使用调色 ${value}`,
+      );
+    }
+    // 模板里不允许出现调色板之外的十六进制颜色，渐变也必须走常量
+    const allowed = new Set(Object.values(AVATAR_PALETTE).map(v => v.toUpperCase()));
+    for (const hex of new Set((html.match(/#[0-9A-Fa-f]{6}\b/g) || []).map(h => h.toUpperCase()))) {
+      assert.ok(allowed.has(hex), `${state} 出现调色板外颜色 ${hex}`);
+    }
+  }
 });
 
 test("三层动效容器分离：指针跟随、生成扫视、眨眼各自一层", () => {
@@ -50,14 +81,14 @@ test("三层动效容器分离：指针跟随、生成扫视、眨眼各自一�
   assert.match(html, /class="ai-avatar-eyes"/);
   assert.match(html, /--ai-avatar-size:28px/);
   assert.match(html, /width="28" height="28"/);
-  assert.match(html, /role="img" aria-label="FixAccept"/);
+  assert.match(html, /role="img" aria-label="FCode"/);
 });
 
 test("生成中多一层扫视与呼吸环，其它状态没有", () => {
   const thinking = aiAvatarHtml("thinking", 28);
   assert.match(thinking, /is-thinking/);
   assert.match(thinking, /ai-avatar-ring/);
-  assert.match(thinking, /aria-label="FixAccept · 正在生成"/);
+  assert.match(thinking, /aria-label="FCode · 正在生成"/);
   assert.equal(aiAvatarHtml("ok", 28).includes("ai-avatar-ring"), false);
   assert.equal(aiAvatarHtml("bad", 28).includes("ai-avatar-ring"), false);
 });

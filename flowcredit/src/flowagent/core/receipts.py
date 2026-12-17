@@ -27,19 +27,19 @@ __all__ = ["ReceiptStore", "RECEIPT_VERSION"]
 
 RECEIPT_VERSION = "flowagent.model-receipt/v1"
 
-_SCHEMA = """
+_SCHEMA = ("""
 CREATE TABLE IF NOT EXISTS receipt (
     ref       TEXT PRIMARY KEY,
     payload   TEXT NOT NULL,
     signature TEXT NOT NULL,
     at        TEXT NOT NULL
 );
-
+""", """
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-"""
+""")
 
 
 class ReceiptStore:
@@ -47,10 +47,10 @@ class ReceiptStore:
 
     def __init__(self, store: TaskStore) -> None:
         self._store = store
-        # executescript commits implicitly, so it must not run inside an explicit
-        # BEGIN/COMMIT block; doing so leaves the connection with no transaction
-        # to roll back and breaks the next error path.
-        store._conn.executescript(_SCHEMA)
+        # executescript would implicitly commit a caller's pending writes.
+        with store.transaction():
+            for statement in _SCHEMA:
+                store._conn.execute(statement)
 
     # ------------------------------------------------------------------- keys
 
@@ -107,7 +107,7 @@ class ReceiptStore:
         """
         if not isinstance(ref, str) or not ref:
             raise AgentError("MODEL_RECEIPT_REQUIRED", "reconciliation needs a receipt reference")
-        row = self._store._conn.execute("SELECT payload, signature FROM receipt WHERE ref=?", (ref,)).fetchone()
+        row = self._store._fetch_one("SELECT payload, signature FROM receipt WHERE ref=?", (ref,))
         if row is None:
             raise AgentError("MODEL_RECEIPT_REQUIRED", f"no receipt stored for {ref[:12]}…")
         payload = json.loads(row["payload"])
@@ -130,9 +130,9 @@ class ReceiptStore:
         one bad receipt must not block the operator from recovering a run.
         Returns ``""`` when there is no verified match.
         """
-        rows = self._store._conn.execute(
+        rows = self._store._fetch_all(
             "SELECT ref FROM receipt ORDER BY at ASC, ref ASC"
-        ).fetchall()
+        )
         for row in rows:
             ref = row["ref"]
             try:
@@ -146,4 +146,4 @@ class ReceiptStore:
         return ""
 
     def count(self) -> int:
-        return int(self._store._conn.execute("SELECT COUNT(*) AS n FROM receipt").fetchone()["n"])
+        return int(self._store._fetch_one("SELECT COUNT(*) AS n FROM receipt")["n"])

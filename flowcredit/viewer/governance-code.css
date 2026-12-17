@@ -1,0 +1,267 @@
+/* Kimi Code-inspired desktop workbench, scoped exclusively to Governance.
+   FCode brand assets and native interaction contracts stay intact. */
+body[data-zone="gov"] { color:var(--text-1); background:var(--canvas); }
+body[data-zone="gov"] :is(.workspace,.center,.main,.topbar) { background:var(--canvas); }
+body[data-zone="gov"] :is(.sidebar,.sidebar-frame) { background:var(--panel); }
+body[data-zone="gov"] .topbar { border-bottom:1px solid var(--line-soft); }
+body[data-zone="gov"] .side-head { border:0; }
+body[data-zone="gov"] #zone-switch { background:var(--inset); border:1px solid var(--line-soft); border-radius:8px; }
+body[data-zone="gov"] #zone-switch .zone-btn.active { background:var(--raised); color:var(--accent); box-shadow:var(--shadow-stage); }
+body[data-zone="gov"] .gov-surface-nav { padding-top:12px; }
+body[data-zone="gov"] .gov-surface-nav .gov-surface-btn { height:35px; border-radius:7px; font-size:13px; gap:9px; }
+body[data-zone="gov"] .gov-surface-nav .gov-surface-btn:hover { background:var(--surface-hover); }
+body[data-zone="gov"] .gov-surface-nav .gov-surface-btn.active { background:var(--accent-soft); color:var(--accent); font-weight:550; }
+body[data-zone="gov"] :is(button,input,select,textarea,summary):focus-visible { outline:var(--focus-ring); outline-offset:2px; }
+body[data-zone="gov"] .side-flavor { color:var(--accent); background:var(--accent-soft); }
+body[data-zone="gov"] .gov-wb-button.strong,body[data-zone="gov"] .evo-btn.primary,body[data-zone="gov"] .composer .send {
+ background:var(--accent); color:var(--text-on-accent); border-color:transparent;
+}
+body[data-zone="gov"] .composer .send:hover { background:var(--accent-hover); }
+body[data-zone="gov"] .composer-box { background:var(--raised); border:1px solid var(--line); border-radius:15px; box-shadow:var(--shadow-stage); }
+body[data-zone="gov"] .composer-box:focus-within { border-color:var(--accent-line); }
+body[data-zone="gov"] .composer-ta { font-size:14px; line-height:1.65; padding:15px 16px 5px; }
+body[data-zone="gov"] .composer-bar { padding:6px 10px 9px; }
+body[data-zone="gov"] .composer .send { width:32px; height:32px; border-radius:9px; }
+body[data-zone="gov"] .composer-wrap { background:var(--canvas); }
+/* Home reads as a new session, not a dashboard or marketing site. */
+#main[data-view="gov"] .gov-dlg.is-home { max-width:790px; }
+#main[data-view="gov"] .gov-dlg.is-home .gov-dialog-stream { padding:32px 0 20px; }
+.gov-code-home .gov-home-title { font-size:22px; font-weight:550; letter-spacing:-.02em; }
+.gov-code-home .gov-action-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:0; }
+.gov-code-home .gov-action-grid .gov-cmd {
+ display:grid; grid-template-columns:21px minmax(0,1fr); grid-template-rows:auto auto auto;
+ align-items:center; gap:4px 9px; min-height:0; padding:12px; border:1px solid var(--line);
+ border-radius:9px; box-shadow:none; background:var(--raised);
+}
+.gov-code-home .gov-action-grid .gov-cmd:hover { border-color:var(--accent-line); background:var(--accent-soft); }
+.gov-code-home .gov-action-icon { grid-row:1/3; align-self:start; background:none; color:var(--text-2); width:21px;height:22px;border-radius:0; }
+.gov-code-home .gov-action-icon svg { width:19px;height:19px; }
+.gov-code-home .gov-action-grid b { font-size:13px; font-weight:550; }
+.gov-code-home .gov-lifecycle { border:0; border-top:1px solid var(--line-soft); border-bottom:1px solid var(--line-soft); border-radius:0; background:transparent; padding:0; }
+.gov-code-home .gov-lifecycle summary { display:flex; align-items:center; gap:8px; padding:10px 2px; cursor:pointer; color:var(--text-2); font-size:12px; list-style:none; }
+.gov-code-home .gov-lifecycle summary svg { width:15px;height:15px; }
+.gov-code-home .gov-lifecycle summary b { font-weight:500; }
+.gov-code-home .gov-lifecycle summary span:last-child { margin-left:auto; color:var(--text-3); font-size:11px; }
+.gov-code-home .gov-lifecycle summary::after { content:"›"; font-size:17px; color:var(--text-3); }
+.gov-code-home .gov-lifecycle[open] summary::after { transform:rotate(90deg); }
+.gov-code-home .gov-lifecycle ol { margin:8px 6px 12px; }
+.gov-code-home .gov-lifecycle p { margin:0 6px 12px; }
+.gov-code-crew { display:grid; gap:7px; }
+.gov-code-crew .gov-home-cast { display:flex; flex-direction:row; justify-content:flex-start; gap:18px; margin:0; }
+.gov-code-crew .gov-home-companion { display:none; }
+.gov-code-crew .gov-home-crew { justify-content:flex-start; margin:0; gap:20px; }
+.gov-code-crew .gov-home-agent { min-width:0; display:flex; flex-direction:row; gap:7px; }
+.gov-code-crew .gov-home-agent .gov-agent-avatar { --ai-avatar-size:28px!important; border-radius:7px; }
+.gov-code-crew .gov-home-agent .gov-agent-avatar::before { display:none; }
+.gov-code-crew .gov-home-agent >span:last-child { color:var(--text-2); font-size:12px; }
+.gov-code-home .gov-recent { margin-top:0; padding-top:5px; }
+.gov-code-home .gov-recent-row { border-bottom-color:var(--line-soft); padding:8px 5px; min-height:36px; }
+/* Operational pages: one workspace, quiet borders, dense file-like lists. */
+#main[data-view="gov"] .gov-team-section { border:0; border-top:1px solid var(--line); padding:10px 0 0; border-radius:0; background:transparent; }
+#main[data-view="gov"] .gov-team-section-head { border-bottom:0; margin-bottom:3px; }
+#main[data-view="gov"] .gov-team-summary { border:1px solid var(--line); border-radius:9px; gap:0; padding:4px 0; background:var(--inset); }
+#main[data-view="gov"] .gov-team-metric { border:0; border-right:1px solid var(--line-soft); background:transparent; border-radius:0; padding:10px 12px; }
+#main[data-view="gov"] .gov-team-note { padding:5px 12px; }
+#main[data-view="gov"] .gov-bot-card { border-radius:0; border:0; border-bottom:1px solid var(--line-soft); padding:12px 4px; background:transparent; }
+#main[data-view="gov"] .gov-bot-card:hover { background:var(--surface-hover); }
+#main[data-view="gov"] .gov-bot-card-foot { border:0; padding-top:0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-shadow-panel { border:0; border-bottom:1px solid var(--line); border-radius:0; padding:12px 0; background:transparent; }
+:is(#main[data-view="audit"], #gov-audit-pane) :is(.gov-target-item.active,.gov-finding-row.active) { background:var(--accent-soft); border-color:var(--accent-line); }
+:is(#main[data-view="audit"], #gov-audit-pane) :is(.gov-detail-card,.gov-audit-targets){ border-radius:9px; box-shadow:none; }
+#main[data-view="gov"] :is(.gov-wb-button,.evo-btn),:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-button { border-radius:7px; min-height:32px; }
+@media (min-width:901px) and (min-height:780px) {
+ body[data-zone="gov"] .center:has(.gov-code-home) { justify-content:center; }
+ body[data-zone="gov"] .center:has(.gov-code-home) .main { flex:0 1 auto; }
+ body[data-zone="gov"] .center:has(.gov-code-home) .composer-wrap { padding-bottom:40px; }
+}
+@media(max-width:560px) {
+ #main[data-view="gov"] .gov-dlg.is-home .gov-dialog-stream { padding:13px 0; }
+ .gov-code-home .gov-action-grid { grid-template-columns:minmax(0,1fr); }
+ .gov-code-home .gov-action-grid .gov-cmd { grid-template-columns:22px minmax(0,1fr) auto; grid-template-rows:auto auto; padding:10px; }
+ .gov-code-home .gov-lifecycle summary span:last-child { display:none; }
+ .gov-code-home .gov-lifecycle summary::after { margin-left:auto; }
+ .gov-code-crew .gov-home-crew { flex-wrap:wrap; gap:10px; }
+}
+@media(prefers-reduced-motion:reduce) {
+ body[data-zone="gov"] .gov-code-home * { animation:none!important; transition:none!important; }
+}
+
+/* Cut 2: compact, keyboard-first composer and command-only session. */
+.gov-composer-tools[hidden],.gov-command-menu[hidden]{display:none!important}
+.gov-composer-tools{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.gov-composer-tools .c-btn{padding:5px 8px;min-height:28px;border:1px solid var(--line);border-radius:7px;font-size:12px;gap:6px}
+.gov-slash-icon{font:600 13px var(--font-mono);color:var(--accent)}
+.gov-composer-mode{color:var(--text-2);font-size:11px;white-space:nowrap}
+.gov-composer-hint{font-size:11px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gov-command-menu{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:40;background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:var(--shadow-stage);max-height:min(350px,55vh);overflow:auto}
+.gov-picker-heading{display:flex;justify-content:space-between;gap:6px;padding:9px 10px;color:var(--text-2);font-size:12px}
+.gov-picker-heading span{font-size:11px;color:var(--text-3)}
+.gov-picker-row{width:100%;display:flex;flex-direction:column;gap:4px;text-align:left;padding:9px 10px;border-radius:7px;color:var(--text-2);font-size:12px}
+.gov-picker-row.active,.gov-picker-row:hover{background:var(--accent-soft)}
+.gov-picker-name{display:flex;justify-content:space-between;gap:8px;width:100%;color:var(--text-1)}
+.gov-picker-name b{font-weight:550}.gov-picker-name code{color:var(--accent);font-size:11px}
+#main[data-view="gov"] .gov-entry.user{border:0;padding:8px 0;justify-content:flex-end}
+#main[data-view="gov"] .gov-command-prompt{display:none}
+#main[data-view="gov"] .gov-echo{background:var(--inset);border:1px solid var(--line-soft);border-radius:12px;padding:10px 14px;max-width:90%;font-size:13px}
+#main[data-view="gov"] .gov-dlg:not(.is-home){max-width:790px}
+#main[data-view="gov"] .gov-dlg:not(.is-home) .gov-dlg-head{display:none}
+#main[data-view="gov"] .gov-dialog-stream .gov-entry.console{padding:12px 0 20px}
+@media(max-width:560px){.gov-composer-hint{display:none}.gov-composer-tools{gap:6px}.gov-picker-heading span{font-size:10px}}
+/* A single focus ring around the composer, not a rectangle inside it.
+   The composer lives inside #main on the home shell and moves to the footer
+   .composer-wrap once a conversation has entries; cover both placements. */
+body[data-zone="gov"] .composer-ta:focus-visible,
+body[data-zone="gov"] #main[data-view="gov"] .composer-ta:focus-visible{outline:none}
+body[data-zone="gov"] .composer-box:has(.composer-ta:focus-visible){border-color:var(--accent-line);box-shadow:0 0 0 2px var(--accent-soft)}
+.gov-response-pending{display:flex;align-items:center;gap:9px;padding:7px 0;color:var(--text-3);font-size:12px}
+.gov-pending-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:gov-pending 1.4s ease-in-out infinite}
+@keyframes gov-pending{50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.gov-pending-dot{animation:none}}
+
+/* Cut 3: reported Agent activity, not simulated reasoning. */
+.gov-run-activity{display:grid;gap:9px;padding:10px 0;color:var(--text-1);min-width:0}
+.gov-activity-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
+.gov-activity-heading>b{font-weight:600}
+.gov-activity-heading>span:not(.gov-role-glyph){color:var(--text-3);font-size:11px}
+.gov-role-glyph{width:26px;height:26px;border:1px solid var(--line);border-radius:7px;display:grid;place-items:center;color:var(--accent)}
+.gov-role-glyph svg{width:15px;height:15px}
+.gov-activity-state{margin-left:auto}
+.gov-activity-heading>.gov-activity-state.active{color:var(--accent)}
+.gov-activity-state.active::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:5px;animation:gov-pending 1.5s ease-in-out infinite}
+.gov-activity-results{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--text-2)}
+.gov-activity-results b{font-size:18px;font-weight:600;color:var(--text-1);font-variant-numeric:tabular-nums}
+.gov-activity-note,.gov-activity-error{font-size:11px;line-height:1.6;margin:0;overflow-wrap:anywhere;color:var(--text-3)}
+.gov-activity-error{color:var(--bad-ink)}
+.gov-activity-details,.gov-evidence-details{border-top:1px solid var(--line-soft);padding:8px 0;font-size:12px;min-width:0}
+.gov-activity-details summary,.gov-evidence-details summary{cursor:pointer;color:var(--text-2);padding:4px 0}
+.gov-activity-details summary span{float:right;color:var(--text-3);font-size:11px}
+.gov-activity-details dl{margin:9px 0;display:grid;gap:6px}
+.gov-activity-details dl div{display:grid;grid-template-columns:95px minmax(0,1fr);gap:8px}
+.gov-activity-details dt{color:var(--text-3)}
+.gov-activity-details dd{margin:0;font-family:var(--font-mono);font-size:11px;overflow-wrap:anywhere}
+.gov-evidence-events ol{list-style:none;padding:0;margin:8px 0}
+.gov-evidence-events li{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:6px 0;font-size:12px}
+.gov-event-dot{width:6px;height:6px;border:1px solid var(--line-strong);border-radius:50%;align-self:center}
+.gov-evidence-events b{font-weight:500;overflow-wrap:anywhere}
+.gov-evidence-events code{display:block;color:var(--text-2);overflow-wrap:anywhere}
+.gov-evidence-events small{color:var(--text-3)}
+.gov-bot-message .gov-run-activity{padding:6px 0}
+@media(prefers-reduced-motion:reduce){.gov-activity-state.active::before{animation:none}}
+.gov-team-stale .gov-agent-avatar,.gov-team-stale .gov-agent-avatar *, .gov-team-stale .gov-agent-avatar::before{animation:none!important}
+.gov-team-stale .gov-bot-status{opacity:.65}
+.gov-bot-message:has(.gov-run-activity .gov-activity-note:first-of-type) .gov-activity-heading{min-width:0}
+/* The old job grid was designed for a single metadata line. New activity
+   and history disclosures must span the full available card width. */
+.gov-job > .gov-job-head,.gov-job > .gov-run-activity,.gov-job > .gov-evidence-details,.gov-job > .gov-job-actions{grid-column:1/-1;min-width:0}
+.gov-job > .gov-job-head{flex-wrap:wrap;gap:6px}
+.gov-job > .gov-job-head b{white-space:normal;overflow-wrap:anywhere}
+.gov-job > .gov-job-actions{justify-self:end;flex-wrap:wrap}
+.gov-job .gov-activity-details dl div{grid-template-columns:minmax(65px,95px) minmax(0,1fr)}
+@media(max-width:560px){.gov-job{grid-template-columns:minmax(0,1fr)}.gov-job .gov-activity-details dl div{grid-template-columns:76px minmax(0,1fr)}.gov-activity-heading>.gov-activity-state{margin-left:0}.gov-job > .gov-job-actions{justify-self:start}}
+
+/* Cut 4 — investigation workspace. */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit{max-width:1440px;container-type:inline-size;container-name:investigation}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-header{padding:0 0 20px;gap:12px;border-bottom:1px solid var(--line)}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-header .page-title{font-size:25px;letter-spacing:-.035em}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-targets{padding:10px;background:var(--inset);border:1px solid var(--line);position:static;min-width:0}
+.gov-target-search{width:100%;height:31px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--raised);color:var(--text-1);font:12px var(--font-ui)}
+#gov-target-status:empty{display:none}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-list{gap:4px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item.active{background:var(--accent-soft);box-shadow:inset 2px 0 var(--accent)}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-head{padding:0 0 12px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-title h2{font-size:21px;overflow-wrap:anywhere}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-path{font-size:11px}
+.gov-scope-note{font-size:11px;line-height:1.6;color:var(--text-3);margin:7px 0;overflow-wrap:anywhere}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-summary-line{font-size:11px}
+.gov-investigation-list-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:20px 0 10px}
+.gov-investigation-list-head h2,.gov-investigation-context h3{font-size:14px;font-weight:600;margin:0;color:var(--text-1)}
+.gov-investigation-list-head span{font-size:11px;color:var(--text-3)}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row{border-radius:5px;padding:12px 9px;align-items:center}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row.active{background:var(--accent-soft);box-shadow:inset 2px 0 var(--accent)}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-row-root{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-detail{position:static;min-width:0;padding:0 0 16px;scroll-margin-top:15px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-card{border:1px solid var(--line);padding:17px;background:var(--raised);box-shadow:none}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-card h3{font-size:18px;line-height:1.4;overflow-wrap:anywhere}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence{margin-top:12px;padding:15px;border:1px solid var(--line);border-radius:9px;background:var(--raised);min-width:0}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence :is(.at-kv,.at-chain-ev,.at-frow){min-width:0;overflow-wrap:anywhere}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence :is(.at-kv .v,.at-ftitle,.at-chain-detail){min-width:0;overflow-wrap:anywhere;white-space:normal}
+.gov-investigation-context{margin:16px 0 8px;border-top:1px solid var(--line);padding-top:14px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-shadow-panel{margin-top:20px;background:transparent}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-fix-box{border:1px solid var(--line);border-radius:8px;padding:10px}
+@container investigation (min-width:860px){
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-detail{border-left:1px solid var(--line);padding-left:16px}
+}
+@container investigation (min-width:1220px){
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-list{flex-direction:column;overflow:visible}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item{min-width:0}
+}
+@container investigation (max-width:650px){
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-head-side .gov-new-audit{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-field{grid-column:1/-1}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-actions{max-width:none;flex-wrap:wrap}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-head{flex-wrap:wrap}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row{grid-template-columns:40px minmax(0,1fr) auto;gap:5px 9px}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-id{grid-column:2}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-root{grid-column:2/-1}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-disp-pill{grid-column:2;justify-self:start}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-chev{grid-column:3;justify-self:end}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-search{margin-left:0;flex:1;min-width:100px}
+}
+/* PoC summary has a different child contract from the legacy finding grid. */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-fevidence .at-frow{display:flex;flex-wrap:wrap;min-height:38px;gap:7px;padding:9px 11px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-fevidence .at-ftitle{flex:1 1 92px;min-width:80px;white-space:normal;overflow-wrap:anywhere}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-fevidence .at-frow .grow{display:none}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-fevidence .at-frow .at-mono{font-size:10px;overflow-wrap:anywhere;min-width:0}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-fevidence .at-frow::after{flex:none;margin-left:auto}
+:is(#main[data-view="audit"], #gov-audit-pane) .main-inner{max-width:1500px}
+@container investigation (min-width:1120px){
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-list{flex-direction:column;overflow:visible}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item{min-width:0}
+}
+@container (max-width:650px){
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row{grid-template-columns:40px minmax(0,1fr) auto;gap:5px 9px}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-id{grid-column:2}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-root{grid-column:2/-1}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-disp-pill{grid-column:2;justify-self:start}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-chev{grid-column:3;justify-self:end}
+}
+
+/* Cut 5: product polish. #main is itself the main-inner, not its parent. */
+:is(#main[data-view="audit"], #gov-audit-pane).main-inner{max-width:1500px;padding:24px clamp(18px,2.2vw,34px) 40px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit{width:100%;margin-inline:auto}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-actions{gap:6px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-head{gap:8px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-close{width:28px;height:28px;border-radius:6px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-close:hover{background:var(--surface-hover)}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence .at-chain-detail{display:block;white-space:normal}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence .at-chain-ev{display:flex;flex-wrap:wrap;gap:6px 10px}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence .at-chain-detail{flex:1 1 100%;order:4}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence .at-chain-hash{margin-left:auto}
+body[data-zone="gov"] :is(.gov-wb-button,.evo-btn,.gov-picker-row,.gov-cmd,.gov-target-item,.gov-finding-row){transition:background-color 120ms ease,border-color 120ms ease}
+body[data-zone="gov"] :is(button,input,select,textarea):disabled{cursor:not-allowed;opacity:.55}
+body[data-zone="gov"] .gov-command-menu{overscroll-behavior:contain;scrollbar-width:thin}
+body[data-zone="gov"] .gov-echo{white-space:pre-wrap;overflow-wrap:anywhere}
+body[data-zone="gov"] .gov-detail-refs code{white-space:normal;overflow-wrap:anywhere}
+body[data-zone="gov"] .gov-fix-patch{resize:vertical;font-family:var(--font-mono)}
+body[data-zone="gov"] .gov-fix-preview pre{max-height:320px;overflow:auto;white-space:pre;tab-size:4}
+@container investigation (min-width:1120px){
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-targets{position:sticky;top:12px;align-self:start}
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-list{max-height:65vh;overflow:auto}
+}
+@media(max-width:720px){
+ :is(#main[data-view="audit"], #gov-audit-pane).main-inner{padding:16px 14px 32px}
+ body[data-zone="gov"] :is(.gov-wb-button,.gov-detail-close,.gov-filter,.gov-composer-tools .c-btn){min-height:36px}
+ body[data-zone="gov"] .gov-picker-row{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){
+ body[data-zone="gov"] :is(.gov-dlg,.gov-audit,.gov-team,.gov-run-activity,.gov-command-menu,.composer-wrap) *,
+ body[data-zone="gov"] :is(.gov-dlg,.gov-audit,.gov-team,.gov-run-activity,.gov-command-menu,.composer-wrap) *::before,
+ body[data-zone="gov"] :is(.gov-dlg,.gov-audit,.gov-team,.gov-run-activity,.gov-command-menu,.composer-wrap) *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+ body[data-zone="gov"] .main{scroll-behavior:auto}
+}
+/* Retain the original FCode companion in the compact team strip. */
+.gov-code-crew .gov-home-cast{align-items:center;flex-wrap:wrap;gap:12px}
+.gov-code-crew .gov-home-companion{display:flex;align-items:center;flex-direction:row;gap:6px;margin:0;padding-right:10px;border-right:1px solid var(--line-soft)}
+.gov-code-crew .gov-home-companion .ai-avatar-mascot{--ai-avatar-size:32px!important}
+.gov-code-crew .gov-home-companion-label{font:500 10px var(--font-mono);color:var(--text-3)}
+@media(max-width:560px){.gov-code-crew .gov-home-companion{border-right:0;padding-right:0}.gov-code-crew .gov-home-cast{gap:8px}}

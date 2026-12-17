@@ -44,15 +44,15 @@ export function createPages(deps) {
       ["保留意见", profile.counts.qualified], ["退回重做", profile.counts.redo],
     ];
     const rows = (profile.recent || []).map(item => '<div class="rev-row">'
-      + '<span class="rev-dec">' + esc(item.decision || item.decision_label || "—") + '</span>'
-      + '<span class="rev-what">' + esc(item.reason || item.note || item.objective || "") + '</span>'
+      + '<span class="rev-row-main"><span class="rev-dec">' + esc(item.decision || item.decision_label || "—") + '</span>'
+      + '<span class="rev-what">' + esc(item.reason || item.note || item.objective || "") + '</span></span>'
       + '<span class="rev-at">' + esc(item.at || item.created || "") + '</span></div>').join("");
     d.renderMain(
       '<section class="page-head"><p class="eyebrow">REVIEW PROFILE</p>'
       + '<h1 class="page-title">判断记录</h1>'
       + '<p class="page-meta">你在各次委托判断面里做出的选择，按时间聚合。判断以标签随签名链记录，此处只作汇总展示。</p></section>'
-      + '<div class="rev-cards">'
-      + cards.map(pair => '<div class="rev-card"><span class="rev-num">' + (pair[1] ?? 0) + '</span><span class="rev-k">' + pair[0] + '</span></div>').join("")
+      + '<div class="rev-summary" aria-label="判断分类计数">'
+      + cards.map(pair => '<span class="rev-summary-item"><b>' + (pair[1] ?? 0) + '</b>' + pair[0] + '</span>').join("")
       + '</div>'
       + ((profile.recent || []).length ? '<div class="rev-list">' + rows + '</div>'
         : '<div class="empty">还没有判断记录——在任一运行的「判断面」里做出选择后，这里会开始积累。</div>')
@@ -65,10 +65,10 @@ export function createPages(deps) {
   function auditDispositionSection(entries) {
     const list = Array.isArray(entries) ? entries.filter(e => e && e.disposition) : [];
     const rows = list.map(item => '<div class="rev-row">'
-      + '<span class="rev-dec">' + esc(DISPOSITION_LABELS[item.disposition] || item.disposition) + '</span>'
-      + '<span class="rev-what">' + esc(item.category || "") + ' · ' + esc(item.finding_id || "")
-      + (item.audit_id ? ' <span class="rev-at">→ 审计台 ' + esc(item.audit_id) + '</span>' : '')
-      + '</span></div>').join("");
+      + '<span class="rev-row-main"><span class="rev-dec">' + esc(DISPOSITION_LABELS[item.disposition] || item.disposition) + '</span>'
+      + '<span class="rev-what">' + esc(item.category || "") + ' · ' + esc(item.finding_id || "") + '</span></span>'
+      + (item.audit_id ? '<span class="rev-at">→ 审计台 ' + esc(item.audit_id) + '</span>' : '')
+      + '</div>').join("");
     if (!list.length) return "";
     return '<section class="page-head" style="margin-top:18px"><p class="eyebrow">AUDIT DISPOSITIONS</p>'
       + '<h2 class="page-title" style="font-size:16px">审计处置</h2>'

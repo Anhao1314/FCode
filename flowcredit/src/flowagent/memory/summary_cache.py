@@ -55,12 +55,12 @@ class SummaryCache:
     def get(self, key: tuple[str, str, str, str, int]) -> dict | None:
         try:
             self._ensure_table()
-            row = self._store._conn.execute(
+            row = self._store._fetch_one(
                 "SELECT summary_json FROM summary_cache WHERE tool=? AND "
                 "args_hash=? AND result_hash=? AND summary_policy=? AND "
                 "summary_version=?",
                 key,
-            ).fetchone()
+            )
             if row is None:
                 self.misses += 1
                 return None

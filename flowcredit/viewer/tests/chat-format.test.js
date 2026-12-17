@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseSseFrame, renderMarkdown } from "../core/chat-format.js";
+import { chatVisibleText, parseSseFrame, renderMarkdown } from "../core/chat-format.js";
 
 test("escapes HTML before formatting", () => {
   const html = renderMarkdown('<img src=x onerror="alert(1)">');
@@ -26,6 +26,31 @@ test("renders inline code, bold and links safely", () => {
 test("an unclosed fence stays a code block", () => {
   const html = renderMarkdown("```py\nprint(1)");
   assert.ok(html.includes('<code data-lang="py">print(1)</code>'));
+  assert.ok(html.includes("data-chat-code-copy"));
+});
+
+test("code blocks expose a language bar and a copy action without exposing code in attributes", () => {
+  const html = renderMarkdown('```html\n<div title="secret">x</div>\n```');
+  assert.ok(html.includes('<span>html</span>'));
+  assert.ok(html.includes('aria-label="复制代码"'));
+  assert.ok(html.includes("data-chat-code-copy"));
+  assert.doesNotMatch(html, /data-[a-z-]+="[^"]*secret/);
+});
+
+test("chatVisibleText strips complete and unclosed protocol blocks, not following code", () => {
+  const complete = chatVisibleText("前言\n\n```fcode_action\n{\"goal\":\"x\"}\n```\n\n```js\nconst a = 1;\n```\n\n后记");
+  assert.equal(complete, "前言\n\n```js\nconst a = 1;\n```\n\n后记");
+  const unclosed = chatVisibleText("前言\n```fcode_action\n{\"goal\":\"x\"}");
+  assert.equal(unclosed, "前言");
+  const gov = chatVisibleText("结论\n```gov_action\n{\"bot_id\":\"auditor\"}\n```");
+  assert.equal(gov, "结论");
+  assert.equal(chatVisibleText("普通文本\n\n```js\nconst b = 2;\n```"), "普通文本\n\n```js\nconst b = 2;\n```");
+});
+
+test("chatVisibleText hides a partial protocol fence only while streaming", () => {
+  assert.equal(chatVisibleText("正在写\n```fcode", { streaming: true }), "正在写");
+  assert.equal(chatVisibleText("正在写\n```fcode"), "正在写\n```fcode");
+  assert.equal(chatVisibleText("正在写\n```js", { streaming: true }), "正在写\n```js");
 });
 
 test("empty markdown is an ellipsis placeholder", () => {

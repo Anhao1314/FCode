@@ -63,12 +63,42 @@ from console_common import (  # noqa: E402
     migrate_legacy_chat_config,
     run_trace_path,
 )
+import runtime_identity  # noqa: E402
+import media_preview  # noqa: E402
 from audit_service import AuditService  # noqa: E402
 from gov_bots import GovBotService  # noqa: E402
-from gov_chat import GovChatService  # noqa: E402
 from gov_plans import GovPlanService  # noqa: E402
 from plugin_market import PluginMarket  # noqa: E402
 from console_manager import RunManager as _RunManager  # noqa: E402
+from bounded_io import BoundedReadError, read_bounded  # noqa: E402
+
+#: The artifact workspace client refuses responses over 512 KiB. The server
+#: must stop before reading a larger file so a client cap never becomes the
+#: only guard on host memory.
+MAX_WORKSPACE_ARTIFACT_BYTES = 512 * 1024
+#: Raw screenshot/video evidence served by the dedicated frame routes.
+MAX_EVIDENCE_BYTES = 20 * 1024 * 1024
+#: Delivered workspace media can be a real video (a 6–10 s AVI is ~100 MiB).
+#: It is streamed with Range support under the workspace jail, never buffered.
+MAX_WORKSPACE_MEDIA_BYTES = 512 * 1024 * 1024
+WORKSPACE_MEDIA_TYPES = {
+    ".gif": "image/gif",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".m4v": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".pdf": "application/pdf",
+}
 
 class RunManager(_RunManager):
     """Bind the manager to this module's RUNS_DIR (tests patch it)."""
@@ -90,6 +120,7 @@ class Handler(SimpleHTTPRequestHandler):
     gov_plans: GovPlanService | None = None  # set by create_server(); 主代理规划子代理
     gov_chat: GovChatService | None = None  # set by create_server(); normal model chat for Governance
     plugins: PluginMarket | None = None  # set by create_server(); curated plugin market
+    _evolution_lock = threading.RLock()  # one lab write at a time (demo is long)
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, directory=str(VIEWER_DIR), **kwargs)
@@ -107,11 +138,28 @@ class Handler(SimpleHTTPRequestHandler):
                 return True
         return False
 
+    def _operator_principal(self) -> dict[str, str]:
+        """Who is acting, as far as this server can prove.
+
+        The operator identity is the console's, not the request body's: a client
+        cannot name itself in a JSON field. What the server *can* distinguish is
+        how the request was authenticated — desktop token or the open loopback
+        dev mode — and that is what the audit record carries.
+        """
+        return {
+            "operator": "console-operator",
+            "auth": "token" if self.token else "open-loopback",
+        }
+
     def _reject_unauthorized(self, path: str) -> None:
         if path.startswith("/api/"):
             self._json({"error": "unauthorized"}, 401)
         else:
             self.send_error(403)
+
+    def log_request(self, code="-", size="-") -> None:  # noqa: N802
+        # 查询串可能带着敏感参数（目标 URL、路径、令牌）：日志只记方法与路径
+        self.log_message('"%s %s" %s %s', self.command, (self.path or "").split("?", 1)[0], code, size)
 
     def log_message(self, fmt: str, *args) -> None:
         if "/api/" in (self.path or "") and self.command == "GET" and self.path.endswith("/stream"):
@@ -146,6 +194,65 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _serve_media_range(self, target_path: Path, content_type: str) -> None:
+        """Stream one media file with HTTP Range support (never buffered)."""
+        try:
+            size = target_path.stat().st_size
+        except OSError:
+            return self._json({"error": "media not found"}, 404)
+        if size > MAX_WORKSPACE_MEDIA_BYTES:
+            return self._json({"error": "media too large"}, 413)
+        start, end, status = 0, max(0, size - 1), 200
+        range_header = self.headers.get("Range")
+        if range_header:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+            if not match or not any(match.groups()):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            first, last = match.groups()
+            if first:
+                start = int(first)
+                end = int(last) if last else size - 1
+            else:
+                suffix = int(last)
+                if suffix <= 0:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                start, end = max(0, size - suffix), size - 1
+            if start >= size or end < start:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            end = min(end, size - 1)
+            status = 206
+        length = (end - start + 1) if size else 0
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        try:
+            with target_path.open("rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _read_body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -245,9 +352,10 @@ class Handler(SimpleHTTPRequestHandler):
         mgr = self.manager
         if path == "/api/health":
             live = mgr.runtime is not None
+            identity = getattr(mgr, "identity", None) or {}
             return self._json(
                 {
-                    "ok": True,
+                    "ok": identity.get("status") != "mismatch",
                     "live": live,
                     "repo": str(mgr.runtime.repo) if live else "",
                     "runtimeError": mgr.runtime_error,
@@ -257,8 +365,12 @@ class Handler(SimpleHTTPRequestHandler):
                         {"key": DOMAIN_KEY, "title": mgr.runtime.get_domain(DOMAIN_KEY).title}
                         if live else None
                     ),
+                    "identity": identity,
+                    "identityStatus": identity.get("status", "unavailable"),
                 }
             )
+        if path == "/api/evolution":
+            return self._evolution_status()
         if path == "/api/memory":
             return self._json(mgr.memory_summary())
         if path == "/api/templates":
@@ -314,7 +426,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"error": "artifact not found"}, 404)
             if target.suffix.lower() not in (".png", ".html") or not target.is_file():
                 return self._json({"error": "artifact not found"}, 404)
-            data = target.read_bytes()
+            try:
+                data = read_bounded(target, MAX_EVIDENCE_BYTES)
+            except BoundedReadError:
+                return self._json({"error": "artifact too large"}, 413)
+            except OSError:
+                return self._json({"error": "artifact not found"}, 404)
             self.send_response(200)
             # DOM HTML is untrusted page content: never serve it as text/html on
             # this origin (same-origin script execution). PNG is safe to render.
@@ -370,6 +487,12 @@ class Handler(SimpleHTTPRequestHandler):
             if mgr.chat is None:
                 return self._json({"error": "chat is unavailable"}, 503)
             return self._json(mgr.chat.config_snapshot())
+        if path == "/api/chat/recovery":
+            if mgr.chat is None:
+                return self._json({"error": "chat is unavailable"}, 503)
+            # Read-only: what is open (needs a restart pass) and what is still
+            # unknown (needs an operator decision). No writes here.
+            return self._json(mgr.chat.recovery_status())
         if path.startswith("/api/chat/threads/"):
             if mgr.chat is None:
                 return self._json({"error": "chat is unavailable"}, 503)
@@ -453,6 +576,20 @@ class Handler(SimpleHTTPRequestHandler):
                 "projects": mgr.list_projects(include_archived=include_archived),
             })
         # ---- 治理对话（正常 Chat）：线程列表与单线程投影 ----
+        if path == "/api/gov/cases":
+            service = getattr(self, "work_cases", None)
+            if not service:
+                return self._json({"error": "治理案例服务不可用"}, 503)
+            args = parse_qs(urlparse(self.path).query)
+            if "thread" in args:
+                return self._json({"case": service.detail(thread=args["thread"][0])})
+            try:
+                offset = max(0, int(args.get("offset", ["0"])[0]))
+                if offset > 10_000_000:
+                    raise ValueError
+            except ValueError:
+                return self._json({"error": "invalid offset"}, 400)
+            return self._json(service.recent(offset))
         if path == "/api/gov/chat/threads":
             chat = getattr(self, "gov_chat", None)
             if chat is None:
@@ -549,6 +686,20 @@ class Handler(SimpleHTTPRequestHandler):
             if plan is None:
                 return self._json({"error": "no such plan"}, 404)
             return self._json(plan)
+        if path.startswith("/api/gov/fixes/"):
+            fixes = getattr(self, "gov_fixes", None)
+            if not fixes:
+                return self._json({"error": "fixer is unavailable"}, 503)
+            fid = unquote(path[len("/api/gov/fixes/"):])
+            fix = fixes.peek(fid)
+            if not fix:
+                return self._json({"error": "no such fix"}, 404)
+            return self._json({"fix": {**fix, "case": fixes.case(fid)}})
+        if path == "/api/gov/fix-index":
+            fixes = getattr(self, "gov_fixes", None)
+            if not fixes:
+                return self._json({"error": "fixer is unavailable"}, 503)
+            return self._json({"items": fixes.index()})
         if path == "/api/gov/fixes":
             fixes = getattr(self, "gov_fixes", None)
             if fixes is None:
@@ -573,6 +724,12 @@ class Handler(SimpleHTTPRequestHandler):
             if len(parts) != 5:
                 return self._json({"error": "bad path"}, 400)
             result = self.audit.evidence(parts[3], parts[4])
+            if isinstance(result, tuple):
+                return self._json(result[0], result[1])
+            return self._json(result)
+        if path.startswith("/api/audit/acceptance/"):
+            audit_dir = path[len("/api/audit/acceptance/"):].strip("/")
+            result = self.audit.acceptance(audit_dir)
             if isinstance(result, tuple):
                 return self._json(result[0], result[1])
             return self._json(result)
@@ -633,7 +790,16 @@ class Handler(SimpleHTTPRequestHandler):
             if action == "trace":
                 return self._run_trace(run)
             if action == "":
-                return self._json(run.to_json(detail=True))
+                payload = run.to_json(detail=True)
+                notes_path = RUNS_DIR / run.id / "media-previews" / "notes.json"
+                if notes_path.is_file():
+                    try:
+                        notes = json.loads(notes_path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        notes = {}
+                    if isinstance(notes, dict) and notes:
+                        payload["previewNotes"] = notes
+                return self._json(payload)
             if action == "queue":
                 control = getattr(run, "controller", None)
                 queue = control.queue_snapshot() if control is not None else (run.queue or [])
@@ -645,8 +811,21 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     payload = json.loads(project_path.read_text(encoding="utf-8"))
                     patch_path = RUNS_DIR / run.id / "changes.patch"
-                    payload["patch"] = patch_path.read_text(encoding="utf-8") if patch_path.is_file() else ""
+                    patch_limit = 512 * 1024
+                    if patch_path.is_file():
+                        with patch_path.open("rb") as patch_file:
+                            patch_bytes = patch_file.read(patch_limit + 1)
+                        payload["patch"] = patch_bytes[:patch_limit].decode("utf-8", errors="replace")
+                        if len(patch_bytes) > patch_limit:
+                            payload["patchTruncated"] = True
+                    else:
+                        payload["patch"] = ""
                     payload["patchAvailable"] = patch_path.is_file()
+                    # Delivery receipts, read from disk: applied / reverted /
+                    # branch / pushed / pull request — survives a restart.
+                    from run_delivery import delivery_state
+
+                    payload["delivery"] = delivery_state(RUNS_DIR / run.id)
                 except (OSError, ValueError) as error:
                     return self._json({"error": f"project delivery is unreadable: {error}"}, 500)
                 return self._json(payload)
@@ -659,12 +838,25 @@ class Handler(SimpleHTTPRequestHandler):
                 target = action[len("workspace"):].lstrip("/")
                 if not target:
                     if not sandbox.root.exists():
-                        return self._json({"entries": [], "count": 0})
-                    return self._json({"entries": sandbox.ls(), "count": len(sandbox.ls())})
+                        return self._json({"entries": [], "count": 0, "truncated": False})
+                    inventory = sandbox.ls_inventory()
+                    return self._json({
+                        "entries": inventory["entries"],
+                        "count": inventory["count"],
+                        "truncated": inventory["truncated"],
+                        **({"note": inventory["note"]} if inventory.get("note") else {}),
+                    })
                 try:
-                    record = sandbox.read(target)
+                    record = sandbox.read(
+                        target, max_bytes=MAX_WORKSPACE_ARTIFACT_BYTES)
                 except Exception as error:  # noqa: BLE001 — jail refusals are 404/400, not crashes
                     code = getattr(error, "code", "")
+                    if code == "SANDBOX_FILE_TOO_LARGE":
+                        return self._json({
+                            "error": code,
+                            "max_bytes": MAX_WORKSPACE_ARTIFACT_BYTES,
+                            "details": getattr(error, "details", {}),
+                        }, 413)
                     status = 400 if code == "SANDBOX_PATH_DENIED" else 404
                     return self._json({"error": code or str(error)}, status)
                 return self._json(record)
@@ -684,32 +876,38 @@ class Handler(SimpleHTTPRequestHandler):
                 except Exception as error:  # noqa: BLE001 — jail refusal, not a crash
                     code = getattr(error, "code", "")
                     return self._json({"error": code or str(error)}, 404)
-                media_types = {
-                    ".gif": "image/gif",
-                    ".png": "image/png",
-                    ".jpg": "image/jpeg",
-                    ".jpeg": "image/jpeg",
-                    ".webp": "image/webp",
-                    ".mp4": "video/mp4",
-                    ".webm": "video/webm",
-                }
-                content_type = media_types.get(target_path.suffix.lower())
+                content_type = WORKSPACE_MEDIA_TYPES.get(target_path.suffix.lower())
                 if content_type is None or not target_path.is_file():
                     return self._json({"error": "media not found"}, 404)
+                self._serve_media_range(target_path, content_type)
+                return
+            if action == "workspace-preview":
+                # Browser-playable preview for a delivered video. Native
+                # containers are served directly; AVI/MKV/MOV get a derived MP4
+                # under <run>/media-previews so the original artifact stays
+                # byte-identical and verified.
+                if mgr.runtime is None:
+                    return self._json({"error": mgr.runtime_error}, 503)
+                query = parse_qs(urlparse(self.path).query)
+                relative = str((query.get("path") or [""])[0] or "").strip()
+                if not relative:
+                    return self._json({"error": "path is required"}, 400)
+                sandbox = mgr.runtime.WorkspaceSandbox(RUNS_DIR / run.id / "workspace")
                 try:
-                    size = target_path.stat().st_size
-                except OSError:
-                    return self._json({"error": "media not found"}, 404)
-                if size > 20 * 1024 * 1024:
-                    return self._json({"error": "media too large"}, 413)
-                data = target_path.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(data)
+                    target_path, _ = sandbox.resolve(relative)
+                except Exception as error:  # noqa: BLE001 — jail refusal, not a crash
+                    code = getattr(error, "code", "")
+                    return self._json({"error": code or str(error)}, 404)
+                extension = target_path.suffix.lower()
+                if extension not in media_preview.VIDEO_EXTENSIONS or not target_path.is_file():
+                    return self._json({"error": "not a video"}, 404)
+                if extension in media_preview.BROWSER_VIDEO_EXTENSIONS:
+                    self._serve_media_range(target_path, WORKSPACE_MEDIA_TYPES[extension])
+                    return
+                ok, result = media_preview.ensure_preview(RUNS_DIR / run.id, target_path)
+                if not ok:
+                    return self._json({"error": str(result)}, 415)
+                self._serve_media_range(Path(result), "video/mp4")
                 return
             if action == "quality-frame":
                 # The deterministic probe's contact sheet, generated by the
@@ -724,12 +922,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if target.parent != frames_dir or not target.is_file():
                     return self._json({"error": "quality frame not found"}, 404)
                 try:
-                    size = target.stat().st_size
+                    data = read_bounded(target, MAX_EVIDENCE_BYTES)
+                except BoundedReadError:
+                    return self._json({"error": "quality frame too large"}, 413)
                 except OSError:
                     return self._json({"error": "quality frame not found"}, 404)
-                if size > 20 * 1024 * 1024:
-                    return self._json({"error": "quality frame too large"}, 413)
-                data = target.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
                 self.send_header("Content-Length", str(len(data)))
@@ -755,12 +952,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if content_type is None:
                     return self._json({"error": "unsupported computer frame"}, 404)
                 try:
-                    size = target.stat().st_size
+                    data = read_bounded(target, MAX_EVIDENCE_BYTES)
+                except BoundedReadError:
+                    return self._json({"error": "computer frame too large"}, 413)
                 except OSError:
                     return self._json({"error": "computer frame not found"}, 404)
-                if size > 20 * 1024 * 1024:
-                    return self._json({"error": "computer frame too large"}, 413)
-                data = target.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
@@ -790,12 +986,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if content_type is None:
                     return self._json({"error": "unsupported vision frame"}, 404)
                 try:
-                    size = target.stat().st_size
+                    data = read_bounded(target, MAX_EVIDENCE_BYTES)
+                except BoundedReadError:
+                    return self._json({"error": "vision frame too large"}, 413)
                 except OSError:
                     return self._json({"error": "vision frame not found"}, 404)
-                if size > 20 * 1024 * 1024:
-                    return self._json({"error": "vision frame too large"}, 413)
-                data = target.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
@@ -959,6 +1154,53 @@ class Handler(SimpleHTTPRequestHandler):
 
     # ------------------------------------------------------------------- POST
 
+    def _evolution_lab(self):
+        from flowagent.evolution.lab import EvolutionLab
+
+        configured = os.environ.get("FCODE_EVOLUTION_DIR", "").strip()
+        if configured:
+            root = Path(configured).expanduser().resolve()
+        elif self.repo is not None:
+            root = self.repo / "work" / "evolution"
+        else:
+            raise RuntimeError("EVOLUTION_REPO_UNAVAILABLE: start the server with --repo")
+        return EvolutionLab(root)
+
+    def _evolution_status(self) -> None:
+        with self._evolution_lock:
+            try:
+                return self._json(self._evolution_lab().status())
+            except Exception as error:  # noqa: BLE001 — surface the stable code
+                code = getattr(error, "code", "EVOLUTION_ERROR")
+                return self._json({"error": str(error), "code": code}, 409)
+
+    def _evolution_post(self, path: str) -> None:
+        with self._evolution_lock:
+            try:
+                lab = self._evolution_lab()
+                if path == "/api/evolution/demo":
+                    # The console leaves the eligible candidate pending so the
+                    # operator presses 晋级; the CLI demo may auto-promote.
+                    result = lab.demo(auto_promote=False)
+                    return self._json({
+                        "status": result["status"],
+                        "baseline": result["baseline_report"]["summary"],
+                        "clusters": result["clusters"],
+                        "promoted": result["promoted"],
+                    })
+                body = self._read_body()
+                if path == "/api/evolution/promote":
+                    result = lab.promote(str(body.get("receipt_id") or ""))
+                    return self._json({**result, "status": lab.status()})
+                if path == "/api/evolution/rollback":
+                    result = lab.rollback()
+                    return self._json({**result, "status": lab.status()})
+                return self._json({"error": "not found"}, 404)
+            except Exception as error:  # noqa: BLE001 — stable code to the operator
+                code = getattr(error, "code", "EVOLUTION_ERROR")
+                status = 404 if code in ("EVOLUTION_RECEIPT_NOT_FOUND",) else 409
+                return self._json({"error": str(error), "code": code}, status)
+
     def do_POST(self) -> None:  # noqa: N802
         from console_post import dispatch_post
 
@@ -969,6 +1211,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"error": "unauthorized"}, 401)
         if not self._mutation_guard():
             return
+        if path.startswith("/api/evolution/"):
+            return self._evolution_post(path)
         if path.startswith("/api/audit/disposition/"):
             parts = [p for p in path.split("/") if p]
             # /api/audit/disposition/<audit_dir>/<finding_id>
@@ -1041,6 +1285,7 @@ class ConsoleHTTPServer(ThreadingHTTPServer):
 def create_server(
     *,
     repo: str | Path = "",
+    runtime_root: str | Path | None = None,
     host: str = "127.0.0.1",
     port: int = 0,
     token: str = "",
@@ -1051,28 +1296,52 @@ def create_server(
     """Construct a bound console for either the CLI or an embedded desktop."""
     runtime: Runtime | None = None
     runtime_error = ""
+    workspace_root = Path(repo).expanduser().resolve() if repo else None
+    requested_runtime = (
+        Path(runtime_root).expanduser().resolve() if runtime_root
+        else workspace_root
+    )
     if repo:
         try:
-            runtime = Runtime(Path(repo).expanduser())
+            runtime = Runtime(
+                Path(repo).expanduser(),
+                runtime_root=Path(runtime_root).expanduser() if runtime_root else None,
+            )
         except Exception as exc:  # noqa: BLE001 — health reports why live mode is off
             runtime_error = f"{type(exc).__name__}: {exc}"
     else:
         runtime_error = "no repo given; set FLOWAGENT_REPO to enable live runs"
 
     migrate_legacy_chat_config()
+    identity = runtime_identity.build_identity(
+        workspace_root=workspace_root,
+        runtime_root=requested_runtime,
+        frontend_root=VIEWER_DIR,
+        runs_dir=RUNS_DIR,
+        config_dir=CHAT_CONFIG_PATH.parent,
+    )
+    if runtime is not None and identity.get("status") != "ok":
+        runtime_error = (
+            "RUNTIME_IDENTITY_MISMATCH: "
+            + (runtime_identity.mismatch_summary(identity) or "loaded modules do not match runtime root")
+        )
+        runtime = None
     manager = RunManager(
         runtime, runtime_error, pace, approval_timeout,
         local_endpoint=(local_endpoint or "").strip() or None,
     )
+    manager.identity = identity
     Handler.manager = manager
     Handler.token = token or None
-    Handler.repo = Path(repo).expanduser().resolve() if repo else None
+    Handler.identity = identity
+    Handler.repo = workspace_root
     # Governance-zone service: own root, own path jail, own write path. The
     # HTTP handler translates; it does not import flowaudit.
     Handler.audit = AuditService(
         repo=Handler.repo,
         runtime=runtime,
     )
+    identity["stateRoot"]["audit"] = str(Handler.audit.root or "")
     # Governance team roster: durable run log beside the other console state.
     # The bot service is only a scheduler/log; audit bundles remain the truth.
     try:
@@ -1101,6 +1370,10 @@ def create_server(
     # It has no workspace tools; proposals are confirmed by the operator and
     # dispatched through GovBotService below.
     try:
+        # Import only after Runtime has installed and verified the runtime source
+        # path; importing this module no longer mutates sys.path itself.
+        from gov_chat import GovChatService
+
         Handler.gov_chat = GovChatService(
             manager.runs_dir.parent / "governance-chat.sqlite",
             CHAT_CONFIG_PATH,
@@ -1108,8 +1381,19 @@ def create_server(
             policy_root=Handler.repo,
             gov_plans=getattr(Handler, "gov_plans", None),
         )
+        # Same restart rule as the main chat: close interrupted tool calls as
+        # unknown (dispatch-free, idempotent).
+        Handler.gov_chat.recover_open_tool_calls()
     except Exception:  # noqa: BLE001 — audit/team remain usable without chat
         traceback.print_exc()
+    Handler.work_cases = None
+    if Handler.gov_chat is not None:
+        try:
+            from gov_cases import WorkCases
+            Handler.work_cases = WorkCases(manager, Handler.gov_chat)
+            Handler.gov_chat.work_cases = Handler.work_cases
+        except Exception:
+            traceback.print_exc()
     # Fixer write path: validate in an isolated copy, apply only on approval,
     # then start a fresh manual audit so the finding is re-decided by evidence.
     try:
@@ -1142,11 +1426,20 @@ def create_server(
                 patch = patch_path.read_text(encoding="utf-8") if patch_path.is_file() else ""
             except OSError:
                 patch = ""
+            # Delivery receipts live on disk, so a restarted console shows the
+            # same state: applied / reverted / branch / pushed / pull request.
+            try:
+                from run_delivery import delivery_state
+
+                delivery = delivery_state(run_dir)
+            except Exception:  # noqa: BLE001 — a receipt read must not hide the run
+                delivery = {}
             return {
                 "finished": bool(run.finished),
                 "status": str(getattr(run, "status", "") or ""),
                 "patch": patch,
                 "source": source,
+                "delivery": delivery,
                 "error": str(getattr(run, "error", "") or ""),
             }
 
@@ -1156,6 +1449,11 @@ def create_server(
             root=(Handler.audit.root.parent / "fixes") if Handler.audit.root else None,
             delegate=_delegate_fix,
             work_lookup=_work_fix_lookup,
+            # The console runs on a developer machine: acceptance executes
+            # candidate code, so it is authorized explicitly here and every
+            # check goes through the OS sandbox rather than a bare subprocess.
+            allow_untrusted_execution=True,
+            execution_mode="isolated",
         )
     except Exception:  # noqa: BLE001 — audit/team remain usable without fixes
         traceback.print_exc()
@@ -1199,7 +1497,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--repo",
         default=os.environ.get("FLOWAGENT_REPO", ""),
-        help="path to the FixAccept checkout (or set FLOWAGENT_REPO)",
+        help="workspace/checkout root (or set FLOWAGENT_REPO); legacy runtime default",
+    )
+    parser.add_argument(
+        "--runtime-root",
+        default=os.environ.get("FCODE_RUNTIME_ROOT", ""),
+        help="explicit runtime source/checkout root (separate from workspace root)",
     )
     parser.add_argument("--port", type=int, default=8642)
     parser.add_argument("--host", default="127.0.0.1")
@@ -1232,6 +1535,7 @@ def main(argv: list[str] | None = None) -> int:
 
     httpd = create_server(
         repo=args.repo,
+        runtime_root=args.runtime_root or None,
         host=args.host,
         port=args.port,
         token=args.token,
@@ -1240,10 +1544,23 @@ def main(argv: list[str] | None = None) -> int:
         local_endpoint=args.local_endpoint,
     )
     manager = Handler.manager
+    identity = getattr(manager, "identity", {}) or {}
+    runtime_identity_info = identity.get("runtimeRoot") or {}
+    frontend_identity = identity.get("frontendRoot") or {}
+    state_identity = identity.get("stateRoot") or {}
     print(f"[console] serving {VIEWER_DIR} on http://{args.host}:{httpd.server_port}")
+    print(
+        f"[console] identity {identity.get('status', 'unavailable')} "
+        f"workspace={identity.get('workspaceRoot') or ''} "
+        f"runtime={runtime_identity_info.get('resolved') or ''} "
+        f"frontend={frontend_identity.get('path') or ''} "
+        f"state={state_identity.get('state') or ''} "
+        f"build={((identity.get('build') or {}).get('id')) or ''}"
+    )
     if manager.runtime is not None:
         print(
-            f"[console] live mode on — runtime from {manager.runtime.src} "
+            f"[console] live mode on — runtime module {runtime_identity_info.get('packageFile')} "
+            f"version {runtime_identity_info.get('version')} digest {runtime_identity_info.get('digest')} "
             f"(pace {args.pace}s/round, approval timeout {args.approval_timeout:.0f}s)"
         )
     else:

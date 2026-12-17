@@ -6,6 +6,7 @@ helpers can be unit-tested and imported without constructing a server.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -61,35 +62,139 @@ def app_config_dir() -> Path:
     return base
 
 
-def _migrate_legacy_config(base: Path) -> None:
-    """One-time migration from the pre-rename config directory.
-
-    Renaming the product must not orphan the operator's saved providers —
-    API keys, prices and the default model all live in ``chat-config.json``.
-    The legacy directory is read once: files are copied into the new location
-    with owner-only mode, existing files are never overwritten, and nothing is
-    ever echoed.
-    """
-    legacy: Path | None = None
+def _legacy_config_roots() -> list[Path]:
     if sys.platform == "darwin":
-        legacy = Path.home() / "Library" / "Application Support" / "FCode"
-    elif os.name == "nt":
-        legacy = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")) / "FCode"
-    if legacy is None or not legacy.is_dir():
-        return
-    for relative in ("chat-config.json", "config"):
-        source = legacy / relative
-        target = base / relative
-        if not source.exists() or target.exists():
+        support = Path.home() / "Library" / "Application Support"
+        # FCode is the pre-rename directory and still the desktop data dir;
+        # FixAccept is the current CLI/console default. Either may hold the
+        # operator's provider blocks from an older build.
+        return [support / "FCode", support / "FixAccept"]
+    if os.name == "nt":
+        support = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+        return [support / "FCode", support / "FixAccept"]
+    return [Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "fcode"]
+
+
+def _read_config_document(path: Path) -> dict | None:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("version") != "fcode.chat-config/v1":
+        return None
+    providers = {}
+    for key, block in (raw.get("providers") or {}).items():
+        if not isinstance(block, dict):
             continue
-        try:
-            if source.is_dir():
-                shutil.copytree(source, target)
-            else:
+        normalized = str(key).strip().lower()
+        if not normalized or not normalized.isascii() or not normalized.isalnum():
+            continue
+        clean = {
+            name: value for name, value in block.items()
+            if name in {
+                "api_key", "model", "base_url", "label", "supports_effort",
+                "input_price_microusd_per_mtok", "output_price_microusd_per_mtok",
+                "cache_hit_price_microusd_per_mtok", "price_as_of", "price_source",
+                "min_interval_seconds", "max_completion_tokens",
+                "completion_field", "temperature_mode", "json_mode", "stream",
+                "supports_tools", "supports_parallel_tools", "supports_reasoning",
+                "supports_effort", "reasoning_field", "max_context_tokens",
+                "max_output_tokens",
+            } and isinstance(value, (str, int, float)) and str(value).strip() != ""
+        }
+        if clean:
+            providers[normalized] = clean
+    default = raw.get("default_model")
+    result = {"version": "fcode.chat-config/v1", "providers": providers}
+    if isinstance(default, str) and default.strip():
+        result["default_model"] = default.strip().lower()
+    return result
+
+
+def _merge_provider_documents(target: dict, other: dict) -> bool:
+    """Fill only missing providers/fields; an explicit target value always wins."""
+    changed = False
+    providers = target.setdefault("providers", {})
+    for key, block in (other.get("providers") or {}).items():
+        if key not in providers:
+            providers[key] = dict(block)
+            changed = True
+            continue
+        for field, value in block.items():
+            if field not in providers[key] or str(providers[key][field]).strip() == "":
+                providers[key][field] = value
+                changed = True
+    if not target.get("default_model") and other.get("default_model"):
+        target["default_model"] = other["default_model"]
+        changed = True
+    return changed
+
+
+def _write_owner_config(path: Path, document: dict) -> None:
+    text = json.dumps(document, ensure_ascii=False, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _migrate_legacy_config(base: Path) -> None:
+    """Keep saved providers reachable across old/new config directories.
+
+    Renaming the product and the desktop shell's old data/config split left
+    valid provider blocks in several places (``FCode/chat-config.json``,
+    ``FCode/config/chat-config.json``, ``FixAccept/chat-config.json``). The
+    first migration copied a whole file only when the destination was absent;
+    an existing destination with only Kimi silently hid DeepSeek. This routine
+    preserves the byte-for-byte first copy for a brand-new target, then fills
+    only missing providers/fields from legacy copies — never overwriting an
+    operator's explicit value and never echoing a key.
+    """
+    if os.environ.get("FCODE_SKIP_LEGACY_CONFIG_MIGRATION") == "1":
+        return
+    roots = [root for root in _legacy_config_roots() if root.is_dir()]
+    if not roots:
+        return
+    target = base / "chat-config.json"
+    target_resolved = target.resolve()
+    candidate_files: list[Path] = []
+    for root in roots:
+        for relative in ("chat-config.json", Path("config") / "chat-config.json"):
+            source = root / relative
+            if source.is_file():
+                try:
+                    if source.resolve() != target_resolved:
+                        candidate_files.append(source)
+                except OSError:
+                    continue
+    if not target.exists():
+        for source in candidate_files:
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
                 os.chmod(target, 0o600)
+                break
+            except OSError:
+                continue
+    if not target.is_file():
+        return
+    current = _read_config_document(target)
+    if current is None:
+        # Never overwrite an unreadable/foreign target file.
+        return
+    changed = False
+    for source in candidate_files:
+        other = _read_config_document(source)
+        if other is not None and _merge_provider_documents(current, other):
+            changed = True
+    if changed:
+        try:
+            _write_owner_config(target, current)
         except OSError:
-            continue
+            pass
 
 
 CHAT_CONFIG_PATH = app_config_dir() / "chat-config.json"

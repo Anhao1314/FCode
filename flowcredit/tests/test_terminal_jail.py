@@ -23,13 +23,18 @@ def _nested_seatbelt_available() -> bool:
     defect in the terminal: the jailed-shell assertions cannot run there, while
     the unjailed path still can. Detect it once instead of reporting two false
     ``TERMINAL_DEAD`` errors.
+
+    The probe needs ``allow process*``: without it ``sandbox-exec`` cannot exec
+    the program it was asked to run and reports failure, which made this
+    function answer False on every Mac — the jailed tests had been silently
+    skipped.
     """
     if sys.platform != "darwin":
         return False
     try:
         done = subprocess.run(
             ["/usr/bin/sandbox-exec", "-p",
-             "(version 1)(deny default)(allow file-read*)", "/bin/true"],
+             "(version 1)(deny default)(allow file-read*)(allow process*)", "/usr/bin/true"],
             capture_output=True, timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
@@ -82,7 +87,7 @@ class TerminalJailTest(unittest.TestCase):
             shell = PersistentShell(base / "ws", jail=True)
             try:
                 with mock.patch(
-                    "flowagent.tools.general.terminal.site.getusersitepackages",
+                    "flowagent.tools.general.exec.site.getusersitepackages",
                     return_value=str(probe),
                 ):
                     result = shell.execute("python3 -c 'import fcode_user_site_probe; print(fcode_user_site_probe.VALUE)'")
@@ -94,13 +99,40 @@ class TerminalJailTest(unittest.TestCase):
     def test_unjailed_shell_keeps_old_behavior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
-            shell = PersistentShell(base / "ws")
+            shell = PersistentShell(base / "ws", jail=False)
             try:
                 self.assertFalse(shell.jail)
                 outside = base / "plain.txt"
                 result = shell.execute(f"echo plain > {outside}")
                 self.assertEqual(result["exit_code"], 0, result)
                 self.assertTrue(outside.is_file())
+            finally:
+                shell.close()
+
+    def test_default_follows_the_host(self) -> None:
+        """``jail=None`` 跟随主机：能隔离就隔离，不能也不静默降级给调用方猜。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            shell = PersistentShell(pathlib.Path(tmp) / "ws")
+            try:
+                self.assertEqual(shell.jail, SEATBELT_AVAILABLE)
+            finally:
+                shell.close()
+
+    def test_every_command_is_confined_itself_not_just_the_first(self) -> None:
+        """每次调用都是一个新的、被包住的进程；第 2 条命令不能悄悄跑在沙箱外。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            workspace = base / "ws"
+            shell = PersistentShell(workspace, jail=True)
+            try:
+                for _ in range(2):
+                    escaped = base / f"escaped-{shell.calls}.txt"
+                    denied = shell.execute(f"echo away > {escaped}")
+                    self.assertNotEqual(denied["exit_code"], 0)
+                    self.assertFalse(escaped.exists())
+                # 沙箱里的 cd 状态照常跨调用保留
+                shell.execute("mkdir -p sub && cd sub")
+                self.assertTrue(shell.execute("pwd")["output"].strip().endswith("/ws/sub"))
             finally:
                 shell.close()
 

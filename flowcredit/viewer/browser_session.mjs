@@ -18,10 +18,39 @@ let page = null;
 let currentUrl = "";
 let consoleErrors = [];
 let idleTimer = null;
+/* Set from the host payload of each command; the Python side owns the rule. */
+let activePolicy = {};
+/* Every request carries a policy: no command may inherit a wider one. */
+function setPolicy(command) {
+  activePolicy = command && typeof command.network_policy === "object" && command.network_policy
+    ? command.network_policy
+    : { origins: [], deny_ports: [] };
+}
 
 function loopback(hostname) {
   const host = String(hostname || "").replace(/^\[|\]$/g, "").toLowerCase();
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+/* The same authorization the Python host applied to the entry URL, applied to
+ * every request the page makes. Loopback is necessary but not sufficient: a
+ * preview on :5173 must not read 127.0.0.1:8642/api/runs through fetch() and
+ * hand the response back inside the DOM this tool returns. */
+const DEFAULT_PORTS = { "http:": "80", "https:": "443" };
+
+function originAllowed(rawUrl, policy) {
+  let url;
+  try { url = new URL(String(rawUrl || "")); } catch { return false; }
+  if (!["http:", "https:"].includes(url.protocol)) return false;
+  if (!loopback(url.hostname)) return false;
+  const port = url.port || DEFAULT_PORTS[url.protocol];
+  const rule = policy && typeof policy === "object" ? policy : {};
+  const denyPorts = Array.isArray(rule.deny_ports) ? rule.deny_ports.map(Number) : [];
+  if (denyPorts.includes(Number(port))) return false;
+  if (rule.loopback) return true;
+  const host = String(url.hostname).replace(/^\[|\]$/g, "").toLowerCase();
+  const origin = `${url.protocol}//${host}:${port}`;
+  return Array.isArray(rule.origins) && rule.origins.includes(origin);
 }
 
 function resetIdle() {
@@ -77,10 +106,10 @@ async function ensurePage() {
     } catch {
       return route.abort();
     }
-    if (["data:", "blob:"].includes(requestUrl.protocol) || loopback(requestUrl.hostname)) {
+    if (["data:", "blob:"].includes(requestUrl.protocol)) {
       return route.continue();
     }
-    return route.abort();
+    return originAllowed(requestUrl.toString(), activePolicy) ? route.continue() : route.abort();
   });
   page = await context.newPage();
   page.on("console", message => {
@@ -156,6 +185,7 @@ async function handle(command) {
   const textLimit = Math.max(0, Math.min(Number(command.max_text) || 12_000, 40_000));
   const elementLimit = Math.max(1, Math.min(Number(command.max_elements) || 80, 200));
   const action = String(command.command || command.action || "");
+  setPolicy(command);
 
   if (action === "close") {
     await cleanup();

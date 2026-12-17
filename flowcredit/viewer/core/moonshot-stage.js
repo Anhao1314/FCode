@@ -1,5 +1,5 @@
-/* A quiet, task-first opening scene. The stage identifies FixAccept;
-   the composer and the operator's next action remain primary. */
+/* A quiet, task-first opening scene. The composer is the primary object;
+   navigation, project context and model controls stay in their established shell. */
 import { esc } from "./format.js";
 import { aiAvatarHtml } from "./ai-avatar.js";
 
@@ -21,21 +21,18 @@ const SUGGESTIONS = {
 export function moonshotStageHtml(note, options = {}) {
   const chat = !!options.chat;
   const mode = chat ? "CHAT" : "WORK";
-  const title = chat ? ["想从哪里", "开始？"] : ["今天想", "完成什么？"];
+  const title = chat ? "想从哪里开始？" : "今天想完成什么？";
   const suggestions = (chat ? SUGGESTIONS.chat : SUGGESTIONS.work)
     .map(([label, prompt]) => `<button type="button" class="stage-suggestion" data-stage-prompt="${esc(prompt)}">${esc(label)}</button>`)
     .join("");
   return `<section class="stage-empty moonshot-stage${chat ? " is-chat" : ""}" aria-label="${chat ? "开始对话" : "开始任务"}">
     <div class="moonshot-stage-copy">
-      <div class="stage-mascot">${aiAvatarHtml("idle", 84)}</div>
-      <div class="moonshot-kicker"><span class="moonshot-pixel" aria-hidden="true"></span><span>FIXACCEPT</span><span class="stage-badge">${mode}</span></div>
-      <div class="stage-mark moonshot-title" aria-label="${title.join(" ")}">
-        <span class="moonshot-title-line">${title[0]}</span>
-        <span class="moonshot-title-line">${title[1]}<i class="moonshot-cursor" aria-hidden="true"></i></span>
-      </div>
-      <p class="stage-note">${esc(note)}</p>
+      <div class="stage-mascot" aria-hidden="true">${aiAvatarHtml("idle", 84)}</div>
+      <div class="moonshot-kicker"><span class="moonshot-pixel" aria-hidden="true"></span><span>FCODE</span><span class="stage-badge">${mode}</span></div>
+      <h1 class="stage-mark moonshot-title">${title}</h1>
     </div>
     <div class="stage-dock" id="stage-dock"></div>
     <div class="stage-suggestions" aria-label="快捷开始">${suggestions}</div>
+    <p class="stage-note">${esc(note)}</p>
   </section>`;
 }

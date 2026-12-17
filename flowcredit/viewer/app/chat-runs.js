@@ -61,7 +61,16 @@ export function createChatRuns(deps) {
     const holder = document.createElement("div");
     holder.innerHTML = chatCardHtml(message);
     const next = holder.firstElementChild;
-    if (next) node.replaceWith(next);
+    if (next) {
+      for (const selector of ["[data-run-process]", "[data-previous-rounds]"]) {
+        const previous = node.querySelector(selector), incoming = next.querySelector(selector);
+        if (previous?.dataset.touched && incoming) {
+          incoming.open = previous.open;
+          incoming.dataset.touched = "1";
+        }
+      }
+      node.replaceWith(next);
+    }
   }
 
   function chatMessageById(messageId) {
@@ -207,7 +216,12 @@ export function createChatRuns(deps) {
     const es = new EventSource(`/api/runs/${encodeURIComponent(entry.runId)}/stream`);
     entry.es = es;
     const absorb = payload => {
-      if (payload.snapshot) entry.trace = payload.snapshot;
+      if (payload.snapshot) {
+        const previousNotes = entry.trace && entry.trace.previewNotes;
+        entry.trace = previousNotes && !payload.snapshot.previewNotes
+          ? Object.assign({}, payload.snapshot, { previewNotes: previousNotes })
+          : payload.snapshot;
+      }
       entry.live = Object.assign({}, entry.live, {
         status: payload.status || entry.live.status,
         error: payload.error || "",

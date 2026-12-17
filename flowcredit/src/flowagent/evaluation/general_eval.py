@@ -248,6 +248,7 @@ def build_general_stack(
     max_rounds: int | None = None,
     plan_extension: bool = False,
     verification: bool = False,
+    prompt_profile: str | None = None,
 ) -> GeneralStack:
     """Assemble the production runtime for one general task.
 
@@ -278,7 +279,7 @@ def build_general_stack(
         verifier=lambda observation: world.verify_observation(observation),
         state_fn=summarize_state,
         instruction=GENERAL_DOMAIN.instruction,
-        prompt_profile=GENERAL_DOMAIN.prompt_profile,
+        prompt_profile=prompt_profile or GENERAL_DOMAIN.prompt_profile,
         plan_extension=plan_extension,
         verification=GENERAL_DOMAIN.make_verification(world) if verification else None,
     )

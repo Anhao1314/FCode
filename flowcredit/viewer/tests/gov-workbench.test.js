@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   targetKey, targetLabel, aggregateTargets, filterFindings,
-  govSurfaceSwitchHtml, govSummaryHtml, findingsToolbarHtml, findingsTableHtml, findingDetailHtml,
+  govSurfaceSwitchHtml, govSummaryHtml, findingsToolbarHtml, findingsTableHtml, findingDetailHtml, govTargetsHtml,
 } from "../core/gov-workbench.js";
 
 const findings = [
@@ -57,26 +57,44 @@ test("筛选:严重度 + 未处置 + 搜索，按高危到低危排序", () => {
   assert.equal(filterFindings(findings, { query: "no-such" }).length, 0);
 });
 
-test("治理面切换:治理台/团队/工作台/审计台四个入口，当前面始终点亮", () => {
+test("治理面切换:治理台/团队/进化三个入口；审计台已移出侧栏，改成对话右侧分栏", () => {
   const dialog = govSurfaceSwitchHtml("dialog");
   assert.match(dialog, /role="tablist"/);
   assert.match(dialog, /data-gov-mode="dialog" aria-selected="true"/);
   assert.match(dialog, /data-gov-mode="team" aria-selected="false"/);
-  assert.match(dialog, /data-gov-mode="workbench" aria-selected="false"/);
-  assert.match(dialog, /data-open="audit" aria-selected="false"/);
-  assert.match(dialog, /审计台<\/button>/);
+  assert.match(dialog, /data-gov-mode="evolution" aria-selected="false"/);
+  assert.doesNotMatch(dialog, /工作台/);
+  assert.doesNotMatch(dialog, /审计台/, "审计台不再是侧栏的一个面");
+  assert.doesNotMatch(dialog, /data-open="audit"/, "侧栏不再提供审计台入口");
   assert.match(dialog, /治理台<\/button>/);
   assert.match(dialog, /团队<\/button>/);
-  const workbench = govSurfaceSwitchHtml("workbench");
-  assert.match(workbench, /data-gov-mode="dialog" aria-selected="false"/);
-  assert.match(workbench, /data-gov-mode="workbench" aria-selected="true"/);
-  const audit = govSurfaceSwitchHtml("audit");
-  assert.match(audit, /data-open="audit" aria-selected="true"/, "审计台视图点亮自己的入口");
-  assert.doesNotMatch(audit, /data-gov-mode="(dialog|team|workbench)" aria-selected="true"/,
-    "审计台是独立视图，不能同时点亮其它面");
+  assert.match(dialog, /进化<\/button>/);
+  // 审计台不是这个切换器的一项：调用方传 "audit" 会让三个按钮全部落选，
+  // 侧栏一个都不亮（实机复现过）。因此入口必须传一个真实存在的面，
+  // 这里钉住「每个真实面都恰好点亮一项」。
+  for (const surface of ["dialog", "team", "evolution"]) {
+    const html = govSurfaceSwitchHtml(surface);
+    const active = html.match(/aria-selected="true"/g) || [];
+    assert.equal(active.length, 1, `${surface} 面必须恰好点亮一项`);
+    assert.match(html, new RegExp(`data-gov-mode="${surface}" aria-selected="true"`));
+  }
 });
 
-test("摘要:身份/审计 id/计数/未处置/session 与四个动作", () => {
+test("目标列表:一个目标一行，显示最近 bundle、运行次数与规则集版本", () => {
+  const html = govTargetsHtml(aggregateTargets([
+    { dir: "evox-2026-11-08-aaaaaa", target: "/Applications/EvoX.app", findings: 9, severity: { high: 4 }, ruleset_version: 11 },
+    { dir: "evox-2026-11-09-bbbbbb", target: "/Applications/EvoX.app", findings: 2, severity: { high: 1 }, unhandled: 1, ruleset_version: 12 },
+    { dir: "demo-2026-11-09-cccccc", target: "/repo/demo-target", findings: 0 },
+  ]), "evox-2026-11-09-bbbbbb");
+  assert.match(html, /data-gov-target-dir="evox-2026-11-09-bbbbbb"/);
+  assert.match(html, /EvoX\.app/);
+  assert.match(html, /高1 · 2 发现 · 2 次 · v12/);
+  assert.match(html, /demo-target/);
+  assert.equal((html.match(/gov-target-item/g) || []).length, 2);
+  assert.match(html, /gov-target-item active/);
+});
+
+test("摘要:身份/审计 id/计数/未处置/session 与三个动作", () => {
   const html = govSummaryHtml({
     dir: "evox-2026-11-09-bbbbbb",
     bundle: {
@@ -89,13 +107,12 @@ test("摘要:身份/审计 id/计数/未处置/session 与四个动作", () => {
   assert.match(html, /EvoX\.app/);
   assert.match(html, /\/Applications\/EvoX\.app/);
   assert.match(html, /evox-2026-11-09-bbbbbb/);
-  assert.match(html, /3 发现/);
-  assert.match(html, /高 1 · 中 1 · 低 1/);
-  assert.match(html, /2 未处置/);
+  assert.match(html, /高 1 · 中 1 · 低 1 · 未知 0 · 未处置 2/);
+  assert.doesNotMatch(html, /gov-audit-metric/, "指标盒已并进筛选分段，摘要只留一行事实");
   assert.match(html, /rea-sess-1/);
   assert.match(html, /data-gov-redig="evox-2026-11-09-bbbbbb"/);
   assert.match(html, /data-gov-chain="evox-2026-11-09-bbbbbb"/);
-  assert.match(html, /data-gov-open-bundle="evox-2026-11-09-bbbbbb"/);
+  assert.match(html, /data-gov-evidence-jump/);
 });
 
 test("摘要:无记录时给空态，不伪造目标", () => {
@@ -125,9 +142,10 @@ test("发现表:行带 finding 锚点、处置 pill、当前选中态与筛选�
   assert.match(html, /已修复/);
   assert.match(html, /未处置/);
   assert.match(html, /sev-high/);
-  assert.match(html, /role="list"/);
-  assert.match(html, /<div class="gov-findings-head" aria-hidden="true">/);
-  assert.match(html, /<span>严重度<\/span><span>编号<\/span><span>类别<\/span><span>根因<\/span><span>处置<\/span>/);
+  assert.match(html, /role="group" aria-label="审计发现"/);
+  assert.match(html, /gov-finding-main/, "Kimi 式两行列表行");
+  assert.match(html, /gov-finding-title-row/);
+  assert.doesNotMatch(html, /gov-findings-head/, "六列表头行已撤掉");
   const empty = findingsTableHtml("d", findings, { query: "nothing" });
   assert.match(empty, /没有匹配的发现/);
 });
@@ -157,10 +175,12 @@ test("详情:证据引用 + 五档处置 + 修复按钮 + 关闭", () => {
   assert.match(html, /<option value="accepted_risk" selected>/);
   assert.equal((html.match(/<option/g) || []).length, 5);
   assert.match(html, /data-gov-repair="F-2" data-dir="d"/);
-  assert.match(html, /data-gov-open-bundle="d"/);
+  assert.match(html, /data-gov-evidence-jump/);
   assert.match(html, /data-gov-fix-submit/);
   assert.match(html, /data-gov-fix-delegate/);
   assert.match(html, /gov-fix-verification/);
+  assert.match(html, /gov-fix-regression/);
+  assert.match(html, /gov-fix-negative/);
   assert.match(html, /gov-fix-patch/);
   // artifact 目标不可修
   const artifact = findingDetailHtml("d", finding, { repairable: false });
@@ -171,4 +191,14 @@ test("详情:证据引用 + 五档处置 + 修复按钮 + 关闭", () => {
 
 test("详情:未选中时给空态", () => {
   assert.match(findingDetailHtml("d", null), /选择一条发现/);
+});
+test("目标搜索不改变已选目标；错误与真实空列表分离",()=>{
+ const list=aggregateTargets([{dir:"demo-2026-11-09-cccccc",target:"/repo/demo-target",findings:0},{dir:"abc-2026-11-08-aaaaaa",target:"/repo/abc",findings:2}]);
+ const html=govTargetsHtml(list,list[0].dir,"DEMO");
+ assert.match(html,/demo-target/);
+ assert.doesNotMatch(html,/data-gov-target-dir="abc-/);
+ assert.match(govTargetsHtml(list,"","nothere"),/没有匹配目标/);
+ assert.match(govTargetsHtml([],"","","error"),/读取失败/);
+ assert.doesNotMatch(govTargetsHtml([],"","","error"),/还没有审计目标/);
+ assert.match(govTargetsHtml([],"","","loading"),/正在读取/);
 });

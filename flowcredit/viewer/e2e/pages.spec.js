@@ -87,3 +87,18 @@ test("设置页:单章节切换、键盘导航与窄屏布局", async ({ page })
   await expect(page.locator("#settings-page")).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+test("安全与关于显示服务实际版本、构建和运行目录", async ({ page, request }) => {
+  const { identity } = await (await request.get("/api/health")).json();
+  await page.goto("/");
+  await page.waitForSelector('body[data-booted="1"]');
+  await page.locator("#settings-btn, #settings-mobile").first().click();
+  await page.locator("#settings-tab-about").click();
+  await expect(page.locator("#settings-version")).toHaveText(identity.build.version);
+  await expect(page.locator("#settings-build")).toContainText(identity.build.id.slice(0, 12));
+  await expect(page.locator("#settings-repo")).toHaveText(identity.stateRoot.runs);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(page.locator("#settings-repo")).toBeVisible();
+  await expect.poll(() => page.locator("#settings-content").evaluate(
+    el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});

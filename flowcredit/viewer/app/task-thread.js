@@ -42,9 +42,107 @@ const FAILURE_HINT = {
   BUDGET_EXHAUSTED_ACTION: "有效动作预算用尽",
   ACTION_REPAIR_EXHAUSTED_NO_VALID: "修复次数用尽，仍未产生有效动作",
   ACTION_REPAIR_EXHAUSTED_PARTIAL: "修复次数用尽，产物仍未通过",
+  /* 主机侧与工具侧的高频码同样要说人话：状态行只给原因，原始码留在错误条目里。 */
+  PROVIDER_TIMEOUT: "模型服务在期限内没有返回",
+  PROVIDER_USAGE_INVALID: "模型返回的用量记录不合法",
+  FETCH_HOST_DENIED: "来源地址不在允许抓取的范围",
+  FETCH_URL_DENIED: "来源地址不是可抓取的 http/https 链接",
+  FETCH_UNRESOLVED: "来源地址无法解析",
+  FETCH_TIMEOUT: "抓取来源超时",
+  FETCH_TOO_LARGE: "来源内容超过抓取上限",
+  FETCH_REDIRECT_LIMIT: "来源重定向次数过多",
+  FETCH_PROXY_REFUSED: "来源需要代理，主机未放行",
+  FETCH_PROXY_UNSUPPORTED: "来源需要代理，主机不支持",
+  FETCH_UNKNOWN: "抓取失败，原因未记录",
+  CONNECTOR_HOST_DENIED: "连接器目标地址不在允许范围",
+  CONNECTOR_URL_DENIED: "连接器地址不合法",
+  CONNECTOR_REDIRECT_DENIED: "连接器跳转目标不在允许范围",
+  CONNECTOR_TIMEOUT: "连接器超时",
+  CONNECTOR_UNKNOWN: "连接器失败，原因未记录",
+  COMMAND_NOT_FOUND: "命令不存在",
+  COMMAND_LAUNCH_FAILED: "命令启动失败",
+  COMMAND_SHELL_SYNTAX: "命令语法不合法",
+  COMMAND_FLAG_REFUSED: "命令包含主机拒绝的参数",
+  COMMAND_INLINE_REFUSED: "命令包含主机拒绝的内联脚本",
+  COMMAND_GIT_REFUSED: "命令包含主机拒绝的 git 操作",
+  COMMAND_GIT_FLAG_REFUSED: "命令包含主机拒绝的 git 参数",
+  COMMAND_GIT_REF_REFUSED: "命令包含主机拒绝的 git 引用",
+  COMMAND_GIT_NETWORK_REFUSED: "命令包含主机拒绝的 git 网络操作",
+  CAPABILITY_TOOL_UNAVAILABLE: "该能力需要的工具当前不可用",
+  CAPABILITY_ACTION_DENIED: "该能力的这个动作被主机拒绝",
+  CAPABILITY_ACTION_INVALID: "该能力的动作参数不合法",
+  CAPABILITY_ACTION_CHANGED: "该能力的动作与契约不一致",
+  CAPABILITY_VERIFIER_UNAVAILABLE: "该能力的验证器当前不可用",
+  ARTIFACT_INVALID: "产物不满足契约",
+  HOST_QUALITY_FAILED: "宿主质量检查未通过",
+  OPERATOR_DENIED: "你拒绝了这次调用",
+  OUTCOME_UNKNOWN: "结果未知，等待对账",
+  POLICY_NO_ACTIONS: "模型没有产生可执行的动作",
+  INVALID_TOOL_RECOVERY: "工具恢复路径不合法",
+  EVIDENCE_PATH_DENIED: "证据路径不在允许范围",
+  EVIDENCE_INVALID: "模型给出的证据引用格式不合法",
+  PLAN_ADDITION_CONTROL_TOOL_REFUSED: "计划扩展调用了主机拒绝的控制工具",
+  CHAIN_BROKEN: "签名链断裂",
+  CHAIN_GAP: "签名链出现缺口",
+  CHAIN_ROLLBACK: "签名链出现回滚",
+  CHAIN_TAMPERED: "签名链被篡改",
+  BUDGET_LEDGER_INVALID: "预算账本不合法",
+  BUDGET_LEDGER_TAMPERED: "预算账本被篡改",
+  BUDGET_RAISE_ONLY: "预算只能上调",
+  CODING_CONTRACT_VIOLATED: "代码契约被违反",
+  CODING_CONTRACT_INCOMPLETE: "代码契约不完整",
+  GOAL_DELIVERABLE_MISSING: "缺少必需交付物，用户目标尚未完成",
+  AUTO_STEP_BLOCKED: "自动步骤被主机拦下",
+  /* 审批与计划：这两个家族的码最容易落到终态上，缺了就会在状态行漏出裸码。 */
+  APPROVAL_TIMEOUT: "授权请求超时，没有人处理",
+  APPROVAL_DENIED: "授权被拒绝，这次调用没有执行",
+  PROPOSAL_MALFORMED: "模型给出的执行提议结构不合法",
+  PLAN_EXTENSION_DISABLED: "本次运行不允许扩展计划",
+  PLAN_BLOCKED: "计划被卡住",
+  PLAN_EXHAUSTED: "计划步骤已用尽",
+  PLAN_INCOMPLETE: "计划没有完成",
+  MODEL_REPORTED_BLOCKED: "模型报告任务受阻",
+  MODEL_CALL_FAILED: "模型调用失败",
+  MODEL_AUTH_FAILED: "模型服务鉴权失败",
+  INSUFFICIENT_EVIDENCE: "证据不足，无法给出结论",
+  EVIDENCE_EMPTY: "没有可用的证据",
+  EVIDENCE_NOT_FOUND: "找不到需要的证据",
+  TOOL_NOT_REGISTERED: "工具未在主机注册",
+  TOOL_ARGUMENTS_INVALID: "工具参数不合法",
+  TOOL_EXECUTION_FAILED: "工具执行失败",
+  TOOL_EFFECT_DENIED: "工具的这次效果被主机拒绝",
+  TOOL_DENIED: "工具被主机拒绝",
+  RESULT_MISSING: "工具没有返回结果",
+  SANDBOX_PATH_DENIED: "沙箱路径不在允许范围",
+  COMMAND_TIMEOUT: "命令超时",
+  COMMAND_DENIED: "命令被主机拒绝",
+  VERIFICATION_FAILED: "独立校验未通过",
+  VERIFICATION_ERROR: "独立校验执行出错",
+  VERIFICATION_UNAVAILABLE: "独立校验器当前不可用",
+  BUDGET_EXHAUSTED: "预算已用尽",
+  COMPOSITION_REGRESSION: "组合检查出现回退",
+  RECOVERY_REQUIRED: "需要先恢复才能继续",
+  RECOVERY_BLOCKED: "恢复路径被主机拦下",
+  RUNTIME_EXCEPTION: "运行过程中出现异常",
+  TASK_TAMPERED: "任务记录被篡改",
+  TRACE_TAMPERED: "运行记录被篡改",
+  TRACE_GAP: "运行记录出现缺口",
+  STAGE_ACTION_DENIED: "阶段门禁拒绝了这次动作",
+  JOB_UNKNOWN: "后台任务状态未知",
+  UNKNOWN_STATE: "状态未知",
 };
 
 const PLAN_GLYPH = { done: "✓", blocked: "✕", abandoned: "–", active: "◐", pending: "○" };
+
+/* 折叠的过程行点名卡住的那一次调用时用的动词：按工具行自己的状态取，
+   不复用状态徽标文案（「已取消于」读不通）。 */
+const BLOCKED_VERB = {
+  failed: "失败于",
+  denied: "拒绝于",
+  cancelled: "取消于",
+  stopped: "停止于",
+  unknown: "结果未知：",
+};
 
 /* The API controller and the renderer must use the same decision identity.
  * Keeping its construction here lets tests cover the exact object dispatched
@@ -60,10 +158,15 @@ export function decisionForPending(pending, allow, remember = false) {
 const TOOL_STATUS = {
   succeeded: ["succeeded", "完成", "ok"],
   running: ["running", "执行中", "live"],
-  waiting: ["waiting", "等待", "pending"],
+  /* 等待不是"还没开始"的中性态：它意味着这一步卡在主机或你这里，
+     所以用 warn 语义色，和"未知""已停止"同一档。 */
+  waiting: ["waiting", "等待", "warn"],
   failed: ["failed", "失败", "bad"],
   denied: ["failed", "已拒绝", "bad"],
   stopped: ["stopped", "已停止", "warn"],
+  /* 审批没通过的那一次调用既不是失败也不是未知：它根本没有被执行。
+     沿用 core/tool-card.js 已有的「已取消」说法，不发明第三套词。 */
+  cancelled: ["cancelled", "已取消", "warn"],
   unknown: ["unknown", "未知", "warn"],
 };
 
@@ -96,7 +199,7 @@ const TOOL_GLYPH = {
   search_corpus: "search", search_cases: "search", query_facts: "search", read_case: "file",
   search_codebase: "search", grep_workspace: "search", repo_map: "folder", find_files: "search",
   calculate_margin: "calc", normalize_units: "table", reconcile_basis: "branch",
-  check_restatement: "branch", run_command: "terminal", terminal: "terminal",
+  check_restatement: "branch", run_command: "terminal", terminal: "terminal", job_control: "terminal",
   working_paper_append: "file", write_document: "file", read_slice: "file", report_blocked: "shield",
   verify: "check", motion_check: "play", git_status: "branch",
   browser_inspect: "globe", browser_act: "globe", spawn_subagents: "branch",
@@ -235,6 +338,12 @@ export function toolOutcome(round, ann = {}, live = {}) {
     const terminal = terminalKind(live.terminal || {});
     if (terminal === "stopped") return { status: "stopped", denied: false, code: "STOPPED_BY_OPERATOR", message: "运行在工具返回前被停止" };
     if (terminal === "failed") return { status: "failed", denied: false, code: "", message: "运行在工具返回前失败" };
+    /* 终态是「已拒绝」：授权没有通过，这次调用没有启动过。
+       写成 unknown 会让人以为结果丢了——结果从来没产生过。 */
+    if (terminal === "denied") {
+      const code = String(((live.terminal || {}).failure || {}).code || "APPROVAL_DENIED");
+      return { status: "cancelled", denied: false, code, message: "授权没有通过，这次调用没有执行" };
+    }
     return { status: "unknown", denied: false, code: "", message: "没有留下这次调用的结果" };
   }
   const result = observation.result || {};
@@ -359,6 +468,18 @@ export function threadStatus(trace, live = {}) {
   const terminal = (trace && trace.terminal) || (live.terminal || {});
   const rounds = (trace && trace.rounds) || [];
   const pending = live.pending || null;
+  /* 停止请求已经发出、运行还没到轮次边界：这是「已请求停止」，不是「已停止」。
+     终态没写进链之前，线程里不允许出现「已停止」三个字。 */
+  if (live.stopRequested && !terminal.status) {
+    return {
+      state: "stopping",
+      label: "已请求停止",
+      tone: "warn",
+      detail: pending
+        ? "停止请求已发出 · 等待中的授权会被作废，运行在轮次边界停下"
+        : "停止请求已发出 · 运行仍在进行，会在轮次边界停下",
+    };
+  }
   if (pending) {
     const question = pending.kind === "question";
     const action = toolAction(pending.tool, pending.arguments);
@@ -376,8 +497,14 @@ export function threadStatus(trace, live = {}) {
   if (known) {
     const [state, label, tone] = known;
     const failure = terminal.failure || {};
+    const code = String(failure.code || "").toUpperCase();
+    /* 终态是 denied，但原因是授权超时：没有人拒绝过任何东西。
+       说「已拒绝」会把责任推给操作员，必须按原因改判。 */
+    const timedOut = kind === "denied" && code === "APPROVAL_TIMEOUT";
     return {
-      state, label, tone,
+      state,
+      label: timedOut ? "审批超时" : label,
+      tone: timedOut ? "warn" : tone,
       detail: kind === "succeeded"
         ? `${rounds.length} 轮 · ${((trace && trace.events) || []).length} 个事件`
         : String(failure.code ? (FAILURE_HINT[failure.code] || failure.code) : ""),
@@ -450,6 +577,7 @@ export function projectTaskThread(trace, live = {}, options = {}) {
   const plan = lastPlan(source);
   items.push({
     kind: "status",
+    reviewRunId: options.reviewRunId || "",
     key: "status",
     state: status.state,
     label: status.label,
@@ -712,11 +840,13 @@ export function projectTaskThread(trace, live = {}, options = {}) {
   const stopped = terminalKind(terminal) === "stopped";
   if (terminal.status && terminal.status !== "succeeded") {
     const code = String(failure.code || "").toUpperCase();
+    /* 授权超时没有人做错任何事：失败卡跟状态行一样用 warn，不染成事故红。 */
+    const timedOut = code === "APPROVAL_TIMEOUT";
     items.push({
       kind: "error",
       key: "error",
       status: stopped ? "stopped" : String(terminal.status),
-      tone: stopped ? "warn" : "bad",
+      tone: (stopped || timedOut) ? "warn" : "bad",
       code: code || String(terminal.status).toUpperCase(),
       message: String(failure.message || ""),
       text: options.failureText ? String(options.failureText(terminal) || "") : "",
@@ -764,17 +894,35 @@ export function projectTaskThread(trace, live = {}, options = {}) {
     });
   }
 
+  /* 同一次调用在等待授权时已经有审批卡在说同一件事；把这条工具行标记出来，
+     渲染层据此收成一行，不再重复参数与展开体。投影语义不变（status 仍是 waiting）。 */
+  if (pending) {
+    const pendingRound = pending.round === undefined ? null : Number(pending.round);
+    for (const item of items) {
+      if (item.kind !== "tool" || item.status !== "waiting") continue;
+      if (pendingRound !== null && Number(item.index) !== pendingRound) continue;
+      item.awaitingApproval = true;
+    }
+  }
+
   // 完成后把活动收进提示词与回答之间；耗时与步骤数都来自链上记录。
   if (terminal.status) {
     const firstTool = items.findIndex(item => item.kind === "tool");
     const toolCount = items.filter(item => item.kind === "tool").length;
     if (firstTool >= 0) {
       const timing = elapsed ? `工作了 ${elapsed} · ` : "";
+      /* 折叠行自己要说清是哪一步出的问题：否则失败运行的第一屏只有
+         「1 个步骤」，读者得先展开才知道卡在哪一次调用上。 */
+      const blocked = terminal.status === "succeeded"
+        ? null
+        : items.find(item => item.kind === "tool" && item.status !== "succeeded") || null;
       items.splice(firstTool, 0, {
         kind: "process", key: "process", count: toolCount, collapsed: true,
         label: "工作过程",
         countLabel: `${timing}${toolCount} 个步骤`,
         elapsed,
+        blockedTool: blocked ? String(blocked.tool || "") : "",
+        blockedVerb: blocked ? (BLOCKED_VERB[blocked.status] || "未完成于") : "",
       });
     }
   }
@@ -973,7 +1121,7 @@ function toolBodyHtml(item, ctx) {
     const diff = browserResult.diff || {};
     const diffText = diff.changed === undefined ? ""
       : diff.size_changed ? "截图尺寸变化"
-        : diff.changed ? `截图变化 ${diff.ratio === null || diff.ratio === undefined ? "（已变化）" : (diff.ratio * 100).toFixed(2) + "%"}`
+        : diff.changed ? `截图变化 ${diff.ratio_bp === null || diff.ratio_bp === undefined ? "（已变化）" : (diff.ratio_bp / 100).toFixed(2) + "%"}`
           : "截图无变化";
     const domDiff = browserResult.dom_diff
       ? `<details class="th-browser-diff"><summary>DOM 文本变化</summary><pre>${esc(browserResult.dom_diff)}</pre></details>` : "";
@@ -1100,6 +1248,7 @@ function toolGroupHtml(item, ctx) {
       <span class="th-mark succeeded" aria-hidden="true">⏺</span>
       <span class="th-tool-call"><code class="th-tool-id">${esc(item.label)}</code><span class="th-tool-target">(×${num(item.count)})</span></span>
       <span class="grow"></span>
+      ${badge("ok", "已完成")}
       <span class="th-chev" aria-hidden="true">▾</span>
     </button>
     <div class="th-result-line">
@@ -1124,14 +1273,20 @@ function toolItemHtml(item, ctx) {
   const action = toolAction(item.tool, item.args);
   const target = action.target || toolTarget(item.args || {});
   const resultLine = resultLineOf(item);
-  const resultFail = !active && (item.status !== "succeeded"
-    || (["run_command", "terminal"].includes(item.tool)
+  /* 只有真失败才把结论行染红。未知、已取消、已停止不是失败：染红会把
+     「结果没产生」说成「结果坏掉了」。 */
+  const resultFail = !active && (["failed", "denied"].includes(item.status)
+    || (item.status === "succeeded"
+      && ["run_command", "terminal"].includes(item.tool)
       && Number((item.observation || {}).result?.exit_code || 0) !== 0));
   const plan = item.planUpdate ? `<div class="th-plan-delta"><div class="th-plan-delta-head">计划更新 · rev ${esc(item.planUpdate.fromRevision)} → ${esc(item.planUpdate.revision)}</div>${item.planUpdate.rows.filter(row => row.changed).map(row => `<div class="th-plan-delta-row ${esc(row.status)}"><span>${PLAN_GLYPH[row.status] || "○"}</span><span>${esc(row.text)}</span><span class="tag">${row.added ? "新增" : "修订"}</span></div>`).join("")}</div>` : "";
-  return `<article class="th-item th-tool ${esc(item.status)}" data-thread-key="${esc(item.key)}" data-open="${open}" data-thread-item="tool">
+  /* 等待授权的那一次调用，审批卡已经把参数、预览和动作说全了；这条行只留一行
+     "哪一步在等"，展开体与结果行由样式收掉，避免同一件事在屏幕上出现两次。 */
+  const awaiting = item.awaitingApproval ? " data-awaiting-approval=\"1\"" : "";
+  return `<article class="th-item th-tool ${esc(item.status)}" data-thread-key="${esc(item.key)}" data-open="${open}" data-thread-item="tool"${awaiting}>
     <button type="button" class="th-tool-head" data-thread-toggle aria-expanded="${open}">
       <span class="th-mark ${esc(item.status)}" aria-hidden="true">⏺</span>
-      <span class="th-tool-call"><code class="th-tool-id">${esc(item.tool)}</code>${target ? `<span class="th-tool-target">(${esc(target)})</span>` : ""}</span>
+      <span class="th-tool-call"><span class="fc-action">${esc(action.label)}</span><code class="th-tool-id">${esc(item.tool)}</code>${target ? `<span class="th-tool-target">(${esc(target)})</span>` : ""}</span>
       <span class="grow"></span>
       ${item.code && item.status !== "succeeded" ? `<code class="th-tool-code">${esc(item.code)}</code>` : ""}
       ${item.status === "running" ? '<span class="th-live-spinner" aria-hidden="true"></span>' : ""}
@@ -1205,16 +1360,17 @@ function statusItemHtml(item) {
   const avatarState = item.state === "running" ? "thinking"
     : item.state === "succeeded" ? "ok"
       : item.state === "failed" ? "bad" : "warn";
-  return `<article class="th-item th-status ${esc(item.state)}" data-thread-key="status" data-thread-item="status" aria-live="polite">
+  return `<article class="th-item th-status ${esc(item.state)}" data-tone="${esc(item.tone || "")}" data-thread-key="status" data-thread-item="status" aria-live="polite">
     <div class="th-avatar-col">${aiAvatarHtml(avatarState, 32)}</div>
     <div class="th-status-main">
-      <div class="th-agent-head"><span class="th-agent-name">FixAccept</span><span class="th-agent-tag">本机 Agent</span></div>
+      <div class="th-agent-head"><span class="th-agent-name">FCode</span><span class="th-agent-tag">本机 Agent</span></div>
       <div class="th-status-line">
         <span class="th-status-dot" aria-hidden="true"></span>
         <span class="th-status-label">${esc(item.label)}</span>
         ${item.elapsed ? `<span class="th-status-elapsed" data-thread-clock data-started-at="${esc(item.startedAt)}" data-live="${item.live ? "1" : "0"}" aria-live="off">${esc(item.elapsed)}</span>` : ""}
         ${detail ? `<span class="th-status-detail">${esc(detail)}</span>` : ""}
         <span class="grow"></span>
+        ${item.reviewRunId ? `<button type="button" class="th-mini" data-case-open="${esc(item.reviewRunId)}">交给治理复核</button>` : ""}
         <button type="button" class="th-mini" data-rail-open>运行详情</button>
       </div>
       ${facts.length ? `<div class="th-status-facts">${facts.map(fact => `<span>${esc(fact)}</span>`).join("")}</div>` : ""}
@@ -1226,7 +1382,7 @@ function statusItemHtml(item) {
 
 function userItemHtml(item) {
   return `<article class="th-item th-user" data-thread-key="${esc(item.key)}" data-thread-item="user" data-objective="1">
-    ${item.chips && item.chips.length ? `<div class="th-user-head"><span class="th-who">任务</span><span class="th-chips">${item.chips.map(chip => `<span class="th-chip">${esc(chip)}</span>`).join("")}</span></div>` : ""}
+    <div class="th-user-head"><span class="th-who">任务</span>${item.chips && item.chips.length ? `<span class="th-chips">${item.chips.map(chip => `<span class="th-chip">${esc(chip)}</span>`).join("")}</span>` : ""}</div>
     <div class="th-user-text">${esc(item.text)}</div>
   </article>`;
 }
@@ -1241,13 +1397,17 @@ function operatorItemHtml(item) {
 function approvalItemHtml(item, ctx) {
   if (item.resolved) {
     const outcome = item.outcome;
-    const label = outcome === "granted" ? "已允许" : outcome === "denied" ? "已拒绝" : outcome === "aborted" ? "已中止" : "结果未记录";
-    const tone = outcome === "granted" ? "ok" : outcome === "unresolved" ? "warn" : "bad";
+    /* 超时不是拒绝：后端把超时也写成 approval_denied 且 by="operator"，
+       照抄会把一次没人处理的事件说成「操作员拒绝了它」。 */
+    const timedOut = outcome === "denied" && String(item.code || "").toUpperCase() === "APPROVAL_TIMEOUT";
+    const label = outcome === "granted" ? "已允许" : timedOut ? "超时未决" : outcome === "denied" ? "已拒绝" : outcome === "aborted" ? "已中止" : "结果未记录";
+    const tone = outcome === "granted" ? "ok" : (outcome === "unresolved" || timedOut) ? "warn" : "bad";
+    const by = timedOut ? "无人处理" : (item.by ? `${item.by}${item.remember ? " · 本运行免询" : ""}` : "");
     return `<article class="th-item th-approval resolved" data-thread-key="${esc(item.key)}" data-thread-item="approval">
       <div class="th-approval-line">
         <span class="th-ic">${icon(outcome === "granted" ? "check" : "shield")}</span>
         <span class="th-approval-title">审批 · ${esc(item.tool || "工具调用")}</span>
-        ${badge(tone, label)}${item.by ? `<span class="th-approval-by">${esc(item.by)}${item.remember ? " · 本运行免询" : ""}</span>` : ""}
+        ${badge(tone, label)}${by ? `<span class="th-approval-by">${esc(by)}</span>` : ""}
         ${item.code ? `<code class="th-approval-code">${esc(item.code)}</code>` : ""}
         <span class="grow"></span>
         <span class="th-approval-round">第 ${esc(item.round)} 轮</span>
@@ -1348,10 +1508,15 @@ function recoveryActionHtml(code) {
 }
 
 function errorItemHtml(item) {
+  /* 结论（text）与原始报错（message）经常是同一句话：只留结论，原始码仍在标题右侧。
+     不去重时同一句英文会在失败卡里出现两次。 */
+  const text = String(item.text || "");
+  const message = String(item.message || "");
+  const duplicated = !!message && (message === text || (!!text && (text.includes(message) || message.includes(text))));
   return `<article class="th-item th-error ${esc(item.tone || "bad")}" data-thread-key="error" data-thread-item="error" role="alert">
     <div class="th-error-head"><span class="th-ic">${icon("alert")}</span><span class="th-error-title">${esc(item.status === "stopped" ? "运行已停止" : item.status === "unknown" ? "运行状态未知" : "运行未能完成")}</span><span class="grow"></span><code class="th-tool-code">${esc(item.code)}</code></div>
-    ${item.text ? `<p class="th-error-text">${esc(item.text)}</p>` : ""}
-    ${item.message ? `<p class="th-note">${esc(item.message)}</p>` : ""}
+    ${text ? `<p class="th-error-text">${esc(text)}</p>` : ""}
+    ${message && !duplicated ? `<p class="th-note">${esc(message)}</p>` : ""}
     ${item.recoverHtml || ""}
     ${item.actionsHtml ? `<div class="th-answer-actions">${item.actionsHtml}</div>` : ""}
     ${item.detailHtml ? `<details class="th-answer-detail" data-keep="error-detail"><summary>失败依据与判断</summary><div class="th-answer-detail-body">${item.detailHtml}</div></details>` : ""}
@@ -1360,10 +1525,14 @@ function errorItemHtml(item) {
 
 /** 单条条目的 HTML。ctx 携带产品侧注入（审批动词、写入判定、详情渲染）。 */
 function processItemHtml(item) {
+  const blocked = item.blockedTool
+    ? `<span class="th-process-blocked">${esc(item.blockedVerb || "未完成于")} ${esc(item.blockedTool)}</span>`
+    : "";
   return `<article class="th-item th-process" data-thread-key="process" data-thread-item="process">
     <button type="button" class="th-process-toggle" data-process-toggle aria-expanded="${item.collapsed ? "false" : "true"}">
       <span class="th-process-label">${esc(item.label || "执行过程")}</span>
       <span class="th-process-count">${esc(item.countLabel || `${item.count} 个工具`)}</span>
+      ${blocked}
       <span class="th-chev" aria-hidden="true">▾</span>
     </button>
   </article>`;

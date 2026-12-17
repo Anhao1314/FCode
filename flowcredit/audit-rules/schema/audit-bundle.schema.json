@@ -136,6 +136,31 @@
           "type": "integer",
           "minimum": 1
         },
+        "quality_tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "status"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "rea": {
           "type": "object",
           "additionalProperties": false,
@@ -301,6 +326,10 @@
           "minimum": 0
         },
         "unverified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_detected": {
           "type": "integer",
           "minimum": 0
         }
@@ -510,6 +539,7 @@
               "status": {
                 "enum": [
                   "executed",
+                  "partial",
                   "not_applicable",
                   "skipped",
                   "error",
@@ -521,6 +551,10 @@
                 "minimum": 0
               },
               "files_scanned": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "read_errors": {
                 "type": "integer",
                 "minimum": 0
               },

@@ -118,6 +118,9 @@ class ChatProviderConfig:
     supports_reasoning: bool = False
     reasoning_field: str = "reasoning_content"
     supports_effort: bool = False
+    #: Per-request thinking level for transports that accept
+    #: ``reasoning_effort``. Empty means the provider default.
+    reasoning_effort: str = ""
     temperature_mode: str = "send-configured"
     json_mode: bool = True
     stream: bool = True
@@ -261,8 +264,11 @@ def _remote_config(
     )
 
 
+KIMI_CHAT_EFFORT_MODELS = frozenset(("kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"))
+
+
 def _kimi_config(overrides: dict[str, Any]) -> ChatProviderConfig:
-    return _remote_config(
+    config = _remote_config(
         "kimi",
         "Kimi",
         overrides,
@@ -277,6 +283,7 @@ def _kimi_config(overrides: dict[str, Any]) -> ChatProviderConfig:
         price_as_of_env="KIMI_PRICE_AS_OF",
         price_source_env="KIMI_PRICE_SOURCE",
     )
+    return replace(config, supports_effort=config.model in KIMI_CHAT_EFFORT_MODELS)
 
 
 def _deepseek_config(overrides: dict[str, Any]) -> ChatProviderConfig:

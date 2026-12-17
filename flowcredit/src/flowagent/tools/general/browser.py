@@ -2,9 +2,24 @@
 
 The browser itself runs in a small Node/Playwright sidecar. Playwright is an
 optional viewer dev dependency: when it is absent this tool returns
-``available: false`` instead of failing the run. The URL policy is host-owned
-and deliberately narrow — loopback ``http(s)`` only. That makes the tool useful
-for a local preview without turning it into an SSRF or public-web egress path.
+``available: false`` instead of failing the run.
+
+The URL policy is host-owned. Loopback-only is necessary but not sufficient:
+"it is a local port" says nothing about whether the host authorized *that*
+service. A read-only tool pointed at ``http://127.0.0.1:8642/api/runs`` reads
+another run's data into the model context — a side effect the operator never
+approved. So a target needs two things:
+
+* loopback ``http(s)`` (no public web, no credentials in the URL);
+* an origin the **host** explicitly authorized, via
+  ``FCODE_BROWSER_ALLOW_ORIGINS`` — either exact origins
+  (``http://127.0.0.1:5173``) or the named class ``loopback``. Empty means
+  "no browser targets"; the tool refuses with the reason and does not open a
+  browser.
+
+The console's own origin (``FCODE_CONSOLE_PORT``) is refused unconditionally,
+even under ``loopback``: browsing the product's own API is never a preview use
+case, and it is the shortest path from "read-only" to another user's data.
 """
 
 from __future__ import annotations
@@ -28,7 +43,14 @@ from urllib.parse import quote, urlsplit
 
 from ...core.contracts import AgentError
 
-__all__ = ["BrowserRunner", "browser_artifact_dir", "validate_browser_url"]
+__all__ = [
+    "BrowserRunner",
+    "browser_allow_origins",
+    "browser_artifact_dir",
+    "browser_policy",
+    "console_ports",
+    "validate_browser_url",
+]
 
 MAX_URL_CHARS = 2_000
 MAX_TEXT_CHARS = 40_000
@@ -41,6 +63,65 @@ def browser_artifact_dir() -> Path:
     return Path(override) if override else Path(tempfile.gettempdir()) / "fcode-browser"
 
 
+#: The named class in ``FCODE_BROWSER_ALLOW_ORIGINS`` that admits any loopback
+#: origin. Anything else in the list must be an exact ``scheme://host:port``.
+LOOPBACK_CLASS = "loopback"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def console_ports() -> frozenset[int]:
+    """Ports the product's own console listens on (refused as browser targets).
+
+    Only the port is named, by the host, never by the model: the console's
+    origin is the one loopback service whose data is never preview material.
+    """
+    ports: set[int] = {8642}
+    for name in ("FCODE_CONSOLE_PORT", "FCODE_PORT"):
+        raw = os.environ.get(name, "").strip()
+        if raw.isdigit():
+            ports.add(int(raw))
+    return frozenset(ports)
+
+
+def browser_allow_origins() -> tuple[str, ...]:
+    """``FCODE_BROWSER_ALLOW_ORIGINS`` as a tuple of lowercase entries.
+
+    Entries are exact origins (``http://127.0.0.1:5173``) or the class
+    ``loopback``; ``*`` is honoured as "the loopback class" because the tool can
+    never reach anything else, but it is not a wildcard over the internet.
+    """
+    raw = os.environ.get("FCODE_BROWSER_ALLOW_ORIGINS", "")
+    entries: list[str] = []
+    for item in raw.replace(";", ",").replace("\n", ",").split(","):
+        entry = item.strip().lower().rstrip("/")
+        if entry and entry not in entries:
+            entries.append(entry)
+    return tuple(entries)
+
+
+def _origin_of(parsed) -> str:
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or _DEFAULT_PORTS.get(scheme)
+    return f"{scheme}://{host}:{port}"
+
+
+def browser_policy() -> dict[str, Any]:
+    """The same origin rule, in the shape the Node sidecars enforce on requests.
+
+    A page can fetch more than its own URL: without this the preview at
+    ``:5173`` could read ``127.0.0.1:8642/api/runs`` and render it into the DOM
+    that ``browser_inspect`` returns. Subresources are held to the same
+    authorization as the entry URL, so there is one rule, not two.
+    """
+    entries = browser_allow_origins()
+    return {
+        "origins": [entry for entry in entries if entry != LOOPBACK_CLASS],
+        "loopback": LOOPBACK_CLASS in entries,
+        "deny_ports": sorted(console_ports()),
+    }
+
+
 def _loopback(host: str) -> bool:
     value = str(host or "").strip().lower().strip("[]")
     if value in ("localhost", "127.0.0.1", "::1"):
@@ -51,7 +132,15 @@ def _loopback(host: str) -> bool:
         return False
 
 
-def validate_browser_url(url: str) -> str:
+def validate_browser_url(url: str, *, allow_origins: tuple[str, ...] | None = None,
+                         console_port: frozenset[int] | None = None) -> str:
+    """Return ``url`` if it is an authorized loopback preview; raise otherwise.
+
+    Authorization is the host's (``browser_allow_origins``); the loopback check
+    stays because it is the only thing that keeps this from being an SSRF path
+    when the operator's list is wrong. The console's own port is refused before
+    the list is consulted.
+    """
     value = str(url or "").strip()
     if not value or len(value) > MAX_URL_CHARS:
         raise AgentError("BROWSER_URL_INVALID", "url must be a non-empty loopback URL")
@@ -71,6 +160,22 @@ def validate_browser_url(url: str) -> str:
         )
     if port is not None and not 1 <= port <= 65535:
         raise AgentError("BROWSER_URL_INVALID", "url port is out of range")
+    refused_ports = console_ports() if console_port is None else console_port
+    effective_port = port or _DEFAULT_PORTS[parsed.scheme]
+    if effective_port in refused_ports:
+        raise AgentError(
+            "BROWSER_ORIGIN_DENIED",
+            "the console's own origin is never a browser target; "
+            "point the preview at the app's dev server instead",
+        )
+    allowed = browser_allow_origins() if allow_origins is None else allow_origins
+    origin = _origin_of(parsed)
+    if LOOPBACK_CLASS not in allowed and origin not in allowed:
+        raise AgentError(
+            "BROWSER_ORIGIN_DENIED",
+            "this loopback origin is not authorized; the host names preview "
+            "origins in FCODE_BROWSER_ALLOW_ORIGINS (exact origins or 'loopback')",
+        )
     return value
 
 
@@ -320,6 +425,8 @@ class BrowserRunner:
             "max_elements": max(1, min(int(max_elements), MAX_ELEMENTS)),
             "screenshot_path": str(image),
             "dom_path": str(dom),
+            # 子资源与入口 URL 同一条授权规则：页面自己不能去读别的环回服务。
+            "network_policy": browser_policy(),
         }
         started = time.perf_counter()
         data, error = self._run_payload(payload)
@@ -425,6 +532,7 @@ class BrowserRunner:
             "before_path": str(before),
             "after_path": str(after),
             "dom_path": str(dom),
+            "network_policy": browser_policy(),
         }
         if safe_url:
             payload["url"] = safe_url
@@ -488,7 +596,9 @@ class BrowserRunner:
             "after_sha256": after_hash,
             "size_changed": False,
             "changed_pixels": None,
-            "ratio": None,
+            # Integer basis points: screenshot diffs are evidence and must be
+            # chain-safe (no floats in canonical JSON).
+            "ratio_bp": None,
         }
         try:
             from PIL import Image, ImageChops  # type: ignore[import-not-found]
@@ -505,7 +615,7 @@ class BrowserRunner:
             changed = sum(histogram[1:])
             total = left.size[0] * left.size[1]
             result["changed_pixels"] = changed
-            result["ratio"] = round(changed / total, 6) if total else None
+            result["ratio_bp"] = int(round(changed * 10_000 / total)) if total else None
             return result
         except Exception:  # noqa: BLE001 — pixel comparison is evidence, not a gate
             return result

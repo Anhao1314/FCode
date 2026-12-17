@@ -19,6 +19,8 @@
 | 崩溃恢复与幂等 | `runtime/loop.py`:真 SIGKILL 后从事件链重建,断言无轮次重复;`store.load` 的 CAS 纪律连审计探针也被约束 | `python demo.py crash` |
 | 可观测性 | `trajectory/recorder.py`;trace 含完整事件链,前端可回放并重验哈希 | `python demo.py full --open` |
 | 双模型接入 | `providers/openai_compat.py`:OpenAI 兼容引擎,价格主机审定(µUSD 整数)、调用前预留;实测接通 deepseek-flash 与 TypeSafe Jev(systemone 决策模型) | 冒烟记录见 `docs/`;付费在线评测按纪律保持 `NOT_RUN` |
+| 可审计自我迭代 | `evolution/`:Genome、失败聚类、提示变异、隔离 Arena、硬门禁、HMAC EvolutionLedger 与人工晋级/回滚;治理区「进化」同源 | `PYTHONPATH=src python3 -m flowagent.evolution demo` |
+| 独立验收缺陷修复 | `flowaudit/acceptance/` + `viewer/gov_fixes.py`:基线/候选 tree hash、冻结契约、三值裁决、DefectCase、审批绑定、journaled apply 与 `not_detected` 语义 | `PYTHONPATH=src:viewer python3 scripts/reform01_experiments.py` |
 
 ## 二、Agent 安全与评测(审计域 flowaudit)
 
@@ -53,7 +55,7 @@
 ## 四、明确未覆盖(诚实清单)
 
 - **RAG / 向量检索**:没有。工具是精确读取,不是检索。
-- **多智能体编排**:没有。单 Agent 执行,理由见 design-decisions;并行探针留给子代理扩展。
+- **多智能体编排**:一层扇出已落地——`spawn_subagents` 派生 1–4 个只读子代理或 1–3 个写子代理(都拿父工作区的隔离副本;写子代理可跑命令,改动由父代理 `apply_child_changes` 逐文件冲突检测后合回);默认阻塞返回摘要,`wait=false` + `subagent_join` 支持跨轮收结果。深度硬限 1(子代理不能再派生,与 Claude Code / Codex 一致)。没有的是更深的编排图与跨运行调度,理由见 design-decisions。
 - **在线模型评测**:已冒烟(deepseek-flash / jev-1.14.0 均实测可用),付费正式评测按纪律保持 `NOT_RUN`——凭据存在不等于授权。
 - **OS 级沙箱**:重放隔离是"审计钩子 + env 剥离 + 临时副本"强度,不是容器/VM;容器层在路线图(Sprint 4)。
 - **分布式**:单机 SQLite,无多副本与分布式锁。

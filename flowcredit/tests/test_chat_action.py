@@ -344,11 +344,11 @@ class ConfirmEndpointTests(unittest.TestCase):
     def base(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
-    def propose(self) -> tuple[str, str]:
+    def propose(self, text="帮我查查周三的高铁票") -> tuple[str, str]:
         """One chat turn that ends in a proposal; returns (thread, message)."""
         req = urllib.request.Request(
             f"{self.base()}/api/chat/send",
-            data=json.dumps({"text": "帮我查查周三的高铁票", "model": "mock"}).encode("utf-8"),
+            data=json.dumps({"text": text, "model": "mock"}).encode("utf-8"),
             method="POST",
             headers={"Content-Type": "application/json"},
         )
@@ -368,6 +368,44 @@ class ConfirmEndpointTests(unittest.TestCase):
         assistant = thread["messages"][-1]
         self.assertEqual(assistant["action"]["mode"], "research")
         return thread_id, assistant["id"]
+
+    def test_direct_work_intake_keeps_long_objective_or_refuses_before_run(self):
+        text = "甲" * 7996 + "禁止部署"
+        payload = {"template": "general-research", "message": text}
+        status, raw = request(f"{self.base()}/api/intake", method="POST", payload=payload)
+        self.assertEqual(status, 200, raw)
+        task = json.loads(raw)["task"]
+        self.assertEqual(task["objective"], text)
+        task["model"] = "mock"
+        status, raw = request(f"{self.base()}/api/runs", method="POST", payload=task)
+        self.assertEqual(status, 202, raw)
+        self.assertEqual(json.loads(raw)["objective"], text)
+        for route, body, field in (("runs", task, "objective"), ("intake", payload, "message")):
+            body[field] += "!"
+            status, _ = request(f"{self.base()}/api/{route}", method="POST", payload=body)
+            self.assertEqual(status, 400)
+
+    def test_both_routes_preserve_a_transcript_larger_than_the_spec_limit(self):
+        text = "文" * 1800 + "只读，不能部署"
+        thread_id, message_id = self.propose(text)
+        _, raw = request(f"{self.base()}/api/chat/threads/{thread_id}")
+        user = json.loads(raw)["messages"][0]
+        ref = {"version": "fcode.chat-origin/v2", "threadId": thread_id, "messageId": user["id"]}
+        payload = {"template": "general-research", "objective": "整理一份只读报告",
+                   "model": "mock", "spec": {"mode": "script", "origin_thread": ref}}
+        status, raw = request(f"{self.base()}/api/runs", method="POST", payload=payload)
+        self.assertEqual(status, 202, raw)
+        origin = json.loads(raw)["spec"]["origin_thread"]
+        self.assertEqual(origin["messages"], [{"role": "user", "text": text}])
+        ref["messages"] = [{"role": "user", "text": "forged"}]
+        status, _ = request(f"{self.base()}/api/runs", method="POST", payload=payload)
+        self.assertEqual(status, 400)
+        status, raw = request(f"{self.base()}/api/chat/threads/{thread_id}/confirm",
+                              method="POST", payload={"messageId": message_id, "model": "mock"})
+        self.assertEqual(status, 202, raw)
+        frozen = json.loads(raw)["run"]["spec"]["origin_thread"]
+        self.assertEqual(frozen["messages"][0]["text"], text)
+        self.assertEqual(frozen["chainHead"], origin["chainHead"])
 
     def test_confirm_creates_one_governed_run_anchored_to_the_thread(self) -> None:
         thread_id, message_id = self.propose()

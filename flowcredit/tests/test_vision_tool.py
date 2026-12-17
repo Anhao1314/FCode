@@ -59,19 +59,49 @@ class _FakeClient:
 
 
 class _Budget:
+    """Stand-in for ``runtime.budget.Budget``: the real class now also carries
+    call identities and records transport attempts, so the fake accepts them."""
+
     def __init__(self) -> None:
         self.charged: tuple[int, int] | None = None
         self.settled: dict | None = None
+        self.requests: list[dict] = []
 
-    def charge_call(self, *, tokens: int, cost_microusd: int) -> None:
+    def charge_call(self, *, tokens: int, cost_microusd: int, **kwargs) -> None:
         self.charged = (tokens, cost_microusd)
 
     def settle_call(self, **kwargs) -> None:
         self.settled = kwargs
 
+    def settle_usage(self, facts, **kwargs):
+        """The real Budget settles through the shared rule; record the decision."""
+        from flowagent.runtime.budget import Settlement
+
+        self.settled = dict(kwargs, status=facts.status)
+        self.facts = facts
+        known_tokens = facts.tokens if facts.status in ("present", "partial") else None
+        known_cost = facts.cost_microusd if facts.status in ("present", "partial") else None
+        return Settlement(
+            status=facts.status,
+            reserved_tokens=kwargs["reserved_tokens"],
+            reserved_cost_microusd=kwargs["reserved_cost_microusd"],
+            known_tokens=known_tokens, known_cost_microusd=known_cost,
+            token_delta=(0 if known_tokens is None
+                         else known_tokens - kwargs["reserved_tokens"]),
+            cost_delta=(0 if known_cost is None
+                        else known_cost - kwargs["reserved_cost_microusd"]),
+            retained_tokens=(kwargs["reserved_tokens"] if known_tokens is None else 0),
+            retained_cost_microusd=(kwargs["reserved_cost_microusd"]
+                                    if known_cost is None else 0),
+            source=facts.source,
+        )
+
+    def record_provider_request(self, **kwargs) -> None:
+        self.requests.append(kwargs)
+
 
 class _ExhaustedBudget(_Budget):
-    def charge_call(self, *, tokens: int, cost_microusd: int) -> None:
+    def charge_call(self, *, tokens: int, cost_microusd: int, **kwargs) -> None:
         raise AgentError("BUDGET_EXCEEDED", "call budget exhausted")
 
 
@@ -188,9 +218,32 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertIsNotNone(budget.charged)
             self.assertGreater(budget.charged[0], 0)
-            self.assertEqual(budget.settled["actual_tokens"], 110)
-            self.assertEqual(budget.settled["actual_cost_microusd"], 12)
+            # The settlement now carries the shared decision shape.
+            self.assertEqual(budget.settled["status"], "present")
+            self.assertEqual(budget.facts.tokens, 110)
+            self.assertEqual(budget.facts.cost_microusd, 12)
             self.assertEqual(result["usage"]["reserved_tokens"], budget.charged[0])
+
+    def test_usage_without_a_usage_block_keeps_the_reservation(self) -> None:
+        """The old vision rule kept the reserve; it must keep doing so via the
+        shared rule, and say so rather than presenting the reserve as usage."""
+        class _NoUsage(_FakeClient):
+            def inspect(self, image, media_type, *, questions, kind="free",
+                        choices=None, detail=None):
+                return {"summary": "", "answers": [], "kind": kind, "choices": [],
+                        "usage": {}, "request_id": "r1", "request_sha256": "a" * 64,
+                        "image_sha256": "b" * 64, "confidence_reported": False}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            budget = _Budget()
+            runtime, _, _, _ = self._runtime(pathlib.Path(tmp), client=_NoUsage(),
+                                            budget=budget)
+            result = runtime.inspect({"path": "shot.png", "questions": ["q"]})
+            self.assertTrue(result["ok"])
+            self.assertEqual(budget.settled["status"], "missing")
+            self.assertEqual(result["usage"]["usage_status"], "missing")
+            self.assertTrue(result["usage"]["retained_tokens"])
+            self.assertIsNone(result["usage"]["known_tokens"])
 
     def test_budget_exhaustion_propagates_before_the_network(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -10,13 +10,15 @@
 
 FCode 把目标变成一段可检查的工作过程：模型负责理解与提议，Runtime 负责计划、权限、预算、执行、验证与恢复，人始终保留关键决定的控制权。
 
+**FCode 是主产品品牌；FixAccept 指其中的缺陷修复与独立验收能力。** 历史仓库名、配置目录和内部标识继续保留 FixAccept / FCODE，以兼容既有数据与部署，不代表产品仍叫 FixAccept。REFORM 与历史验收文档保留当时的命名作为记录，不回写。
+
 Python 包名为 `flowagent`。金融研究是第一个示例域，运行内核本身不绑定行业。
 
 ## 不是更会回答，而是更能负责
 
 一个 Agent 说自己完成了，并不等于工作真的完成。
 
-在这个内核之上，FCode 构建了审计域 `flowaudit`——审计其他 agent 应用的 agent，见仓库首页与 [能力图谱](docs/capability-map.md)。
+在这个内核之上，FCode 把**缺陷修复与独立验收**做成 FixAccept 能力，并构建审计域 `flowaudit`——审计其他 agent 应用的 agent，见仓库首页与 [能力图谱](docs/capability-map.md)。
 
 FCode 更关心另一组问题：它读了哪些证据，调用了什么工具，为什么被允许执行，失败后能否恢复，结果能否由独立过程复算。可信不来自模型的自述，而来自可验证的运行记录。
 
@@ -73,18 +75,22 @@ python demo.py
 在 `flowcredit` 目录执行：
 
 ```bash
-python viewer/server.py --repo . --port 8642
+python3 scripts/start_fcode.py
 ```
 
-打开 `http://127.0.0.1:8642/`。默认落在 **Work 工作台**：项目、运行看板与待处理事项；Chat、任务历史、审批、轨迹回放和运行控制仍在同一壳内。
+打开 `http://127.0.0.1:8683/`。默认落在 **Work 工作台**：项目、运行看板与待处理事项；Chat、任务历史、审批、轨迹回放和运行控制仍在同一壳内。
+
+已完成的工作可通过「交给治理复核」创建复核记录，保留原运行和证据快照。提交复核后仍需人工判断。可在「设置 → 安全与关于」查看版本、启动构建和运行记录目录。
+
+启动器默认仅监听本机。已有 8683 工作区沿用 `work/project-convergence-01/state/preview`，新环境使用 `work/local-state`。其他工作区请显式指定 `--state-dir` 和独立的 `--port`，不要与其他进程共用状态。启动器不导入历史凭据。视频核验需在 PATH 提供 FFmpeg 或设置 `FCODE_FFMPEG`。
 
 ### 打开审计台
 
 同一服务提供只读的发现账本：
 
 ```bash
-python audit.py audit fixtures/demo-target
-# 浏览器打开 http://127.0.0.1:8642/ → 侧栏「审计台」(或直接 #/audit；旧 /audit.html 链接 302 到 #/audit)
+# 从治理对话输入 /挖洞 flowcredit/fixtures/demo-target
+# 浏览器打开 http://127.0.0.1:8683/#/audit
 ```
 
 制品审计（没有源码的 `.app` / 二进制 / JS 树）用 REA 证据：
@@ -97,13 +103,27 @@ python audit.py audit /Applications/EvoX.app \
 审计台读取 `work/audit/<audit_id>/` 的 bundle 与 PoC Evidence，不执行目标；
 方法见 [REA 制品证据融合](docs/integration-rea.md)。
 
+### 修复不是“应用成功”，而是“独立验收通过”
+
+Fixer 不再把 `git apply --check` 当作可批准条件。候选补丁会进入基线副本与候选副本，
+由宿主执行冻结的验收契约：缺陷复现、候选行为、回归和负对照，最后得到
+**ACCEPT / REJECT / UNKNOWN**。只有 ACCEPT 能进入人工批准；批准绑定补丁、基线、
+契约和证据哈希，应用前再次重算，并用 journal 对账中断状态。
+
+FlowAudit 的回归比较也同步收紧：规则未再次命中只记为 `not_detected`，
+只有对应的 DefectCase 已 ACCEPT 且成功应用，才进入 `fixed`。详见
+[Fixer 独立验收通道](docs/gov-fixes.md) 与
+[REFORM-01 验收报告](docs/reform-01-acceptance-first.md)、
+[验收器信任边界](docs/reform-01-1-verifier-trust.md) 与
+[执行隔离](docs/reform-02-isolation.md)。
+
 ### 解剖一个网站时，实际发生了什么
 
 Web 目标走治理化链路，不在 CLI 里直接抓 URL：
 
 - **治理化快照**：按 robots 与同源策略抓取，记录 UA、出口、robots 判定、页面覆盖与跳过原因；资产带哈希，部署锚点只存哈希与计数，便于下次直接 diff。
 - **运行时证据**：可选 Playwright 观察面记录真实第三方 origin、控制台错误、同源链接与存储键名（不取值）；挑战页如实记为证据，不破解。
-- **规则集 v11**：30 条活跃规则（AGI 10 / VIBE 13 / WEB 7），新增 WEB-01–WEB-07 覆盖第三方脚本、SRI、内联事件、`eval`、sourcemap、安全响应头、运行时第三方源。
+- **规则集 v12**：33 条活跃规则（AGI 10 / VIBE 16 / WEB 7）；新增可选 lizard/jscpd 非 Python 复杂度与跨文件重复块事实（`--quality-tools`），Web/VIBE 规则见 `audit-rules/`。
 - **隐私与留存**：中性 UA / 可选出口代理 / 浏览器级请求头；审计目录可整体 AES-256 加密归档（`*.tar.enc`），默认保留 5 份。
 - **受控覆盖**：同源子页面按上限与节流抓取，跳过原因逐条记录。
 
@@ -180,7 +200,7 @@ python demo.py all
 PYTHONPATH=src python -m flowagent.benchmark --output work/runtime-benchmark/latest
 ```
 
-历史文档记录的回归规模（非本次重新运行）：**1,533 项 Python 测试（含审计域 flowaudit 的契约与端到端测试）、446 项前端测试、59 个端到端场景、19 个版本化 Runtime 任务、27 项通用任务评测（general-agent-benchmark/v1，另见 [general-benchmark.md](docs/general-benchmark.md)）**。数字口径与逐条复现命令见 [能力图谱](docs/capability-map.md)。原生桌面验收另覆盖真实项目交付、连续审批、工具 diff／命令输出，以及实时与历史线程一致性。
+不同版本的回归规模见对应提交的 [CI 记录](https://github.com/Anhao1314/FCode/actions)。任务集说明与逐条复现命令见 [能力图谱](docs/capability-map.md)。原生桌面验收另覆盖真实项目交付、连续审批、工具 diff／命令输出，以及实时与历史线程一致性。
 
 任务基准的离线实测为：独立 verifier `18/19`（保留一个预置错误交付）、崩溃恢复 `3/3`、未知结果安全处理 `3/3`、回放等价 `18/18`、篡改检测 `1/1`，越权与重复副作用均为 `0`。正常链和 SIGKILL 证据见 [任务基准](docs/runtime-benchmark.md)；这不是实际模型成功率，本轮 `ONLINE_MODEL=NOT_RUN`。
 
@@ -211,6 +231,7 @@ PYTHONPATH=src python -m flowagent.benchmark --output work/runtime-benchmark/lat
 | 文档 | 内容 |
 | --- | --- |
 | [架构](docs/architecture.md) | Runtime、状态、存储与执行链 |
+| [最新版集成](docs/integration-latest-20261209.md) | UI-01–06 / DR-01–06 集成、冲突取舍、门禁与服务边界 |
 | [任务基准](docs/runtime-benchmark.md) | 19 项任务、独立 verifier、指标与证据路径 |
 | [演示脚本](docs/demo-script.md) | 正常链、审批拒绝、SIGKILL 与 verifier 拒绝 |
 | [环境配置](docs/environment.md) | 离线运行、可选 Provider 与命令白名单示例 |
@@ -229,6 +250,7 @@ PYTHONPATH=src python -m flowagent.benchmark --output work/runtime-benchmark/lat
 | [治理上下文与记忆核心](docs/gov-memory.md) | 制度文件、分段快照、压缩与只读 JIT 工具 |
 | [目标级蜂群](docs/gov-swarm.md) | 多目标 fan-out：宿主并发调度、取消/重试与运行图 |
 | [Fixer 修复通道](docs/gov-fixes.md) | 补丁隔离验证、人工批准、写回与自动复扫 |
+| [进化实验室](docs/evolution.md) | M1：提示 Genome、隔离 Arena、硬门禁与签名 EvolutionReceipt |
 | [桌面设计](docs/desktop-design.md) | Work 控制台的结构与交互 |
 | [重构评估](docs/refactor-evaluation.md) | 技术债、模块边界与演进记录 |
 

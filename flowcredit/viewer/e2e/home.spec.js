@@ -29,6 +29,7 @@ test("首页快捷建议只填入 composer,不自动提交", async ({ page }) =>
 
 test("⌘K 命令面板:开合、过滤、键盘导航", async ({ page }) => {
   await page.goto("/");
+  await page.waitForSelector('body[data-booted="1"]');
   await page.keyboard.press("ControlOrMeta+k");
   const overlay = page.locator("#palette");
   await expect(overlay).toBeVisible();

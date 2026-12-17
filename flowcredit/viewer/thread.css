@@ -28,16 +28,6 @@ body {
    对齐 Kimi 桌面端：侧栏顶部 [工作 | 对话] 分段开关，切换整个侧栏内容；
    主区 wordmark 随模式挂 WORK 徽章（黑底白字，KIMI WORK 同款）。 */
 .mode-switch { display: flex; gap: 4px; margin: 0 0 10px; }
-.mode-opt {
-  flex: 1; height: 32px;
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  border: 0.5px solid transparent; border-radius: 10px; background: transparent;
-  color: var(--text-3); font-size: 13px; cursor: pointer;
-  transition: background-color .15s, color .15s, border-color .15s;
-}
-.mode-opt .s-icon, .mode-opt .d-icon { width: 15px; height: 15px; }
-.mode-opt:hover { color: var(--text-1); background: rgba(0, 0, 0, .04); }
-.mode-opt.active { background: #FFFFFF; border-color: rgba(0, 0, 0, .13); color: var(--text-1); }
 
 /* 仅用于非 moonshot 的内联字标；moonshot 标题必须是块级两行，
    否则两行 span 会并排成一行被舞台裁切（标题只剩 "Build your own wo"）。 */
@@ -53,22 +43,18 @@ body {
 html.desktop-app #app.stage-mode .statusline { display: none; }
 html.desktop-app #app.chat-mode .statusline { display: none; }
 .stage-note { color: var(--text-3); font-size: 15px; line-height: 22px; }
-  border: .5px solid rgba(0, 0, 0, .13); background: #FFFFFF; color: var(--text-2);
-  font-size: 14px; transition: background-color .15s, color .15s, border-color .15s;
-}
 
 /* rail 旧浮层规则已迁往 desktop.css「rail 双形态」节（含关闭态 visibility 修复）。 */
 
 /* ================================================================ composer */
-.composer { max-width: 768px; }
 .composer-box {
-  border: 1px solid rgba(0, 0, 0, .09); border-radius: 24px;
-  background: #FFFFFF;
+  border: 1px solid var(--line); border-radius: 24px;
+  background: var(--raised);
   box-shadow: 0 4px 12px rgba(0, 0, 0, .03), 0 5px 16px -4px rgba(0, 0, 0, .07);
   transition: border-color .3s, box-shadow .3s;
 }
 .composer-box:focus-within {
-  border-color: rgba(0, 0, 0, .18);
+  border-color: var(--line-strong);
   box-shadow: 0 4px 12px rgba(0, 0, 0, .04), 0 5px 16px -4px rgba(0, 0, 0, .09);
 }
 .composer-ta {
@@ -93,7 +79,7 @@ html.desktop-app .side-new { height: 40px; }
   background: var(--text-3); transition: background-color .2s;
 }
 #fast-btn.on { color: var(--text-1); }
-#fast-btn.on .fdot { background: #2f9e44; }
+#fast-btn.on .fdot { background: var(--ok); }
 #fast-btn:not(.on) { color: var(--text-3); }
 /* 电脑开关：点亮 = 琥珀点；默认关闭，避免误触后模型直接拿到工具。 */
 #computer-btn { gap: 6px; }
@@ -104,7 +90,7 @@ html.desktop-app .side-new { height: 40px; }
 #computer-btn.on { color: var(--text-1); }
 #computer-btn.on .fdot { background: var(--warn); }
 #computer-btn:not(.on) { color: var(--text-3); }
-.c-btn:hover { background: #F5F5F5; color: var(--text-1); }
+.c-btn:hover { background: var(--surface-hover); color: var(--text-1); }
 .c-btn.static { font-family: var(--font-ui); font-size: 13px; color: var(--text-3); }
 .c-btn.static:hover { background: none; }
 .c-btn .s-icon, .c-btn .d-icon { width: 18px; height: 18px; }
@@ -114,7 +100,7 @@ html.desktop-app .side-new { height: 40px; }
   color: var(--text-1); background: transparent;
   transition: background-color .3s ease-in-out, color .15s, transform .15s var(--ease);
 }
-.c-icon:hover { background: #F5F5F5; color: var(--text-1); }
+.c-icon:hover { background: var(--surface-hover); color: var(--text-1); }
 .c-icon .s-icon, .c-icon svg { width: 18px; height: 18px; }
 
 #composer-open .plus-glyph, #composer-open .close-glyph {
@@ -126,14 +112,14 @@ html.desktop-app .side-new { height: 40px; }
 
 .send {
   width: 36px; height: 36px; border-radius: 50%; border: 0;
-  background: #000000; color: #FFFFFF;
+  background: var(--accent); color: var(--text-on-accent);
   transition: background-color .15s, transform .15s var(--ease), opacity .15s;
 }
-.send:hover { background: #2A2A2A; transform: scale(1.04); }
+.send:hover { background: var(--accent-hover); transform: scale(1.04); }
 .send:active { transform: scale(.96); }
-.send:disabled { background: #F5F5F5; color: rgba(0, 0, 0, .30); opacity: 1; transform: none; }
-.send.stop { background: #FFFFFF; color: var(--text-1); border: 1px solid var(--line-strong); }
-.send.stop:hover { background: #F5F5F5; }
+.send:disabled { background: var(--panel); color: var(--text-3); opacity: 1; transform: none; }
+.send.stop { background: var(--raised); color: var(--text-1); border: 1px solid var(--line-strong); }
+.send.stop:hover { background: var(--panel); }
 .send .s-icon, .send svg { width: 18px; height: 18px; }
 .send .s-icon { transition: transform .15s var(--ease); }
 .send:hover .s-icon { transform: translateY(-1px); }
@@ -174,7 +160,7 @@ button.run-chip:hover { border-color: var(--accent); color: var(--text-1); }
 .zone-switch .zone-btn:hover { color: var(--text-2); }
 .zone-switch .zone-btn.active {
   color: var(--text-1); font-weight: 500;
-  background: #fff; box-shadow: 0 1px 2px #0000000f;
+  background: var(--raised); box-shadow: 0 1px 2px #0000000f;
 }
 
 /* ================================================================ 动效 */
@@ -215,10 +201,9 @@ body.reduce-motion .run-chip .pdot {
 /* 顶栏标题：字号/字重由 workspace.css 定稿，行高 24px 随归一进 design.css（本条删除）。 */
 
 /* 元信息 = C1 12/18（计数、时间、预算行、快捷键、脚注） */
-.side-count, .side-desk .side-count, .side-section .side-count, .side-head-label .grp-count { font: 12px/18px var(--font-mono); }
+.side-count, .side-section .side-count{ font: 12px/18px var(--font-mono); }
 .session .smeta { font-size: 12px; line-height: 18px; }
 .run-row .r-sub { font: 12px/18px var(--font-mono); }
-.kbtn { font-size: 12px; }
 .foot-meta { font-size: 12px; line-height: 18px; }
 
 /* 用户行：Kimi 触发行的比例 → 32 高，齿轮 20 */
@@ -233,7 +218,7 @@ html.desktop-app .side-user { height: 32px; padding: 4px 8px; }
 .model-effort {
   display: flex; align-items: center; gap: 8px;
   margin: 4px 0 2px; padding: 8px 10px;
-  border: 0; border-radius: 8px; background: #F5F5F5;
+  border: 0; border-radius: 8px; background: var(--inset);
 }
 .me-head {
   flex: none; font: 500 14px/20px var(--font-ui);
@@ -273,14 +258,14 @@ html.desktop-app .side-user { height: 32px; padding: 4px 8px; }
 
 /* 输出井与原始 JSON：F5F5F5 圆角井，去描边 */
 #main[data-view="run"] .out {
-  background: #F5F5F5; border: 0; border-radius: 8px;
+  background: var(--inset); border: 0; border-radius: 8px;
   font-size: 12px; line-height: 18px;
 }
 #main[data-view="run"] .raw summary {
   font-size: 12px; line-height: 18px; color: var(--text-3); cursor: pointer;
 }
 #main[data-view="run"] .raw pre {
-  background: #F5F5F5; border: 0; border-radius: 8px;
+  background: var(--inset); border: 0; border-radius: 8px;
   font-size: 12px; line-height: 18px;
 }
 
@@ -291,18 +276,8 @@ html.desktop-app .side-user { height: 32px; padding: 4px 8px; }
    与 workspace.css 的三行覆写合并为生效值（卡 r14/--line、行透明底+软分隔、
    审批门白底+左缘 3px 警示条、主档 #111）。core/run-card.js 渲染契约不动。 */
 
-  margin: 10px 0 0; max-width: 620px;
-  font: 12px/18px var(--font-ui); color: var(--text-4); text-align: center;
-}
-  flex: 1 0 100%; margin-top: 2px;
-  font: 12px/18px var(--font-ui); color: var(--text-3);
-}
-  display: inline-block; padding: 4px 10px; border-radius: 8px; cursor: pointer;
-  color: var(--text-3); transition: background-color .15s, color .15s;
-}
-
-/* 设置页 provider 卡：作用域说明 + 配置时效 */
-.chatcfg-scope { margin: 2px 0 8px; font: 12px/18px var(--font-ui); color: var(--text-4); }
+/* 设置页 provider 卡：作用域说明 + 配置时效。
+   .chatcfg-scope 的生效定义在 settings.css（后加载）；此处不再重复声明。 */
 .chatcfg-source { margin: 0 0 10px; font: 12px/18px var(--font-ui); color: var(--text-3); }
 .chatcfg-source code { font-family: var(--font-mono); color: var(--text-2); }
 .chatcfg-source .bad { color: var(--warn); font-weight: 500; }
@@ -321,12 +296,6 @@ html.desktop-app .side-user { height: 32px; padding: 4px 8px; }
    卡片的形态与审批卡一致（同一个实时边沿、同一条等待语义），
    展开后的 Q&A 块在轮次里读作"问了一句、得到了什么"。 */
 .card.approval.question .q-text { color: var(--text-1); }
-.q-input {
-  width: 100%; box-sizing: border-box; margin: 8px 0 2px;
-  padding: 8px 10px; border: 0; border-radius: 10px; background: var(--panel);
-  color: var(--text-1); font: 14px/20px var(--font-ui); resize: vertical;
-}
-.q-input:focus { outline: none; background: var(--raised); box-shadow: inset 0 0 0 0.5px var(--accent-line); }
 .qa-block { display: flex; flex-direction: column; gap: 6px; }
 .qa-line { display: flex; gap: 8px; align-items: baseline; font: 14px/20px var(--font-ui); }
 .qa-line .qa-who {
@@ -362,20 +331,20 @@ html.desktop-app .mode-work .statusline { display: none; }
 .project-quick-edit {
   position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 90;
   box-sizing: border-box; gap: 12px; padding: 16px;
-  border: 1px solid rgba(0, 0, 0, .09); border-radius: 16px;
-  background: #FFFFFF; box-shadow: 0 16px 48px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .05);
+  border: 1px solid var(--line); border-radius: 16px;
+  background: var(--raised); box-shadow: 0 16px 48px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .05);
 }
 .project-quick-head { align-items: center; }
 .project-quick-head b { font-size: 14px; font-weight: 560; }
 .project-quick-head span, .project-quick-foot { font-size: 12px; }
 .project-quick-edit label { gap: 6px; font-size: 12px; }
-.project-quick-edit input { padding: 9px 10px; background: #FFFFFF; font: 13px/20px var(--font-ui); }
+.project-quick-edit input { padding: 9px 10px; background: var(--raised); font: 13px/20px var(--font-ui); }
 .project-quick-foot .a-btn { min-height: 30px; padding: 4px 14px; border-radius: 8px; }
 
 .project-work-layout { padding-top: 4px; }
 .project-work-layout .work-view-tabs {
   max-width: min(768px, calc(100% - 48px)); gap: 24px; margin-bottom: 12px;
-  padding: 0; border-bottom-color: var(--line-soft); background: rgba(251, 250, 249, .96);
+  padding: 0; border-bottom-color: var(--line-soft); background: color-mix(in srgb, var(--panel) 96%, transparent);
   backdrop-filter: blur(12px);
 }
 .project-work-layout .work-view-tab { padding: 10px 0; font-size: 13px; font-weight: 400; }
@@ -401,7 +370,7 @@ html.desktop-app .mode-work .statusline { display: none; }
 .project-outcome {
   display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px 12px;
   margin: 24px 0 32px; padding: 18px;
-  border: 1px solid var(--line-soft); border-radius: 16px; background: #FFFFFF;
+  border: 1px solid var(--line-soft); border-radius: 16px; background: var(--raised);
 }
 .project-outcome-icon {
   display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
@@ -413,9 +382,9 @@ html.desktop-app .mode-work .statusline { display: none; }
 .project-outcome-actions { grid-column: 2; display: flex; gap: 8px; }
 .project-outcome-actions button {
   min-height: 32px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px;
-  background: #FFFFFF; color: var(--text-1); font: 13px/20px var(--font-ui); cursor: pointer;
+  background: var(--raised); color: var(--text-1); font: 13px/20px var(--font-ui); cursor: pointer;
 }
-.project-outcome-actions button:hover { background: #F5F5F5; }
+.project-outcome-actions button:hover { background: var(--surface-hover); }
 
 /* project-result/files 卡与文件行生效值已收编 design.css（view: project 分节）。 */
 
@@ -460,7 +429,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 
 /* Main reading and working columns. */
 .center { position: relative; }
-.main { scroll-behavior: smooth; scroll-padding-bottom: 24px; scrollbar-width: thin; scrollbar-color: rgba(0,0,0,.14) transparent; }
+.main { scroll-behavior: smooth; scroll-padding-bottom: 24px; scrollbar-width: thin; scrollbar-color: var(--thumb) transparent; }
 .main-inner { max-width: calc(var(--reading-w) + 80px); padding: 26px 32px 52px; }
 #app.chat-mode .main-inner { max-width: 900px; padding: 20px 32px 52px; }
 #main[data-view="run"] { max-width: calc(var(--reading-w) + 64px); padding: 20px 32px 64px; }
@@ -475,16 +444,15 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .card.meters .card-head { padding: 8px 0; }
 
 /* Delivery is a first-class outcome; diagnostics stay available but secondary. */
-.card.result, .project-outcome { margin-top: 24px; border: 1px solid var(--line-strong); border-radius: 14px; background: #fff; box-shadow: 0 8px 30px rgba(0,0,0,.035); }
+.card.result, .project-outcome { margin-top: 24px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); box-shadow: 0 8px 30px rgba(0,0,0,.035); }
 .result .card-head { padding: 16px 18px 10px; }
 .result-answer { padding: 4px 18px 14px; color: var(--text-1); font-size: 15px; line-height: 25px; }
 .result .metrics { padding: 4px 18px 16px; }
 .result .metric { border-radius: 10px; background: var(--panel); }
-.result-foot { padding: 14px 18px; border-top: 1px solid var(--line); }
 .a-btn { min-height: 32px; border-radius: 8px; font-size: 12px; }
-.a-btn.strong, .a-btn.primary { background: #111; color: #fff; }
+.a-btn.strong, .a-btn.primary { background: var(--accent); color: var(--text-on-accent); }
 .project-work-layout { max-width: var(--work-w); margin: 0 auto; }
-.project-work-layout .work-view-tabs { position: sticky; top: -20px; z-index: 15; max-width: none; margin-bottom: 22px; background: rgba(251,251,251,.94); }
+.project-work-layout .work-view-tabs { position: sticky; top: -20px; z-index: 15; max-width: none; margin-bottom: 22px; background: color-mix(in srgb, var(--panel) 94%, transparent); }
 .project-work-layout .project-context { max-width: 860px; }
 .project-work-layout .task-thread { max-width: 860px; margin-right: auto; margin-left: auto; }
 .work-pane-empty { min-height: 300px; border: 1px dashed var(--line-strong); border-radius: 14px; background: transparent; }
@@ -496,7 +464,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .composer-box:focus-within {
   /* 聚焦反馈保持在容器上：边框轻微加深 + 3px 柔环。此前 .32 接近黑色，
      配合下面的输入框焦点环会叠成"黑边框"观感（用户反馈）。 */
-  border-color: rgba(0, 0, 0, .22);
+  border-color: var(--line-strong);
   box-shadow: 0 0 0 3px rgba(0, 0, 0, .03), var(--shadow-stage);
 }
 /* Chrome 对 textarea 的鼠标聚焦同样匹配 :focus-visible，全局焦点环会在
@@ -543,8 +511,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .raw-pre, .doc-body { border-radius: 8px; }
 
 /* Settings and command surfaces use the same hierarchy as the workspace. */
-.settings-page { background: #f7f7f7; }
-.setpage-card { max-width: 1180px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: 0 18px 60px rgba(0,0,0,.05); overflow: hidden; }
+.settings-page { background: var(--canvas); }
+.setpage-card { max-width: 1180px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); box-shadow: 0 18px 60px rgba(0,0,0,.05); overflow: hidden; }
 .setpage-head { padding: 24px 28px; border-bottom: 1px solid var(--line); }
 .setpage-kicker { font-family: var(--font-mono); letter-spacing: .1em; }
 .setpage-title { font-size: 24px; letter-spacing: -.025em; }
@@ -553,13 +521,13 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .set-section-head h2 { font-size: 18px; }
 .set-row { min-height: 58px; }
 .chatcfg, .chatcfg-card { border-color: var(--line); border-radius: 12px; }
-.chatcfg-field input { background: #fff; }
+.chatcfg-field input { background: var(--raised); }
 .palette-box { margin-top: 12vh; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 28px 90px rgba(0,0,0,.18); overflow: hidden; }
 .palette-input { height: 58px; font-size: 16px; }
 .palette-foot { border-top: 1px solid var(--line); }
 /* toast 深色胶囊已收编 design.css。 */
-.scroll-latest { position: absolute; right: 28px; bottom: 138px; z-index: 35; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; background: #fff; color: var(--text-2); box-shadow: 0 4px 18px rgba(0,0,0,.09); cursor: pointer; }
-.scroll-latest:hover { color: #111; transform: translateY(-1px); }
+.scroll-latest { position: absolute; right: 28px; bottom: 138px; z-index: 35; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 50%; background: var(--raised); color: var(--text-2); box-shadow: 0 4px 18px rgba(0,0,0,.09); cursor: pointer; }
+.scroll-latest:hover { color: var(--text-1); transform: translateY(-1px); }
 
 /* rail ≤1180 浮层规则已迁 desktop.css「rail 双形态」节。 */
 @media (max-width: 900px) {
@@ -581,14 +549,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   .main-inner, #main[data-view="run"], #app.chat-mode .main-inner { padding: 14px 12px 36px; }
   .session-title { font-size: 21px; line-height: 30px; }
   .session-meta .meta-button { display: none; }
-  .th-tool-name { max-width: 46%; }
   .composer-bar .c-btn { padding: 0 8px; font-size: 12px; }
   #approval-label { display: none; }
   .model-menu { max-width: calc(100vw - 28px); }
   .chat-bubble, html.desktop-app .chat-bubble { max-width: 94%; }
   .chat-msg-row { gap: 8px; }
   .result .metrics { grid-template-columns: 1fr; }
-  .apv-choices { flex-direction: column; }
   .palette-box { width: calc(100vw - 24px); margin-top: 6vh; }
   .palette-foot span:last-child { display: none; }
 }
@@ -721,11 +687,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .th-plan-head .th-ic { color: var(--text-3); display: inline-flex; }
 .th-plan-title { font-weight: 550; font-size: var(--fs-2); }
 .th-plan-meta { font: 12px/18px var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.th-plan-state {
-  padding: 0 5px; border-radius: 4px;
-  background: var(--bad-soft); color: var(--bad);
-  font: 10px/16px var(--font-ui);
-}
 .th-plan-queued { font: 12px/18px var(--font-ui); color: var(--warn); }
 .th-plan-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
 .th-plan-row {
@@ -780,11 +741,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 }
 .th-ic.failed, .th-ic.denied { color: var(--bad); }
 .th-ic.stopped, .th-ic.unknown { color: var(--warn); }
-.th-tool-name {
-  font: 13px/20px var(--font-mono); color: var(--text-1);
-  max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  flex: none;
-}
 /* ------- Claude Code 式工具行：⏺ 调用行 + ⎿ 结果行 ------- */
 .th-mark {
   flex: none; font: 13px/20px var(--font-mono); color: var(--text-1);
@@ -839,12 +795,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .th-inline-out { color: var(--text-2); }
 .th-diff-more, .th-out-more { color: var(--text-3); font-size: 11px; padding-left: 12px; }
 .th-out-line { white-space: pre-wrap; word-break: break-all; }
-
-.th-tool-summary {
-  min-width: 0; flex: 1 1 auto;
-  font-size: 12px; line-height: 18px; color: var(--text-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .th-tool-code {
   font: 11px/16px var(--font-mono); color: var(--text-3);
   padding: 0 6px; border-radius: 4px; background: var(--inset);
@@ -912,7 +862,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   margin: 0 0 8px; color: var(--text-3);
   font: 10.5px/16px var(--font-mono);
 }
-.th-vision-failed { color: var(--bad, #d4574e); }
+.th-vision-failed { color: var(--bad); }
 .th-browser-diff { margin: 0 0 8px; }
 .th-browser-diff summary { cursor: pointer; color: var(--text-3); font-size: 11px; }
 .th-browser-diff pre {
@@ -1150,14 +1100,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   text-transform: uppercase; color: var(--text-3);
 }
 .th-artifact-state-head b { font: 13px/20px var(--font-ui); font-weight: 600; color: var(--text-1); }
-.th-artifact-state-badge {
-  padding: 1px 7px; border-radius: 999px;
-  background: var(--panel); color: var(--text-3);
-  font: 10px/16px var(--font-ui);
-}
-.th-artifact-state-badge.fail { color: var(--bad); background: var(--bad-soft); }
-.th-artifact-state-badge.warn,
-.th-artifact-state-badge.unverified { color: var(--warn); background: var(--warn-soft); }
 .th-artifact-state-note { margin: 5px 0 0; color: var(--text-3); font: 11px/16px var(--font-ui); }
 .th-artifact-state .th-delivery-quality-frame img { max-height: 180px; }
 .th-artifact-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -1190,28 +1132,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 .th-artifact-quality .th-delivery-quality {
   margin-top: 6px; padding-top: 0; border-top: 0;
 }
-.html-preview-overlay {
-  position: fixed; inset: 0; z-index: 200;
-  display: flex; align-items: center; justify-content: center;
-  padding: 20px; background: rgba(0, 0, 0, .58);
-}
-.html-preview-card {
-  display: flex; flex-direction: column;
-  width: min(1100px, 96vw); height: min(760px, 92vh);
-  overflow: hidden; border-radius: 14px; background: #fff;
-  box-shadow: 0 28px 90px rgba(0, 0, 0, .32);
-}
-.html-preview-head {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 14px; border-bottom: 1px solid var(--line);
-  font: 12px/18px var(--font-mono); color: var(--text-2);
-}
-.html-preview-head b { color: var(--text-1); font-family: var(--font-ui); font-size: 13px; }
-.html-preview-close {
-  margin-left: auto; border: 1px solid var(--line); border-radius: 7px;
-  background: #fff; color: var(--text-2); padding: 3px 9px; cursor: pointer;
-}
-.html-preview-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 .th-answer-kicker {
   font: 600 11px/16px var(--font-ui); letter-spacing: .06em;
   text-transform: uppercase; color: var(--text-3);
@@ -1227,7 +1147,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 }
 .th-answer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .th-answer-detail-body { padding-top: 6px; min-width: 0; }
-.th-answer-detail-nav { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ------------------------------------------------------------- 错误状态 */
 .th-error {
@@ -1277,11 +1196,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   transition: background-color .15s, border-color .15s, opacity .15s;
 }
 .th-btn:hover:not(:disabled) { background: var(--panel); }
-.th-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.th-btn.primary:hover:not(:disabled) { background: #2a2a2a; }
-.th-btn.danger { color: var(--bad); border-color: rgba(220, 38, 38, .35); }
+.th-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
+.th-btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--text-on-accent); }
+.th-btn.danger { color: var(--bad); border-color: var(--bad-line); }
 .th-btn:disabled { opacity: .5; cursor: default; }
-.th-grow, .grow { flex: 1 1 auto; }
+.grow{ flex: 1 1 auto; }
 
 /* 旧卡片混进次级详情时的去壳：详情里不需要第二层卡片边框 */
 .th-answer-detail-body > .card,
@@ -1301,9 +1220,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   .th-item { padding: 0 6px; }
   .th-tool-head { padding: 6px 6px; }
   .th-tool-body { padding: 0 6px 12px 27px; }
-  .th-tool-name { max-width: 34%; }
-  .th-tool-summary { display: none; }
-  .th-tool[data-open="true"] .th-tool-summary { display: none; }
   .th-answer { padding: 14px 6px 8px; }
   .th-plan-tool { display: none; }
   .th-code, .th-diff, .th-tool-detail pre { max-height: 240px; }
@@ -1411,7 +1327,7 @@ html.desktop-app .side-new:hover {
   background: var(--raised); box-shadow: var(--shadow-stage);
 }
 .composer-box:focus-within {
-  border-color: rgba(0, 0, 0, .18);
+  border-color: var(--line-strong);
   box-shadow: 0 0 0 3px rgba(0, 0, 0, .025), var(--shadow-stage);
 }
 .composer-ta, html.desktop-app .composer-ta {
@@ -1425,8 +1341,8 @@ html.desktop-app .side-new:hover {
 }
 .composer-bar .c-btn:hover { background: var(--k-fill-2); color: var(--text-1); }
 .composer .c-icon, .composer .send { width: 34px; height: 34px; }
-.composer .send { background: #111; }
-.composer .send:hover { background: #2a2a2a; }
+.composer .send { background: var(--accent); }
+.composer .send:hover { background: var(--accent-hover); }
 .composer .send:disabled { background: var(--panel); }
 
 /* ---- 任务线程：标题不画分割线，状态与工具调用退成安静的阅读行 ------------ */
@@ -1467,8 +1383,6 @@ html.desktop-app .side-new:hover {
 .th-status-facts { font-size: 11px; color: var(--text-4); }
 .th-tool-head { min-height: 34px; padding: 4px 10px; }
 .th-tool-head:hover { background: var(--k-fill-1); }
-.th-tool-name { max-width: 38%; font-size: 12.5px; color: var(--text-2); }
-.th-tool-summary { font-size: 12.5px; color: var(--text-3); }
 .th-tool-code { padding: 0; background: transparent; }
 .th-tool-body { padding: 0 10px 10px 33px; }
 .th-answer { padding: 14px 10px 8px; }
@@ -1480,7 +1394,6 @@ html.desktop-app .side-new:hover {
 .result-answer { padding: 0 10px 12px; font-size: 15px; line-height: 1.75; }
 .result .metrics { padding: 0 10px 12px; }
 .result .metric { background: var(--k-fill-1); }
-.result-foot { padding: 12px 10px; border-top: 1px solid var(--line-soft); }
 
 /* ---- 治理面：与 Work 共用一套卡片/分段语言 ------------------------------- */
 .gov-surface-switch { padding: 3px; border-radius: 10px; background: var(--k-fill-2); }
@@ -1632,7 +1545,6 @@ html.desktop-app .side-new:hover {
   background: transparent; color: var(--text-4);
   font: 400 11px/16px var(--font-ui); letter-spacing: 0;
 }
-.side-head-label .grp-count { display: none; }
 
 /* ---- 项目行：32 高、常规字重；运行/待处理只用小圆点 ---- */
 .proj-block { margin: 0; }
@@ -1834,7 +1746,7 @@ html.desktop-app .side-new:hover {
 .task-thread .th-user-text {
   max-width: 82%; padding: 10px 14px;
   border-radius: 14px 14px 4px 14px;
-  background: #efefef; color: var(--text-1);
+  background: var(--surface-selected); color: var(--text-1);
   font-size: 15px; line-height: 25px;
   white-space: pre-wrap;
 }
@@ -1931,14 +1843,14 @@ html.desktop-app .side-new:hover {
    FixAccept already shares the structure; these rules reduce border noise and
    make the primary actions read as objects rather than rows. */
 .side-new {
-  background: #fff;
-  border: 1px solid rgba(0, 0, 0, .08);
+  background: var(--raised);
+  border: 1px solid var(--line-soft);
   box-shadow: 0 1px 2px rgba(0, 0, 0, .025);
   transition: background-color .16s var(--ease), border-color .16s var(--ease), box-shadow .16s var(--ease);
 }
 .side-new:hover {
-  background: #fff;
-  border-color: rgba(0, 0, 0, .14);
+  background: var(--raised);
+  border-color: var(--line-strong);
   box-shadow: 0 3px 10px rgba(0, 0, 0, .045);
 }
 .side-new kbd, .side-new .nav-shortcut {
@@ -1949,26 +1861,93 @@ html.desktop-app .side-new:hover {
 }
 .app.stage-mode .composer { max-width: 768px; }
 .app.stage-mode .composer-box {
-  border-color: rgba(0, 0, 0, .08);
+  border-color: var(--line-soft);
   border-radius: 24px;
   box-shadow: 0 2px 4px rgba(0, 0, 0, .02), 0 16px 40px rgba(0, 0, 0, .045);
 }
 /* This rule outranks the generic .composer-box:focus-within; restate focus
    here or the home composer loses all visual feedback when typing. */
 .app.stage-mode .composer-box:focus-within {
-  border-color: rgba(0, 0, 0, .16);
+  border-color: var(--line-strong);
   box-shadow: 0 0 0 3px rgba(0, 0, 0, .025), 0 2px 4px rgba(0, 0, 0, .02),
               0 18px 48px rgba(0, 0, 0, .055);
 }
 .app.stage-mode .composer-ta { padding: 18px 20px 6px; }
 .app.stage-mode .stage-suggestion {
-  background: #fff;
-  border-color: rgba(0, 0, 0, .08);
+  background: var(--raised);
+  border-color: var(--line-soft);
   transition: background-color .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease);
 }
 .app.stage-mode .stage-suggestion:hover {
-  background: #f7f6f3;
-  border-color: rgba(0, 0, 0, .14);
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
   color: var(--text-1);
 }
 .app.stage-mode .tabs { border-bottom-color: transparent; background: transparent; }
+
+/* SURGERY-05: the incomplete-artifact card is a block in the status column,
+   not the legacy inline status badge styled in codex.css (#main ...). */
+#main[data-view="run"] .th-status-main > .th-artifact-state {
+  margin: 8px 0 2px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+/* Project Convergence 01: host goal contract status (required deliverables and
+   partial artifacts) rendered from runtime evidence, never model prose. */
+.goal-status {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text-2);
+  font: 12px/18px var(--font-ui);
+}
+.goal-status.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+.goal-status.missing { border-color: color-mix(in srgb, var(--bad-ink) 32%, var(--line)); }
+.goal-status-head { display: flex; align-items: center; gap: 8px; }
+.goal-status-kicker { font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+.goal-verdict { margin-left: auto; font-size: 11px; font-weight: 600; }
+.goal-status.ok .goal-verdict { color: var(--ok); }
+.goal-status.missing .goal-verdict { color: var(--bad-ink); }
+.goal-statement { margin: 4px 0 0; color: var(--text-2); overflow-wrap: anywhere; }
+.goal-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 5px; }
+.goal-item { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.goal-mark {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+}
+.goal-item.ok .goal-mark { background: var(--ok-soft); color: var(--ok); }
+.goal-item.missing .goal-mark { background: var(--bad-soft); color: var(--bad-ink); }
+.goal-copy { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.goal-copy b { font-weight: 550; color: var(--text-1); }
+.goal-copy code { font: 11px/16px var(--font-mono); color: var(--text-3); overflow-wrap: anywhere; }
+.goal-state { margin-left: auto; flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
+.goal-item.ok .goal-state { color: var(--ok); }
+.goal-item.missing .goal-state { color: var(--bad-ink); }
+.goal-partials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line-soft);
+  color: var(--text-3);
+  font-size: 11px;
+}
+.goal-partials-label { flex: 0 0 100%; color: var(--text-3); }
+.goal-partial { display: inline-flex; align-items: center; gap: 4px; }
+.goal-partial code { font: 11px/16px var(--font-mono); color: var(--text-2); }
+.run-card .goal-status { margin: 6px 0; padding: 8px 10px; }
+.project-outcome .goal-status { margin: 8px 0 0; text-align: left; }
+.fail-note .goal-status { margin: 0 0 8px; }

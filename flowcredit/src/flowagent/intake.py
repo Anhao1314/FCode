@@ -17,6 +17,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .task_contract import (
+    GENERAL_TEMPLATE,
+    motion_implementation,
+    resolve_task_contract,
+)
+
 __all__ = ["clarify", "CHOICES"]
 
 INTENTS: dict[str, dict[str, str]] = {
@@ -162,26 +168,13 @@ def _task(spec: dict[str, str], original: str) -> dict[str, Any]:
     }
 
 
-GENERAL_TEMPLATE = "general-research"
+GENERAL_OBJECTIVE_LIMIT = 8_000
 _SCRIPT_INTENT = re.compile(r"脚本|script|fibonacci|运行.{0,12}(写|产出)|python|node")
-#: A single-file HTML/SVG/CSS animation is a motion task: it is fully specified
-#: and needs no repository exploration. The detector is deliberately narrow so
-#: ordinary HTML cleanup does not silently lose the general toolset.
 #: Research is an explicit user intent, not a composer default. A direct
 #: Work task without declared URLs should run as an open delegation; the
 #: model proposes the plan and the host validates the artifact.
 _RESEARCH_INTENT = re.compile(
     r"调研|研究|检索|search|research|来源|reference|文献|资料", re.IGNORECASE,
-)
-_MOTION_INTENT = re.compile(
-    r"(?:单文件|single[- ]file).{0,24}html|(?:svg|css).{0,24}(?:动画|animation|keyframes)",
-    re.IGNORECASE,
-)
-#: Six tools cover the whole loop: list/read, write/edit, run the verifier and
-#: run the deterministic motion-quality check.
-MOTION_TOOLSET = (
-    "ls_workspace", "read_file_raw", "write_file", "edit_file", "run_command",
-    "motion_check",
 )
 
 
@@ -210,23 +203,30 @@ def _general_turn(message: str, spec: dict[str, Any] | None) -> dict[str, Any]:
     whitelist extension are host-side inputs confirmed in the attach panel.
     """
     base = str(message or "").strip()
-    motion = bool(_MOTION_INTENT.search(base))
+    motion_kind = motion_implementation(base)
+    motion = motion_kind is not None
     if motion or not _RESEARCH_INTENT.search(base):
         mode = "open"
     elif _SCRIPT_INTENT.search(base):
         mode = "script"
     else:
         mode = "research"
-    objective = base[:600] or (
+    objective = base or (
         "调研指定的公开主题，把来源摘录与结论写成 research.md 放进工作区"
     )
     approval_label = APPROVALS[_requested_approval(spec)]["label"]
     if motion:
+        canvas = motion_kind == "canvas"
         reply = (
-            "动效任务已开跑：单文件 HTML + SVG + 纯 CSS keyframes；"
-            f"审批档位「{approval_label}」，写入与校验仍过门控与预算。"
+            ("动效任务已开跑：单文件 HTML + Canvas/SVG 动画；" if canvas
+             else "动效任务已开跑：单文件 HTML + SVG + 纯 CSS keyframes；")
+            + f"审批档位「{approval_label}」，写入与校验仍过门控与预算。"
         )
-        thought = "任务模板：动效渲染；短契约、6 个工具、公开验收与几何门后停止。"
+        thought = (
+            "任务模板：动效渲染（Canvas/帧验证）；短契约、公开验收与渲染验证后停止。"
+            if canvas else
+            "任务模板：动效渲染；短契约、公开验收与几何门后停止。"
+        )
     elif mode == "script":
         reply = (
             "任务（脚本模式）已就绪：写脚本 → 受限终端运行 → 锚定修复 → 复跑 → "
@@ -250,16 +250,18 @@ def _general_turn(message: str, spec: dict[str, Any] | None) -> dict[str, Any]:
             "objective": objective,
             "template": GENERAL_TEMPLATE,
             "approval": _requested_approval(spec),
-            "spec": {
-                "version": "fcode.intake/v1",
-                "task": "general-research",
-                "mode": mode,
-                "source": "console-intake",
-                **({"computerUse": True}
-                   if isinstance(spec, dict) and spec.get("computerUse") else {}),
-                **({"fastProfile": "motion-render", "toolset": list(MOTION_TOOLSET)}
-                   if motion else {}),
-            },
+            "spec": resolve_task_contract(
+                GENERAL_TEMPLATE, objective, {
+                    "version": "fcode.intake/v1",
+                    "task": GENERAL_TEMPLATE,
+                    "mode": mode,
+                    "source": "console-intake",
+                    **{key: spec[key] for key in ("toolset", "fastProfile")
+                       if isinstance(spec, dict) and key in spec},
+                    **({"computerUse": True}
+                       if isinstance(spec, dict) and spec.get("computerUse") else {}),
+                },
+            ),
         },
     }
 
@@ -278,9 +280,12 @@ def clarify(
     audit; the deterministic clarifier only needs the latest message and spec.
     A general-work template short-circuits the finance questionnaire.
     """
-    message = str(message or "").strip()[:2000]
+    message = str(message or "").strip()
     if template == GENERAL_TEMPLATE:
+        if len(message) > GENERAL_OBJECTIVE_LIMIT:
+            raise ValueError(f"任务说明超过 {GENERAL_OBJECTIVE_LIMIT} 字，请缩短后重新提交。")
         return _general_turn(message, spec)
+    message = message[:2000]
     current = _normalise(spec)
     _apply_choice(current, choice)
     if message:

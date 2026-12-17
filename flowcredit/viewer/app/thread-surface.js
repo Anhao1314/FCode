@@ -1,3 +1,6 @@
+import { fileMark } from "../core/conversation.js";
+import { artifactButton } from "./artifact-workspace.js";
+import { goalStatusHtml } from "../core/goal-status.js";
 "use strict";
 
 /* 统一任务线程的壳层接线（自 app.js 拆分切片 3b 迁入）。
@@ -16,6 +19,7 @@ import { isProjectTrace } from "./project-work.js";
 import {
   isWriteLike, approvalActionTitle,
   approvalCommandHtml, approvalDiffHtml, approvalImpactHtml, approvalComputerHtml,
+  approvalSpawnHtml,
 } from "./approval-card.js";
 
 export function createThreadSurface(deps) {
@@ -36,6 +40,9 @@ export function createThreadSurface(deps) {
         ? "逐步审批：本次运行的每次工具调用都需要你确认。"
         : "关键步骤：这个动作会改变结论或宣告任务受阻，执行前需要你确认。"),
       approvalPreviewHtml: pending => {
+        if (pending.preview && pending.preview.child_approval !== undefined) {
+          return approvalSpawnHtml(pending.preview);
+        }
         if (!isWriteLike(pending.tool)) return "";
         if (pending.preview && pending.preview.computer) return approvalComputerHtml(pending.preview);
         if (pending.preview && pending.preview.command !== undefined) return approvalCommandHtml(pending.preview);
@@ -58,6 +65,25 @@ export function createThreadSurface(deps) {
     const supplied = [result.answer, result.final_response, result.summary]
       .find(value => typeof value === "string" && value.trim());
     if (supplied) return supplied.trim();
+    const capabilityArtifact = result.artifact;
+    if (capabilityArtifact && capabilityArtifact.path) {
+      // Older capability traces predate the terminal answer field; derive the
+      // same short answer from the artifact and host quality they do carry.
+      const quality = result.quality || {};
+      const score = Number(quality.score || 0);
+      const coverage = quality.coverage || {};
+      const covered = Array.isArray(coverage.covered) ? coverage.covered.length : 0;
+      const required = Array.isArray(coverage.required) ? coverage.required.length : 0;
+      const coverageText = required ? `，覆盖 ${covered}/${required}` : "";
+      const verdict = quality.status === "pass"
+        ? `质量检查通过：${score}/100${coverageText}`
+        : quality.status === "unverified"
+          ? `质量未完全验证${coverageText}`
+          : quality.status === "fail"
+            ? `质量检查未通过：${score}/100`
+            : "已完成运行";
+      return `已生成 \`${capabilityArtifact.path}\`（${Number(capabilityArtifact.bytes || 0).toLocaleString("en-US")} B）。${verdict}。`;
+    }
     if (isProjectTrace(trace)) {
       const count = (trace.project?.filesChanged || []).length;
       return `已在隔离副本中完成修改${count ? `，共变更 ${count} 个文件` : ""}；原目录未改动。`;
@@ -91,13 +117,21 @@ export function createThreadSurface(deps) {
   function answerDeliveryFor(trace) {
     if ((trace.terminal || {}).status !== "succeeded") return "";
     if (isProjectTrace(trace)) return d.projectWork.projectDeliveryHtml(trace) || "";
-    const artifacts = artifactsOf((trace.terminal || {}).result || {});
-    if (!artifacts.length) return "";
-    return `<div class="th-artifacts" aria-label="交付文件">${artifacts.map(entry => `<div class="th-artifact">
-      <span class="th-artifact-mark" aria-hidden="true">↗</span>
+    const result = (trace.terminal || {}).result || {};
+    const goalHtml = goalStatusHtml(result.goal, { compact: true });
+    // A Work capability (motion/render and future typed runs) has a real
+    // artifact and quality verdict but no project patch. Render the same
+    // first-class delivery card instead of a bare path line.
+    const capability = d.projectWork?.capabilityDeliveryHtml?.(trace) || "";
+    if (capability) return capability;
+    const artifacts = artifactsOf(result);
+    if (!artifacts.length) return goalHtml;
+    return `${goalHtml}<div class="th-artifacts" aria-label="交付文件">${artifacts.map(entry => `<div class="th-artifact">
+      ${fileMark(entry.path)}
       <code class="th-artifact-path">${esc(entry.path)}</code>
-      <span class="th-artifact-meta">${Number(entry.bytes || 0).toLocaleString("en-US")} B${entry.commit ? ` · ${esc(entry.commit)}` : ""}</span>
+      <span class="th-artifact-meta">${entry.bytes == null ? "大小未记录" : Number(entry.bytes).toLocaleString("en-US") + " B"}${entry.commit ? ` · ${esc(entry.commit)}` : ""}</span>
       <span class="th-artifact-state">文件状态已复核</span>
+      ${artifactButton(entry.path, String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "")}
     </div>`).join("")}</div>`;
   }
 
@@ -105,6 +139,8 @@ export function createThreadSurface(deps) {
     const running = !!(session && session.running && !session.finished);
     const budget = lastBudget(trace);
     return {
+      reviewRunId: !running && trace.terminal?.status && d.getStore()?.key?.startsWith("run:")
+        ? d.getStore().key.slice(4) : "",
       planEditable: running,
       planEditing: !!(session && session.planEditing),
       planConfirm: (session && session.planConfirm) || null,
@@ -133,8 +169,7 @@ export function createThreadSurface(deps) {
       statusArtifactHtml: source => {
         const terminal = source.terminal || {};
         if (!terminal.status || terminal.status === "succeeded") return "";
-        return isProjectTrace(source)
-          ? d.projectWork.projectArtifactStateHtml(source) || "" : "";
+        return d.projectWork.projectArtifactStateHtml(source) || "";
       },
       failureDetailHtml: source => d.threadFailureHtml(source, source.terminal || {}),
     };
@@ -148,6 +183,8 @@ export function createThreadSurface(deps) {
       deciding: (s && s.deciding) || null,
       answering: !!(s && s.answering),
       error: (s && s.lastError) || "",
+      /* 停止请求已发出但终态还没写进链：线程必须显示「已请求停止」。 */
+      stopRequested: !!(s && s.stopRequested),
       terminal: (s && s.trace && s.trace.terminal) || {},
     };
   }
@@ -246,6 +283,7 @@ export function createThreadSurface(deps) {
       pending: (s && s.pending) || null,
       deciding: (s && s.deciding) || null,
       answering: !!(s && s.answering),
+      stopRequested: !!(s && s.stopRequested),
       terminal: source.terminal || {},
     };
     const { items } = projectTaskThread(

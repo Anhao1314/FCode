@@ -1,15 +1,24 @@
+import { caseHtml, loadCases, readGovJson } from "./core/gov-cases.js";
+import { integrityState } from "./core/gov-integrity.js";
+import { runActivityHtml, evidenceActivityHtml } from "./core/gov-activity.js";
+import { commandMatches, commandDraft, commandMenuHtml, govComposerCheck } from "./core/gov-composer.js";
+import { applyChatEvent } from "./core/chat-streams.js";
+import { govChatEntryHtml } from "./core/gov-chat-view.js";
+import { captureDisclosures } from "./core/chat-reconcile.js";
+import { patchChatLiveMessage } from "./core/chat-live.js";
+import { governanceHomeHtml, governanceHomeShellHtml, shadowCandidatesHtml } from "./core/gov-overview.js";
 "use strict";
 
 import {
-  canonical, sha256Hex, verifyChain, esc, pct, pp, num, shortHash, stripTags,
+  verifyChain, esc, pct, pp, num, shortHash, stripTags,
 } from "./core/format.js";
-import { parseSseFrame, renderMarkdown } from "./core/chat-format.js";
+import { chatVisibleText, parseSseFrame } from "./core/chat-format.js";
+import { renderAssistantMarkdown as renderMarkdown } from "./core/dynamic-components.js";
 import { createLatestGate, createRunsPoller, settleLatest } from "./core/latest.js";
 import { resolveModelLabel, traceModelLabel } from "./core/model-label.js";
-import { connectionPresentation, initialConnection, reduceConnection } from "./core/sse-status.js";
 import { composerKeyAction, commitCancelAction } from "./core/keyboard.js";
-import { composerMode } from "./core/composer-mode.js";
-import { routeIntent } from "./core/intent-router.js";
+import { composerMode } from "./core/composer-mode.js?v=2";
+import { routeIntent } from "./core/intent-router.js?v=2";
 import { ledgerCardHtml, statusCardHtml, scheduledCardHtml } from "./core/workspace-cards.js";
 import { filterSlashCommands } from "./core/slash-scope.js";
 import { chainCardHtml, judgmentsCardHtml } from "./core/gov-cards.js";
@@ -17,8 +26,9 @@ import { parseGovAuditArgs } from "./core/gov-args.js";
 import { govSwarmFormHtml, govSwarmListHtml } from "./core/gov-swarm.js";
 import {
   aggregateTargets, filterFindings, govSummaryHtml,
-  findingsToolbarHtml, findingsTableHtml, findingDetailHtml,
+  findingsToolbarHtml, findingsTableHtml, findingDetailHtml, govTargetsHtml,
 } from "./core/gov-workbench.js";
+import { evolutionBodyHtml } from "./core/evolution-view.js";
 import {
   govBotSummaryHtml, govBotRosterHtml, govBotDispatchHtml, govBotChannelHtml,
   govBotRoutineFormHtml, govBotRoutinesHtml, govBotDetailHtml, govHomeCrewHtml,
@@ -27,10 +37,12 @@ import { applyChromeState } from "./core/chrome.js";
 import { createReviewUI } from "./app/review.js";
 import { createChatRuns } from "./app/chat-runs.js";
 import { createRunEvidence } from "./app/run-evidence.js";
-import { createProjectWork, isProjectTrace, parseVerificationCommand, projectDraftRows } from "./app/project-work.js";
+import { createProjectWork, isProjectTrace } from "./app/project-work.js";
+import { goalStatusHtml } from "./core/goal-status.js";
 import { createChatConfig } from "./app/chat-config.js";
 import { createChatUI } from "./app/chat-ui.js";
-import { createSidebar } from "./app/sidebar.js";
+import { createArtifactWorkspace } from "./app/artifact-workspace.js";
+import { createSidebar } from "./app/sidebar.js?v=2";
 import { createPages } from "./app/pages.js";
 import { createMarketplace } from "./app/marketplace.js";
 import {
@@ -41,14 +53,14 @@ import { createRunActions } from "./app/run-actions.js";
 import {
   queuePanelHtml, queueMove, queueMoveTo, queueDropIndex,
 } from "./app/queue-panel.js";
-import { createLiveSessions } from "./app/live-sessions.js";
+import { createLiveSessions, writeStopFlag } from "./app/live-sessions.js";
 import { createIntake } from "./app/intake.js?v=172";
 import { createSettings } from "./app/settings.js";
-import { createComposerPanel } from "./app/composer-panel.js";
-import { createCommandPalette } from "./app/command-palette.js";
+import { createComposerPanel } from "./app/composer-panel.js?v=3";
+import { createCommandPalette } from "./app/command-palette.js?v=2";
 import { doodleSvg, hydrateDoodles } from "./core/doodles.js";
 import {
-  decisionForPending, lastBudget,
+  lastBudget,
 } from "./app/task-thread.js";
 import { chatMessageHtml } from "./core/chat-view.js";
 import { aiAvatarHtml } from "./core/ai-avatar.js";
@@ -56,14 +68,16 @@ import { actionCardHtml, mirrorFrom, runMirrorHtml } from "./core/run-card.js";
 import { moonshotStageHtml } from "./core/moonshot-stage.js";
 import { composerAddMenuHtml, workAddMenuHtml } from "./core/composer-add-menu.js";
 import { mentionQueryAt, insertWorkspaceMention, workspaceMentionHtml } from "./core/workspace-mention.js";
-import { bindLatestScroll, bindWorkspaceNavigation, auditHashTarget } from "./core/work-surface.js";
+import { bindLatestScroll, bindWorkspaceNavigation, auditHashTarget } from "./core/work-surface.js?v=2";
 import {
   chatRowsHtml, chatSectionHtml,
-  pinnedSectionHtml, projectSectionHtml, quickStartHtml,
-  runRowsHtml,
-} from "./core/side-nav.js";
-/* 审计台 surface:纯渲染模块原样复用,app.js 只加接线不改它(render* 全部留在 audit-view)。 */
-import { createAuditSurface } from "./audit/audit-view.js";
+} from "./core/side-nav.js?v=2";
+/* 审计台的纯证据渲染仍复用 audit-view；合并后的页面状态由 app.js 的
+   govWork 单一状态机持有，不再启动第二套 audit surface。 */
+import {
+  findingEvidenceHtml, renderAuthorization, renderChain, renderCoverage,
+  renderExternalTools, renderReaEvidence, renderUncovered,
+} from "./audit/audit-view.js";
 
 /* =================================================================== 边界声明
    本轮结构重构只允许改“生成 DOM 的渲染函数”。
@@ -137,7 +151,9 @@ const FAILURE_REASONS = {
   PLAN_EXHAUSTED: "计划已没有可执行步骤",
   NO_PROGRESS: "连续多轮没有写入，Runtime 已停止空转",
   REPAIR_BUDGET_EXCEEDED: "修复预算耗尽，Runtime 已停止无效重试",
-  INSUFFICIENT_EVIDENCE: "证据不足，Runtime 拒绝给出未经证明的数字",
+  INSUFFICIENT_EVIDENCE: "证据不足，无法给出结论",
+  EVIDENCE_INVALID: "模型给出的证据引用格式不合法",
+  GOAL_DELIVERABLE_MISSING: "缺少必需交付物，用户目标尚未完成",
   STOPPED_BY_OPERATOR: "操作员停止了运行",
 };
 
@@ -189,7 +205,7 @@ function updateStatusline() {
   }
   const trace = shownTrace();
   if (!trace) {
-    setStatusline("<b>FixAccept</b>", "⌘K 命令 · ⌘N 新建对话 · ⌘. 停止 · ↑↓ 历史");
+    setStatusline("<b>FCode</b>", "⌘K 命令 · ⌘N 新建对话 · ⌘. 停止 · ↑↓ 历史");
     return;
   }
   const budget = lastBudget(trace);
@@ -197,11 +213,14 @@ function updateStatusline() {
   const rounds = (trace.rounds || []).length;
   const statusMap = { succeeded: "成功", failed: "失败", denied: "拒绝", stopped: "已停止" };
   const s = activeSession();
+  const terminal = (trace.terminal || {});
+  const timedOut = terminal.status === "denied"
+    && String((terminal.failure || {}).code || "").toUpperCase() === "APPROVAL_TIMEOUT";
   const state = s ? (s.finished ? "已结束" : `第 ${rounds} 轮`)
-    : (statusMap[(trace.terminal && trace.terminal.status) || ""] || (trace.terminal && trace.terminal.status) || "");
+    : (timedOut ? "审批超时" : statusMap[terminal.status || ""] || terminal.status || "");
   const left = `<b>${esc(traceModelLabel(trace) || "模型未知")}</b> <span class="sl-sep">·</span> ${state ? esc(state) : "—"}`;
   const right = budget
-    ? `calls ${budget.calls_used}/${lim.max_calls ?? "?"} · reads ${budget.reads_used}/${lim.max_reads ?? "?"} · ${num(budget.cost_used_microusd)} µUSD · tokens ${num(budget.tokens_used)}`
+    ? `调用 ${budget.calls_used}/${lim.max_calls ?? "?"} · 读取 ${budget.reads_used}/${lim.max_reads ?? "?"} · ${num(budget.cost_used_microusd)} µUSD · 令牌 ${num(budget.tokens_used)}`
     : "⌘K 命令 · ⌘N 新建对话";
   setStatusline(left, right);
 }
@@ -253,10 +272,11 @@ function loadChatModelChoice() {
     const parsed = JSON.parse(localStorage.getItem(CHAT_MODEL_KEY) || "{}");
     return {
       key: typeof parsed.key === "string" ? parsed.key : "mock",
+      effort: parsed.effort === "high" ? "high" : "medium",
       touched: parsed.touched === true,
     };
   } catch {
-    return { key: "mock", touched: false };
+    return { key: "mock", effort: "medium", touched: false };
   }
 }
 const chatModelChoice = loadChatModelChoice();
@@ -266,6 +286,7 @@ function saveChatModelChoice(touched = chatModelTouched) {
   try {
     localStorage.setItem(CHAT_MODEL_KEY, JSON.stringify({
       key: chatModelChoice.key,
+      effort: chatModelChoice.effort,
       touched: chatModelTouched,
     }));
   } catch { /* quota */ }
@@ -361,7 +382,8 @@ function saveProjectContext() {
 function renderProjectComposer() {
   const host = document.getElementById("project-composer");
   if (!host) return;
-  host.hidden = true;  // 工作模式退役后项目直接执行入口不再出现（chat 走 intake 的「添加项目」）
+  const workHome = !!document.querySelector('#main[data-view="empty"] .moonshot-stage:not(.is-chat)');
+  host.hidden = !workHome;
   host.innerHTML = projectWork.projectComposerHtml(attach.project, attach.projectEditing);
 }
 
@@ -386,7 +408,7 @@ function clearProjectContext() {
   try { localStorage.removeItem("fa.workProject"); } catch { /* storage denied */ }
   renderProjectComposer();
   const input = document.getElementById("composer-ta");
-  if (input) input.placeholder = "从项目开始，或直接描述任务…";
+  if (input) input.placeholder = "描述你想完成的任务…";
 }
 
 function newWorkThread() {
@@ -402,9 +424,10 @@ function newWorkThread() {
   chat.current = null;
   chat.streaming = false;
   renderNav();
-  renderMain(stageEmptyHtml("从项目开始，或直接描述任务…", { work: true }), { mode: "empty" });
+  renderMain(stageEmptyHtml("选择一个项目，或直接描述任务。关键操作仍由你确认。", { work: true }), { mode: "empty" });
   paintChatChrome(false);
   setWorkChrome();
+  document.getElementById("tb-title").textContent = "新任务";
   // Work 舞台强制通用模板：tplKey 可能残留 finance（看过一次完整研究/finance
   // 运行就会变），不重置会让 Work 提交走 finance 问卷与 finance 运行。
   if (templates.some(t => t.key === "general-research")) setTemplate("general-research");
@@ -416,7 +439,7 @@ function newWorkThread() {
     autosize(input);
     input.placeholder = attach.project.projectId
       ? `在「${attach.project.name || "项目"}」中要完成什么？`
-      : "从项目开始，或直接描述任务…";
+      : "描述你想完成的任务…";
     input.focus();
   }
   renderChatAttachChips();
@@ -430,8 +453,6 @@ function startWorkRun(project) {
   toast(`项目已选中：${project.name || project.path}`);
 }
 
-let scenesOpen = localStorage.getItem("fa.scenesOpen"); // null | "1" | "0"
-
 /* 多会话：每个 run 一个会话对象；后台会话保持 SSE 流，只是不渲染 */
 const sessions = new Map();
 
@@ -444,13 +465,17 @@ function renderMain(html, { mode = "run", scroll = null } = {}) {
   hideConnectionStatus();
   // 救援：舞台态时 composer 住在 #main 的 stage-dock 里，必须先搬回 footer，
   // 否则下面的 innerHTML 替换会连同单实例节点与其事件绑定一起销毁
+  // （治理首页的 #gov-stage-dock 同一个约定，所以选择器按 class 匹配两处）
   const liveComposer = document.querySelector(".stage-dock > .composer");
   if (liveComposer) {
     const wrap = document.querySelector(".composer-wrap");
     if (wrap) wrap.appendChild(liveComposer);
-    document.getElementById("app")?.classList.remove("stage-mode");
+    const appEl = document.getElementById("app");
+    appEl?.classList.remove("stage-mode");
+    appEl?.classList.remove("gov-stage-mode");
   }
   main.innerHTML = html;
+  delete main.dataset.liveRunId;
   // 离开审计面就清掉 #/audit hash:URL 必须始终反映当前 surface,否则用户
   // 刷新/分享时会被旧深链拽回审计台。renderMain 是视图变更的唯一入口,
   // 「新对话」等不经过 renderMode 的路径也在这里被覆盖。
@@ -469,8 +494,8 @@ function renderMain(html, { mode = "run", scroll = null } = {}) {
   document.getElementById("app")?.classList.toggle("chat-mode", mode === "chat");
   renderProjectComposer();
   // composer 只属于对话语境：功能页（账本 / 判断记录 / 审计台 / 定时任务 / 设置）
-  // 不显示输入框。治理台有对话/工作台两个壳:renderGovDialog 会自己把输入框
-  // 放回来,工作台保持隐藏;审计台是纯证据面,命令统一回治理对话面输入。
+  // 不显示输入框。治理台对话面由 renderGovDialog 自己放回输入框；审计台
+  // 是独立 view，命令统一回治理对话面输入。
   const composerWrap = document.querySelector(".composer-wrap");
   if (composerWrap) composerWrap.hidden = (mode === "gov" || mode === "audit"
     || mode === "reviews" || mode === "scheduled" || mode === "ledger"
@@ -484,15 +509,100 @@ function renderMain(html, { mode = "run", scroll = null } = {}) {
    隐藏模型徽章 / 审批按钮 / 附件按钮,placeholder 换成治理命令用法。
    离开治理视图时只恢复模型徽章——审批/附件由 paintChatChrome 按语境
    统一恢复（Chat 与 Work 都显示权限，Fast 仍只属于 Work），避免两个画家互相打架。 */
-const GOV_PLACEHOLDER = "输入治理命令：/挖洞 <target> · /判断 · /链 <audit_id>";
+const GOV_PLACEHOLDER = "描述你要治理的目标，或输入 / 选择治理命令…";
 
+const govInput = { items: [], index: 0, history: [], historyIndex: -1, before: "" };
+let govDialogEpoch = 0;
+function govComposerActive() {
+  return document.getElementById("main")?.dataset.view === "gov" && govSurface === "dialog";
+}
+function closeGovPicker() {
+  const menu = document.getElementById("gov-command-menu");
+  if(menu) menu.hidden=true;
+  document.getElementById("gov-command-toggle")?.setAttribute("aria-expanded","false");
+  document.getElementById("composer-ta")?.removeAttribute("aria-activedescendant");
+  document.getElementById("composer-ta")?.removeAttribute("aria-controls");
+  govInput.items=[];govInput.index=0;
+}
+function paintGovInput() {
+  if(!govComposerActive())return;
+  const ta=document.getElementById("composer-ta");
+  const btn=document.getElementById("send");
+  if(govChat.streaming){
+    document.getElementById("gov-composer-hint").textContent="";
+    btn.disabled=false;
+    btn.classList.add("stop");
+    btn.title="停止生成";
+    btn.setAttribute("aria-label","停止生成");
+    btn.innerHTML='<span class="stop-glyph"></span>';
+    return;
+  }
+  const check=govComposerCheck(ta.value);
+  /* 提示只在「需要操作员补东西」时出现：空输入由占位符说明，可发送态由发送按钮
+     与右侧「提案需确认」胶囊说明。同一句话在工具条里再说一遍只会被截断。 */
+  const hint = !health?.live
+    ? "治理服务未连接"
+    : (check.mode === "empty" || check.ok ? "" : check.hint);
+  document.getElementById("gov-composer-hint").textContent=hint;
+  btn.classList.remove("stop");
+  btn.title="发送消息";
+  btn.setAttribute("aria-label","发送消息");
+  btn.innerHTML='<span data-doodle="arrow-up"></span>';
+  hydrateDoodles(btn);
+  btn.disabled=!check.ok || !(health && health.live);
+}
+function showGovPicker(force=false, keepIndex=false) {
+  if(!govComposerActive())return;
+  const ta=document.getElementById("composer-ta");
+  const menu=document.getElementById("gov-command-menu");
+  const items=commandMatches(ta.value,force);
+  if(!items.length){closeGovPicker();return;}
+  govInput.items=items;
+  govInput.index=keepIndex?Math.max(0,Math.min(govInput.index,items.length-1)):0;
+  renderGovPicker();
+}
+function renderGovPicker() {
+  const menu=document.getElementById("gov-command-menu");
+  menu.innerHTML=commandMenuHtml(govInput.items,govInput.index);
+  menu.hidden=false;
+  document.getElementById("gov-command-toggle").setAttribute("aria-expanded","true");
+  document.getElementById("composer-ta").setAttribute("aria-controls","gov-command-menu");
+  document.getElementById("composer-ta").setAttribute("aria-activedescendant","gov-command-"+govInput.index);
+  menu.querySelector(".gov-picker-row.active")?.scrollIntoView({block:"nearest"});
+}
+function chooseGovCommand(cmd) {
+  const item=govInput.items.find(c=>c.cmd===cmd);
+  if(!item)return;
+  const ta=document.getElementById("composer-ta");
+  ta.value=commandDraft(item);closeGovPicker();autosize(ta);paintGovInput();ta.focus();
+}
+/* ⌘K 命令面板选中的治理命令：先回到对话面，再把草稿填进 composer——
+   只填不执行，目标 / 审计 ID 由操作员补齐后按 Enter。
+   注意判据是 view 而不是 govActive()：审计台也是 gov 区（govActive 为真），
+   但那时对话流不在 DOM 里，只看 govSurface 会把草稿填进隐藏的输入框。 */
+function fillGovComposer(draft) {
+  const view=document.getElementById("main")?.dataset.view;
+  if(view!=="gov" || govSurface!=="dialog") showGovSurface("dialog");
+  const ta=document.getElementById("composer-ta");
+  if(!ta)return;
+  ta.value=String(draft||"");
+  closeGovPicker();autosize(ta);paintGovInput();ta.focus();
+}
 function paintGovChrome(gov) {
   const modelBtn = document.getElementById("model-btn");
   const apvBtn = document.getElementById("approval-btn");
   const plusBtn = document.getElementById("composer-open");
   const ta = document.getElementById("composer-ta");
+  const tools=document.getElementById("gov-composer-tools");
+  if(tools)tools.hidden=!govComposerActive();
+  closeGovPicker();
+  const oldMenu=document.getElementById("slash-menu");
+  if(oldMenu)oldMenu.hidden=true;
   if (gov) {
-    for (const el of [modelBtn, apvBtn, plusBtn]) if (el) el.style.display = "none";
+    // 治理对话现在会真的调用模型：模型按钮保留（与 Chat 区双向同步），
+    // 只收起 Work 专属的审批与添加内容。
+    for (const el of [apvBtn, plusBtn]) if (el) el.style.display = "none";
+    if (modelBtn) modelBtn.style.display = "";
     closeAddMenu();
     if (ta) {
       if (ta.dataset.govPlaceholder !== "1") {
@@ -501,6 +611,8 @@ function paintGovChrome(gov) {
       }
       ta.placeholder = GOV_PLACEHOLDER;
     }
+    paintCtxRing();
+    paintGovInput();
     return;
   }
   if (modelBtn) modelBtn.style.display = "";
@@ -509,7 +621,7 @@ function paintGovChrome(gov) {
     plusBtn.title = "添加内容";
   }
   if (ta && ta.dataset.govPlaceholder === "1") {
-    ta.placeholder = ta.dataset.prevPlaceholder || "给 FixAccept 发消息…";
+    ta.placeholder = ta.dataset.prevPlaceholder || "给 FCode 发消息…";
     delete ta.dataset.govPlaceholder;
     delete ta.dataset.prevPlaceholder;
   }
@@ -538,7 +650,7 @@ const MODE_ENTRY = {
   settings: () => openSettingsPage(),
   reviews: () => renderReviews(),
   gov: () => renderGov(),
-  audit: () => renderAudit(),
+  audit: () => renderGovAudit(),
   scheduled: () => renderScheduledPage(),
   market: () => renderMarketplace(),
 };
@@ -554,7 +666,7 @@ function renderMode(mode, payload = {}) {
   store.mode = mode;
   const result = entry(payload);
   // 治理对话面的零模型 chrome;审计台是纯证据面,不需要命令输入框。
-  paintGovChrome(mode === "gov");
+  paintGovChrome(mode === "gov" || mode === "audit");
   return result;
 }
 
@@ -854,7 +966,11 @@ async function deleteRun(id) {
 
 function setFoot(text, cls = "") {
   const label = document.getElementById("foot-text");
-  if (label) label.textContent = text;
+  if (label) {
+    label.textContent = text;
+    /* 页脚是单行状态位：超长时截断，但全文必须还能拿到（悬停可看）。 */
+    label.title = text;
+  }
   const dotEl = document.getElementById("foot-dot");
   if (dotEl) dotEl.className = "fdot" + (cls ? " " + cls : "");
 }
@@ -991,6 +1107,7 @@ function threadFailureHtml(trace, terminal) {
   const code = failure.code || String(terminal.status || "failed").toUpperCase();
   const message = failure.message || FAILURE_REASONS[failure.code] || "";
   return `<div class="card fail-note">
+    ${goalStatusHtml(failure.goal, { compact: true })}
     <div class="fail-line">
       <span class="badge fail">${esc(terminal.status || "failed")}</span>
       <span class="code">${esc(code)}</span>
@@ -1009,6 +1126,7 @@ function generalResultHtml(trace, result, artifacts) {
       <span class="card-meta">${esc(result.verification || "runtime-recomputed")}</span>
     </div>
     <p class="result-answer">任务已完成；${artifacts.length} 个文件通过 Runtime 文件状态复核。</p>
+    ${goalStatusHtml(result.goal)}
     <div class="metrics">
       ${artifacts.map(entry => `<div class="metric"><div class="k">${esc(entry.path)}</div><div class="v">${num(entry.bytes)} B</div></div>`).join("")}
       <div class="metric"><div class="k">计划</div><div class="v">${esc(plan.done ?? "—")}/${esc(plan.total ?? "—")}</div></div>
@@ -1144,7 +1262,7 @@ async function loadProjectWorkspace(trace) {
 
 function renderHead(trace, title) {
   const task = trace.task || {};
-  const heading = title || task.id || "FixAccept";
+  const heading = title || task.id || "FCode";
   document.getElementById("tb-title").textContent = heading;
   const bridge = desktopBridge();
   if (bridge && bridge.set_title) bridge.set_title(heading);
@@ -1173,6 +1291,21 @@ function setStageMode(on) {
     wrap.appendChild(composer);
   }
   app.classList.toggle("stage-mode", !!on);
+}
+
+/* 治理首页的 composer 双形态：首页居中停靠（对齐 Kimi Work 首页），
+   有了对话就吸底。与 setStageMode 同一个单实例搬运约定，不复制第二份 DOM。 */
+function setGovStageMode(on) {
+  const composer = document.querySelector(".composer-wrap > .composer, #gov-stage-dock > .composer");
+  const wrap = document.querySelector(".composer-wrap");
+  const dock = document.getElementById("gov-stage-dock");
+  if (!composer || !wrap) return;
+  if (on && dock && composer.parentElement !== dock) {
+    dock.appendChild(composer);
+  } else if (!on && composer.parentElement !== wrap) {
+    wrap.appendChild(composer);
+  }
+  document.getElementById("app")?.classList.toggle("gov-stage-mode", !!on && !!dock);
 }
 
 /* RENDER LAYER — 阅读列会话头：标题下方一行 meta；证据面板按需打开。 */
@@ -1312,7 +1445,7 @@ async function render(trace, title) {
   const started = (trace.events && trace.events[0] && trace.events[0].at)
     ? String(trace.events[0].at).replace("T", " ").slice(0, 19) : "";
   const events = (trace.events || []).length;
-  const note = `FixAccept · ${rounds.length} 轮 · ${events} 个事件 · ${check.ok ? "全链验证通过" : "链验证失败"}${started ? " · " + started + "Z" : ""}`;
+  const note = `FCode · ${rounds.length} 轮 · ${events} 个事件 · ${check.ok ? "全链验证通过" : "链验证失败"}${started ? " · " + started + "Z" : ""}`;
 
   const body = isProjectTrace(trace) ? projectRunHtml(trace)
     : `${threadMountHtml()}`;
@@ -1352,6 +1485,53 @@ function scrollMainBottom() {
   el.scrollTop = el.scrollHeight;
 }
 
+/* 「跳到最新」：用户往上读历史时，新内容不该把视口拽走；反过来他得知道
+   下面还有东西。胶囊只在「不在底部 + 有新内容」时出现，回到底部即消失。 */
+function syncScrollLatest(unread) {
+  const pill = document.getElementById("scroll-latest");
+  if (!pill) return;
+  const away = !nearMainBottom();
+  if (unread && away) pill.dataset.unread = "1";
+  if (!away) delete pill.dataset.unread;
+  pill.hidden = !away;
+  pill.setAttribute("aria-hidden", away ? "false" : "true");
+  pill.title = pill.dataset.unread ? "有新内容 · 回到最新" : "回到最新";
+}
+
+function initScrollLatest() {
+  const pill = document.getElementById("scroll-latest");
+  const scroller = document.querySelector(".main");
+  if (!pill || !scroller) return;
+  pill.addEventListener("click", () => {
+    scrollMainBottom();
+    syncScrollLatest(false);
+  });
+  scroller.addEventListener("scroll", () => syncScrollLatest(false), { passive: true });
+}
+
+/* 实时渲染的节流阀：一帧内到达的多个 SSE 帧只重绘一次。
+   事件本身已经由 applyDelta 落进 s.trace，这里只推迟「画」；
+   状态机与终态判定不受影响（finishSession 仍然即时执行）。 */
+const livePaintQueue = new Set();
+let livePaintHandle = 0;
+function cancelLiveApply(s) {
+  livePaintQueue.delete(s);
+}
+function scheduleLiveApply(s) {
+  livePaintQueue.add(s);
+  if (livePaintHandle) return;
+  livePaintHandle = requestAnimationFrame(() => {
+    livePaintHandle = 0;
+    const batch = Array.from(livePaintQueue);
+    livePaintQueue.clear();
+    for (const session of batch) {
+      if (sessions.get(session.id) !== session || activeSession() !== session
+          || session.finished || session.failed) continue;
+      if (session.lastData) liveApply(session, session.lastData);
+    }
+  });
+}
+
 function autosize(ta) {
   ta.style.height = "auto";
   ta.style.height = Math.min(ta.scrollHeight, 132) + "px";
@@ -1362,34 +1542,16 @@ function liveShell(trace) {
   const body = isProjectTrace(trace) ? projectRunHtml(trace, { live: true }) : threadMountHtml();
   renderMain(`${sessionHeadHtml(trace, tplTitle(task.binding ? task.binding.scenario : ""), "")}${body}`, { mode: "run" });
   const session = activeSession();
-  if (session) session.threadCache = new Map();
+  if (session) {
+    session.threadCache = new Map();
+    document.getElementById("main").dataset.liveRunId = session.id;
+  }
 }
 
-function liveApply(s, data) {
-  const trace = data.snapshot;
-  if (!trace) return;
-  const stick = nearMainBottom();
-  const first = !s.trace;
-  s.trace = trace;
-  s.lastData = data;
-  s.lastError = "";
-  store.trace = trace;
-  store.key = "run:" + s.id;
-  store.check = { ok: true, live: true, events: (trace.events || []).length };
-
-  const scenario = trace.task && trace.task.binding ? trace.task.binding.scenario : s.template;
-  renderHead(trace, tplTitle(scenario));
-
-  if (first) {
-    liveShell(trace);
-    s.threadCache = new Map();
-    s.eventCount = 0;
-    s.resultLoaded = false;
-  }
-
-  const eventList = trace.events || [];
+function ingestLiveState(s, data) {
+  const eventList = data.snapshot.events || [];
   const events = eventList.length;
-
+  const announce = message => { if (activeSession() === s) toast(message); };
   const pending = data.pending || null;
   if (pending && (!s.pending || s.pending.id !== pending.id)) {
     s.pendingDeadline = Date.now() + (Number(pending.expiresIn) || 0) * 1000;
@@ -1415,40 +1577,74 @@ function liveApply(s, data) {
       if (hit) m.state = "delivered";
       return !hit;
     });
-    if (s.queuedMsgs.length !== before) toast("消息已入链 · 下轮生效");
+    if (s.queuedMsgs.length !== before) announce("消息已入链 · 下轮生效");
   }
 
   // 队列权威同步：server 队列是事实源（SSE 帧携带）；在出链回执之后执行，
   // 消费竞态下最多闪现一帧，不吞掉回执提示
-  if (Array.isArray(data.queue)) reconcileQueue(s, data.queue);
+  if (Array.isArray(data.queue)) reconcileQueue(s, data.queue, { paint: false });
 
   if (s.planQueued && events > s.planQueued.events) {
     const added = eventList.slice(s.planQueued.events);
     if (added.some(e => e.type === "plan_steered")) {
       s.planQueued = null;
-      toast("计划已修订");
+      announce("计划已修订");
     } else if (added.some(e => e.type === "control_rejected" && ((e.payload || {}).detail || {}).kind === "plan")) {
       s.planQueued = null;
-      toast("计划指令被拒绝");
+      announce("计划指令被拒绝");
     }
   }
   if (s.budgetQueued && events > s.budgetQueued.events) {
     const added = eventList.slice(s.budgetQueued.events);
     if (added.some(e => e.type === "budget_adjusted")) {
       s.budgetQueued = null;
-      toast("预算已生效");
+      announce("预算已生效");
     } else if (added.some(e => e.type === "control_rejected" && ((e.payload || {}).detail || {}).kind === "budget")) {
       s.budgetQueued = null;
-      toast("预算调整被拒绝");
+      announce("预算调整被拒绝");
     }
   }
 
+}
+
+function liveApply(s, data) {
+  const trace = data.snapshot;
+  if (!trace) return;
+  const stick = nearMainBottom();
+  const first = document.getElementById("main")?.dataset.liveRunId !== s.id;
+  s.lastError = "";
+  store.trace = trace;
+  store.key = "run:" + s.id;
+  store.check = { ok: true, live: true, events: (trace.events || []).length };
+
+  const scenario = trace.task && trace.task.binding ? trace.task.binding.scenario : s.template;
+  renderHead(trace, tplTitle(scenario));
+
+  if (first) {
+    liveShell(trace);
+    s.threadCache = new Map();
+    s.eventCount = 0;
+    s.resultLoaded = false;
+  }
+
+  const eventList = trace.events || [];
+  const events = eventList.length;
+  /* 这一帧是否带来了新事件：后面更新 s.eventCount 之前先记下来，
+     「跳到最新」的未读标记要用它。 */
+  const freshEvents = events !== s.eventCount;
+
+  const pending = s.pending;
   /* 统一线程：只补丁发生变化的条目。展开状态、details open、焦点和
      用户向上查看历史的位置都由 patchThread 保留。 */
   paintThread(s, trace, { live: true });
   paintQueuedMsgs();
 
   if (trace.terminal && trace.terminal.status) {
+    /* 终态写进链了：停止请求这个中间态作废，线程与状态条都改说真终态。 */
+    if (s.stopRequested) {
+      s.stopRequested = false;
+      writeStopFlag(s.id, false);
+    }
     if (!s.resultLoaded) {
       s.resultLoaded = true;
       loadReviewProfile(trace);
@@ -1467,7 +1663,7 @@ function liveApply(s, data) {
   if (trace.terminal && trace.terminal.status) {
     const runId = s.id;
     verifyChain(trace).then(check => {
-      if (!sessions.has(runId) || store.key !== "run:" + runId) return;
+      if (sessions.get(runId) !== s || activeSession() !== s || store.key !== "run:" + runId || store.trace !== trace) return;
       store.check = check;
       setChainBadge(check);
       renderRail(trace, check);
@@ -1475,18 +1671,23 @@ function liveApply(s, data) {
   } else {
     const badge = document.getElementById("chain-badge");
     badge.className = "chain-pill";
-    badge.innerHTML = `<span class="dot" style="background:var(--accent)"></span><span>签名中 · ${events} events</span>`;
+    badge.innerHTML = `<span class="dot" style="background:var(--accent)"></span><span>签名中 · ${events} 个事件</span>`;
   }
 
   const chip = document.getElementById("run-chip-text");
   if (chip) {
     const rounds = (trace.rounds || []).length;
-    chip.textContent = pending
-      ? `等待授权${rounds ? " · 第 " + rounds + " 轮" : ""}`
-      : (rounds ? `运行中 · 第 ${rounds} 轮` : "运行中");
+    /* 停止请求已发出、终态还没到：状态条不许退回「运行中」。 */
+    chip.textContent = s.stopRequested && !(trace.terminal && trace.terminal.status)
+      ? "已请求停止"
+      : pending
+        ? `等待授权${rounds ? " · 第 " + rounds + " 轮" : ""}`
+        : (rounds ? `运行中 · 第 ${rounds} 轮` : "运行中");
   }
 
   if (stick) scrollMainBottom();
+  /* 贴底时保持贴底；不贴底时给「跳到最新」标上未读，不打断阅读。 */
+  syncScrollLatest(!stick && freshEvents);
   paintConnection(s);
   updateStatusline();
 }
@@ -1538,6 +1739,7 @@ function composerFooterText(running) {
 function paintCtxRing() {
   const ring = document.getElementById("ctx-ring");
   if (!ring) return;
+  if (govActive()) { ring.style.display="none";return; }
   // 聊天线程有自己的预算：先读 chat.current.budget（服务端 thread_view 带回），
   // 没有再回落到运行 trace 的 budget_after。
   let budget = null;
@@ -1588,6 +1790,7 @@ function setComposerRunning(running) {
     document.getElementById("run-chip-text").textContent = "运行中";
     btn.disabled = false;
     btn.title = "发送消息 · 下一轮交给 agent";
+    btn.setAttribute("aria-label", "发送排队消息");
     btn.innerHTML = `<span data-doodle="arrow-up"></span>`;
     hydrateDoodles(btn);
     ta.disabled = false;
@@ -1595,6 +1798,7 @@ function setComposerRunning(running) {
   } else {
     chip.hidden = true;
     btn.title = "发送任务";
+    btn.setAttribute("aria-label", "发送任务");
     btn.innerHTML = `<span data-doodle="arrow-up"></span>`;
     hydrateDoodles(btn);
     const enabled = !!(health && health.live);
@@ -1604,7 +1808,7 @@ function setComposerRunning(running) {
     // 占位语——运行结束后用户面对的是对话，不是模板说明书。
     ta.placeholder = attach.project.projectId
       ? `在「${attach.project.name || "项目"}」中继续要做什么？`
-      : "给 FixAccept 发消息…";
+      : "给 FCode 发消息…";
   }
   const s = activeSession();
   const status = s && s.trace && s.trace.terminal && s.trace.terminal.status;
@@ -1644,7 +1848,7 @@ const {
   leaveChat: (...args) => leaveChat(...args),
   renderNav: (...args) => renderNav(...args),
   renderTabs, renderMain, render, refreshRuns,
-  liveApply, liveShell,
+  liveApply, liveShell, ingestLiveState, scheduleLiveApply, cancelLiveApply,
   paintThread, paintApproval, paintQueuedMsgs,
   setComposerRunning, toast,
   notify: (...a) => notify(...a),
@@ -1717,19 +1921,29 @@ const COMPOSER_SUBMIT = {
     autosize(ta);
     return intakeFreeText(text);
   },
-  /* G1 治理台：零模型命令流——只接受斜杠命令，其余输入提示用法。 */
+  /* G1 治理台：斜杠命令仍走零模型命令流；自由文本交给治理对话——
+     模型可对话与提案，发起审计仍需操作员在提案卡上确认。 */
   gov: () => {
-    const ta = document.getElementById("composer-ta");
-    const text = (ta.value || "").trim();
-    if (!text) return;
-    if (!text.startsWith("/")) { toast("治理台用命令交互：/挖洞 <target>（如 /挖洞 /Applications/EvoX.app）"); return; }
-    const word = text.split(/\s+/)[0];
-    // 对话面只放治理命令；Work 的 /report /stop 等不能借治理输入框执行。
-    if (!filterSlashCommands(SLASH_COMMANDS, { gov: true }).some(c => c.cmd === word)) {
-      toast("治理台只接受 /挖洞 · /判断 · /链 等治理命令");
+    if(!govComposerActive())return;
+    if(govChat.streaming){toast("正在生成，点击发送键可停止");return;}
+    const ta=document.getElementById("composer-ta");
+    const text=ta.value.trim();
+    const check=govComposerCheck(text);
+    if(!check.ok){paintGovInput();toast(check.hint);return;}
+    if(!(health && health.live)){toast("治理服务未连接");return;}
+    govInput.history.push(text);
+    if(govInput.history.length>50)govInput.history.shift();
+    govInput.historyIndex=-1;
+    closeGovPicker();
+    if(check.mode==="chat"){
+      ta.value="";autosize(ta);paintGovInput();
+      sendGovChat(text);
       return;
     }
-    runSlash(word.slice(1));
+    ta.value=text;
+    if(text==="/help"){ta.value="";autosize(ta);showGovPicker(true);paintGovInput();return;}
+    runSlash(text.split(/\s+/)[0].slice(1));
+    paintGovInput();
   },
   chat: () => sendChatFromComposer(),
   running: () => sendOperatorMessage(),
@@ -1834,7 +2048,7 @@ async function queueCommand(op, msg, newText, extra = {}) {
    （文本 / steer 标记 / 存在性——被其他客户端删除或已消费的不再留在面板）；
    server 有而本地没有的是别的客户端（或 API）入队的项，收编进本地面板；
    本地尚无 serverId 的条目是 POST 在途，先按文本认领再乐观保留。 */
-function reconcileQueue(s, serverQueue) {
+function reconcileQueue(s, serverQueue, { paint = true } = {}) {
   if (!s) return;
   if (!Array.isArray(s.queuedMsgs)) s.queuedMsgs = [];
   const serverIds = new Set(serverQueue.map(item => item && item.id).filter(Boolean));
@@ -1862,7 +2076,7 @@ function reconcileQueue(s, serverQueue) {
     }
   }
   s.queuedMsgs = s.queuedMsgs.filter(m => !m.serverId || serverIds.has(m.serverId));
-  paintQueuedMsgs();
+  if (paint) paintQueuedMsgs();
 }
 
 function findQueuedMsg(el) {
@@ -2030,7 +2244,7 @@ async function stopRun() {
   const s = activeSession();
   if (!s || !s.running) return;
   const chip = document.getElementById("run-chip-text");
-  chip.textContent = "正在停止…";
+  chip.textContent = "正在发送停止请求…";
   try {
     const response = await fetch(`/api/runs/${encodeURIComponent(s.id)}/stop`, { method: "POST" });
     if (!response.ok) {
@@ -2041,7 +2255,13 @@ async function stopRun() {
       } catch { /* A non-JSON error response still has a useful HTTP status. */ }
       throw new Error(detail || `HTTP ${response.status}`);
     }
-    toast("停止请求已发送，等待运行流确认");
+    /* 主机接受了请求，但运行还在跑：此刻只能说「已请求停止」。
+       不记下来的话，下一帧 SSE 会把状态条写回「运行中」，这条事实就丢了。 */
+    s.stopRequested = true;
+    writeStopFlag(s.id, true);
+    chip.textContent = "已请求停止";
+    if (s.trace) paintThread(s, s.trace, { live: true });
+    toast("停止请求已发送，运行会在轮次边界停下");
   } catch (error) {
     if (s.running) chip.textContent = "运行中";
     toast(`停止失败：${error.message || "网络错误"}`);
@@ -2204,6 +2424,28 @@ const {
   getChatModels: () => chatModels,
   fetchImpl: (...args) => fetch(...args),
 });
+
+/* 打开委托模型卡片时重新拉一次 /api/models：设置页改了 chat-config.json
+   （加/删端点、补密钥）之后，卡片要立刻反映出来，不必刷新整页。
+   与对话菜单的 loadChatModels() 同构：只有目录真的变了才重绘，
+   避免后台刷新打断正在选档的操作。 */
+async function refreshWorkModelCatalog() {
+  if (!health || !health.live) return false;
+  try {
+    const data = await fetch("/api/models", { cache: "no-store" }).then(r => r.ok ? r.json() : null);
+    if (!data || !Array.isArray(data.models)) return false;
+    const changed = JSON.stringify(modelCatalog) !== JSON.stringify(data.models);
+    modelCatalog = data.models;
+    sharedModelDefault = typeof data.default === "string" ? data.default : "";
+    if (changed) {
+      adoptDefaultWorkModel(data.default);
+      paintModelBadge();
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
 
 async function initLive() {
   setApprovalMode(approvalMode);
@@ -2748,7 +2990,7 @@ async function copyDiagnostics() {
   const active = s && s.running ? s : null;
   const check = store.check;
   const lines = [
-    "FixAccept · 运行诊断",
+    "FCode · 运行诊断",
     `run: ${(run && run.id) || (active && active.id) || store.key || "（未选择运行）"}`,
     `template: ${(run && run.template) || (task.binding || {}).scenario || (active && active.template) || "—"}`,
     `objective: ${task.objective || (run && run.objective) || (active && active.objective) || "—"}`,
@@ -2806,7 +3048,7 @@ let settingsOpen = false;   // 多个 surface 读写（quickStart/openLedger/cha
    在本接线点之后,用箭头延迟读取。 */
 const {
   applyMotion, syncSettings, openSettingsPage, closeSettingsPage,
-  toggleSettingsPage, bindSettings, notify,
+  toggleSettingsPage, bindSettings, notify, activateSettingsSection,
 } = createSettings({
   APPROVAL_MODES, MOTION_KEY, NOTIFY_KEY, store,
   getMotionOn: () => motionOn,
@@ -2871,6 +3113,7 @@ const {
   shownTrace, store, toast, runLabel,
   getNotifyOn: () => notifyOn,
   getRunHistory: () => runHistory,
+  fillGovComposer, newGovDialog, showGovSurface,
 });
 
 /* -------------------- MIXED — 命令匹配/执行（不改）+ 菜单渲染 */
@@ -2986,25 +3229,46 @@ async function pushWorkspaceCard(kind) {
 /* ================================================================ 治理台（G1）
    治理区有两个面：
    - 对话（默认）：操作员命令 + 控制台响应卡，像 Work 一样可以打字；
-   - 工作台：目标聚合 → 发现表 → 详情抽屉，Phase1 的审计复核面。
+   - 审计台：目标聚合 → 发现表 → 证据详情，Phase1 的审计复核面。
 
    数据 = 服务端事实（bundle 落盘持久 / 手动与团队运行都写 bot_runs），
    动作 = 确定性操作（POST /api/gov/runs 等）。模型不进环——审计证据的
    公信力押在 "no model in the loop" 上。 */
 
 const govJobs = new Map(); // run_id → {run_id, target, status, audit_id, findings, evidence, error}
-const govRecent = { runs: [], loaded: false, seq: 0 }; // 治理台空态的最近运行
+const govRecent = { runs: [], loaded: false, error: false, seq: 0 }; // 治理台空态的最近运行
 const govFindings = new Map(); // audit_dir → {findings, target, profile}（处置/修复闭环投影）
 let govPollTimer = null;
 let govBundle = null;
-let govLoadSeq = 0;
-let govSurface = "dialog"; // dialog | team | workbench
-const govDialog = []; // {kind:"user"|"job"|"card", text/jobId/html}
+let govSurface = "dialog"; // dialog | team | bot | evolution（审计台是独立 view=audit）
+const govDialog = []; // {kind:"user"|"job"|"card"|"msg", text/jobId/html/id}
+/* 治理对话线程：与服务端 /api/gov/chat/* 一一对应。模型可对话与提案，
+   发起审计仍要操作员点确认（宿主侧 confirm），前端没有任何自发执行路径。 */
+const govChat = {
+  thread: { id: null, title: "", messages: [] },
+  streaming: false,
+  controller: null,
+  dismissed: new Set(),
+  busy: new Set(),
+  paintTimer: null,
+  paintMessage: null,
+  paneOpen: false,
+};
 const govWork = {
   dir: "", severity: "all", unhandled: false, query: "", finding: "", inspector: "",
+  // 从调查分栏跳进独立审计视图时，要把当时选中的发现一起带过去
+  // （loadGovAuditBundle 会清空 finding）。
+  pendingFinding: "",
+};
+let govTargets = [];
+let govTargetQuery = "";
+let govTargetsState = "loading";
+const govAudit = {
+  dir: "", bundle: null, records: [], chain: null, seq: 0, loading: false,
+  acceptance: null, error: "",
 };
 const govTeam = {
-  bots: [], runs: [], explanations: {}, swarms: [], loaded: false,
+  bots: [], runs: [], explanations: {}, swarms: [], loaded: false, stale: false,
 };
 let govTeamSeq = 0;
 let govTeamTimer = null;
@@ -3018,11 +3282,12 @@ let govBotDetailSig = "";
 const govBotDetail = { bot: null, runs: [], loaded: false };
 
 function govActive() {
-  return document.getElementById("main")?.dataset.view === "gov";
+  const view = document.getElementById("main")?.dataset.view;
+  return view === "gov" || view === "audit";
 }
 
 /* 治理台是命令控制台，不冒充聊天：操作员命令用提示符回显，响应以
-   FixAccept 终端标记开头。作业状态、结果与操作仍由原有事实卡负责。 */
+   FCode 终端标记开头。作业状态、结果与操作仍由原有事实卡负责。 */
 function govUserEntryHtml(text) {
   return `<div class="gov-entry user"><span class="gov-command-prompt" aria-hidden="true">›</span><span class="gov-echo">${esc(text)}</span></div>`;
 }
@@ -3038,7 +3303,8 @@ function govRunTargetLabel(target) {
 }
 
 function govRecentRunsHtml() {
-  if (!govRecent.loaded) return "";
+  if (!govRecent.loaded) return '<div class="gov-recent" role="status">正在读取最近运行…</div>';
+  if (govRecent.error) return '<div class="gov-recent" role="status">最近运行暂不可用，请稍后重新打开治理台。</div>';
   if (!govRecent.runs.length) {
     return `<div class="gov-recent">
       <div class="gov-recent-head"><span>最近运行</span></div>
@@ -3069,24 +3335,55 @@ function govRecentRunsHtml() {
   </div>`;
 }
 
+let caseRequest = 0;
+async function openWorkCase(button) {
+  if (govChat.streaming || govChat.busy.size) return toast("当前治理请求结束后再切换案例");
+  const runId = button.dataset.caseOpen;
+  const recheck = button.hasAttribute("data-recheck");
+  const ticket = ++caseRequest;
+  const epoch = viewGate.sequence, dialog = govDialogEpoch;
+  const current = () => ticket === caseRequest && epoch === viewGate.sequence && dialog === govDialogEpoch;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "核验中…";
+  try {
+    const item = await readGovJson("/api/gov/cases", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({runId, recheck})
+    });
+    if (item.id !== runId || !item.thread) throw new Error("案例与运行不匹配");
+    if (!current()) return;
+    if (recheck && govChat.thread.id === item.thread) {
+      govChat.workCase = item;
+      paintGovDialog();
+      return;
+    }
+    const thread = await readGovJson("/api/gov/chat/threads/" + encodeURIComponent(item.thread));
+    if (!current() || govChat.streaming || govChat.busy.size) return;
+    if (thread.id !== item.thread || !Array.isArray(thread.messages)) throw new Error("案例对话不匹配");
+    govDialogEpoch++;
+    cancelGovChatPaint();
+    closeGovPicker();
+    closeGovAuditPane();
+    govChat.dismissed.clear();
+    govChat.workCase = item;
+    govChat.thread = thread;
+    govDialog.length = 0;
+    thread.messages.forEach((_,index) => govDialog.push({kind:"msg", index}));
+    showGovSurface("dialog");
+    paintGovDialog();
+    const input = document.getElementById("composer-ta");
+    if (input) { input.value = ""; autosize(input); paintGovInput(); }
+    document.querySelector(".gov-case")?.scrollIntoView({block:"start"});
+  } catch (error) {
+    if (current()) toast("无法打开复核记录 · " + error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
 function govDialogIntroHtml() {
-  return `<section class="gov-home" aria-labelledby="gov-home-title">
-    <div class="gov-dialog-intro">
-      <div class="gov-home-hero">
-        ${govHomeCrewHtml()}
-        <p class="gov-home-kicker"><span aria-hidden="true"></span>本机治理 · 确定性执行</p>
-        <h1 class="gov-home-title" id="gov-home-title">今天要审计什么？</h1>
-        <p class="gov-home-lede">输入目标路径发起离线审计，或验证已有证据链。三个治理角色随时待命，模型不进入判定环。</p>
-      </div>
-      <div class="gov-start" aria-label="治理命令">
-        <button class="gov-cmd" type="button" data-gov-fill="/挖洞 "><span class="gov-cmd-key">/挖洞</span><span class="gov-cmd-arg">&lt;target&gt;</span><span class="gov-cmd-desc">扫描目标</span></button>
-        <button class="gov-cmd" type="button" data-gov-fill="/判断"><span class="gov-cmd-key">/判断</span><span class="gov-cmd-desc">查看记录</span></button>
-        <button class="gov-cmd" type="button" data-gov-fill="/链 "><span class="gov-cmd-key">/链</span><span class="gov-cmd-arg">&lt;audit_id&gt;</span><span class="gov-cmd-desc">验证证据</span></button>
-      </div>
-      <p class="gov-dialog-hint">高级：/挖洞 &lt;target&gt; --target-md &lt;descriptor&gt; --osv-snapshot &lt;json&gt;</p>
-      ${govRecentRunsHtml()}
-    </div>
-  </section>`;
+  return governanceHomeHtml({ crew: govHomeCrewHtml(), recent: govRecentRunsHtml() });
 }
 
 function paintGovDialog(scroll = false) {
@@ -3094,15 +3391,43 @@ function paintGovDialog(scroll = false) {
   if (!host) return;
   const rows = govDialog.map(entry => {
     if (entry.kind === "user") return govUserEntryHtml(entry.text || "");
+    if (entry.kind === "msg") {
+      // 条目按下标引用消息：服务端 start 事件会改写消息 id（下标稳定）。
+      const message = govChat.thread.messages[entry.index];
+      if (!message) return "";
+      return govChatEntryHtml(message, {
+        dismissed: govChat.dismissed.has(message.id),
+        busy: govChat.busy.has(message.id),
+      });
+    }
     if (entry.kind === "job") {
       const job = govJobs.get(entry.jobId);
       return job ? govConsoleEntryHtml(govJobCardHtml(job)) : "";
     }
     return govConsoleEntryHtml(entry.html || "");
   }).join("");
-  host.closest(".gov-dlg")?.classList.toggle("is-home", !rows);
-  host.innerHTML = rows || govDialogIntroHtml();
-  hydrateDoodles(host);
+  const card = govChat.workCase ? caseHtml(govChat.workCase) : "";
+  const home = !rows && !card;
+  host.closest(".gov-dlg")?.classList.toggle("is-home", home);
+  /* 首页外壳（标识 + composer 停靠槽）只在 首页 ↔ 对话 切换时重绘：
+     composer 是单实例节点，重绘前必须先搬回 footer，否则会连同事件绑定一起销毁。 */
+  const shell = document.getElementById("gov-home-shell");
+  if (shell && shell._govHome !== home) {
+    const wrap = document.querySelector(".composer-wrap");
+    const live = shell.querySelector(".composer");
+    if (live && wrap) wrap.appendChild(live);
+    shell.innerHTML = home ? governanceHomeShellHtml(aiAvatarHtml("idle", 84)) : "";
+    shell._govHome = home;
+    if (home) hydrateDoodles(shell);
+  }
+  const html=(card + rows) || govDialogIntroHtml();
+  if(host._govLastHtml!==html){
+    const restore = captureDisclosures(host);
+    host.innerHTML=html;host._govLastHtml=html;
+    restore(host);
+    hydrateDoodles(host);
+  }
+  setGovStageMode(home);
   if (scroll) {
     const scroller = document.querySelector(".main");
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -3115,17 +3440,35 @@ function pushGovDialog(entry, scroll = false) {
   if (govActive() && govSurface === "dialog") paintGovDialog(scroll);
 }
 
+/* Reserve a response slot beside its command. Late results cannot move
+   into another command or a newly opened conversation. */
+function beginGovResponse(text, hint) {
+  const slot={kind:"card",html:'<div class="gov-response-pending" role="status"><span class="gov-pending-dot"></span>'+esc(hint)+'</div>'};
+  pushGovDialog({kind:"user",text},true);
+  pushGovDialog(slot,true);
+  return slot;
+}
+function finishGovResponse(slot, entry) {
+  if(!slot || !govDialog.includes(slot))return;
+  Object.assign(slot,entry);
+  if(govComposerActive())paintGovDialog();
+}
+
 /* 治理台空态的最近运行：与频道共用 /api/gov/runs，不另建数据源。 */
 async function loadGovRecent() {
   const seq = ++govRecent.seq;
   try {
     const r = await fetch("/api/gov/runs?limit=6", { cache: "no-store" });
-    const data = r.ok ? await r.json() : { runs: [] };
+    if (!r.ok) throw new Error("recent runs unavailable");
+    const data = await r.json();
+    if (!Array.isArray(data.runs)) throw new Error("invalid recent runs");
     if (seq !== govRecent.seq) return;
-    govRecent.runs = Array.isArray(data.runs) ? data.runs : [];
+    govRecent.error = false;
+    govRecent.runs = data.runs;
   } catch {
     if (seq !== govRecent.seq) return;
     govRecent.runs = [];
+    govRecent.error = true;
   }
   govRecent.loaded = true;
   if (govActive() && govSurface === "dialog" && !govDialog.length) paintGovDialog();
@@ -3133,23 +3476,280 @@ async function loadGovRecent() {
 
 /* 治理区的新对话（gov 区的主行动，Kimi 式分区按钮）：对话流是本机
    命令会话，清空不进链；运行、审计记录与排程是服务端事实，不受影响。
-   从团队/工作台面点击时先切回对话面——「新对话」是对话面的唯一侧栏入口。 */
+   从团队/审计台面点击时先切回对话面——「新对话」是对话面的唯一侧栏入口。 */
 function newGovDialog() {
+  govDialogEpoch += 1;
+  govInput.historyIndex=-1;
+  closeGovPicker();
+  cancelGovChatPaint();
+  // 新会话不继承上一条流：先中止在途回答，避免旧流收尾时改写新线程状态。
+  if (govChat.controller) { try { govChat.controller.abort(); } catch { /* 已结束 */ } }
   govDialog.length = 0;
+  govChat.workCase = null;
+  govChat.thread = { id: null, title: "", messages: [] };
+  govChat.dismissed.clear();
+  govChat.busy.clear();
+  closeGovAuditPane();
   const reRendered = showGovSurface("dialog");
   if (!reRendered) paintGovDialog();
   loadGovRecent();
   const ta = document.getElementById("composer-ta");
-  if (ta) { ta.value = ""; autosize(ta); ta.focus(); }
+  if (ta) { ta.value = ""; autosize(ta); paintGovInput(); ta.focus(); }
   toast("治理台已开新会话");
+}
+
+/* ── 治理对话（模型可对话与提案；发起审计仍需操作员确认） ──────────────
+   POST /api/gov/chat/send 走 SSE，事件复用 core/chat-streams.js 的
+   applyChatEvent（start / reasoning / delta / tool_call / tool_result /
+   done），所以流式思考、输出与工具卡与 Chat 区是同一套渲染与同一套头像。 */
+function cancelGovChatPaint() {
+  if (govChat.paintTimer) clearTimeout(govChat.paintTimer);
+  govChat.paintTimer = null;
+  govChat.paintMessage = null;
+}
+
+function paintGovStreamingAssistant(assistant) {
+  if (!assistant || !govActive() || govSurface !== "dialog") return;
+  const host = document.getElementById("gov-dialog-stream");
+  const node = host ? [...host.querySelectorAll(".chat-msg[data-msg-id]")]
+    .find(el => el.dataset.msgId === String(assistant.id)) : null;
+  const stick = nearMainBottom();
+  if (!node || !patchChatLiveMessage(node, assistant, renderMarkdown)) {
+    paintGovDialog(stick);
+    return;
+  }
+  if (stick) scrollMainBottom();
+}
+
+function scheduleGovChatPaint(assistant) {
+  govChat.paintMessage = assistant;
+  if (govChat.paintTimer) return;
+  govChat.paintTimer = setTimeout(() => {
+    govChat.paintTimer = null;
+    const message = govChat.paintMessage;
+    govChat.paintMessage = null;
+    if (message && govChat.thread.messages.includes(message)) paintGovStreamingAssistant(message);
+  }, 32);
+}
+
+function govChatMessage(id) {
+  return govChat.thread.messages.find(item => item.id === id) || null;
+}
+
+async function sendGovChat(text) {
+  if (govChat.streaming) { toast("治理对话正在回答，稍等片刻"); return; }
+  if (!health || !health.live) { toast("回放模式：启动 server.py 后才能对话"); return; }
+  ++caseRequest;
+  const thread = govChat.thread;
+  const model = chatModelChoice.key || "mock";
+  const userMessage = { id: `pending-user-${Date.now()}`, role: "user", text, status: "ok" };
+  const assistant = {
+    id: `pending-assistant-${Date.now()}`, role: "assistant",
+    text: "", reasoning: "", status: "streaming", usage: {}, error: {},
+  };
+  thread.messages.push(userMessage, assistant);
+  pushGovDialog({ kind: "msg", index: thread.messages.length - 2 });
+  pushGovDialog({ kind: "msg", index: thread.messages.length - 1 }, true);
+  govChat.streaming = true;
+  paintGovChrome(true);
+  const controller = new AbortController();
+  govChat.controller = controller;
+  try {
+    const response = await fetch("/api/gov/chat/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, threadId: thread.id || null, model }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
+    if (!response.body) throw new Error("浏览器没有拿到流式响应");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const event = parseSseFrame(frame);
+        if (!event) continue;
+        const result = applyChatEvent(thread, assistant, event);
+        if (result.render) {
+          cancelGovChatPaint();
+          if (govActive() && govSurface === "dialog") paintGovDialog(nearMainBottom());
+        } else if (result.paint || result.head) scheduleGovChatPaint(assistant);
+      }
+    }
+  } catch (error) {
+    if (error.name === "AbortError") {
+      assistant.status = "cancelled";
+    } else {
+      assistant.status = "error";
+      assistant.error = { code: "CHAT_FAILED", message: error.message };
+      toast("治理对话失败：" + error.message);
+    }
+  } finally {
+    if (assistant.status === "streaming") {
+      assistant.status = "error";
+      assistant.error = { code: "CHAT_STREAM_ENDED", message: "连接在回答完成前结束" };
+    }
+    govChat.streaming = false;
+    govChat.controller = null;
+    // 回读线程：提案 action 与已挂的 run 只存在于服务端消息上。
+    if (thread.id && assistant.status === "ok") {
+      try {
+        const response = await fetch(`/api/gov/chat/threads/${encodeURIComponent(thread.id)}`, { cache: "no-store" });
+        if (response.ok) {
+          const server = await response.json();
+          const serverMessage = (server.messages || []).find(item => item.id === assistant.id);
+          if (serverMessage) {
+            if (serverMessage.action) assistant.action = serverMessage.action;
+            if (serverMessage.run) assistant.run = serverMessage.run;
+            if (serverMessage.usage) assistant.usage = serverMessage.usage;
+          }
+        }
+      } catch { /* 回读失败不影响已经流式渲染出来的回答 */ }
+    }
+    cancelGovChatPaint();
+    if (govActive() && govSurface === "dialog") paintGovDialog(nearMainBottom());
+    paintGovChrome(true);
+  }
+}
+
+function stopGovChat() {
+  if (!govChat.streaming || !govChat.controller) return;
+  try { govChat.controller.abort(); } catch { /* 已结束 */ }
+}
+
+/* 提案确认：只有这里能发起审计。POST …/confirm 由宿主侧起 run，
+   前端不持有任何绕过确认的执行路径。 */
+async function confirmGovProposal(messageId) {
+  const thread = govChat.thread;
+  if (!thread.id || govChat.busy.has(messageId)) return;
+  const message = govChatMessage(messageId);
+  if (!message || message.run) return;
+  govChat.busy.add(messageId);
+  paintGovDialog();
+  try {
+    const response = await fetch(`/api/gov/chat/threads/${encodeURIComponent(thread.id)}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    const run = data.run || {};
+    const runId = String(run.run_id || "");
+    message.run = run;
+    if (runId) {
+      govJobs.set(runId, {
+        ...run, run_id: runId, source: run.source || "chat",
+        target: run.target || "", status: run.status || "queued",
+      });
+      pushGovDialog({ kind: "job", jobId: runId }, true);
+      scheduleGovPoll();
+      refreshGovHistory();
+    }
+    toast("审计已发起 · 团队频道同步这条运行");
+  } catch (error) {
+    toast("发起审计失败：" + error.message);
+  } finally {
+    govChat.busy.delete(messageId);
+    paintGovDialog();
+  }
+}
+
+function dismissGovProposal(messageId) {
+  govChat.dismissed.add(messageId);
+  paintGovDialog();
+}
+
+/* ── 缺陷调查分栏（审计台不再是侧栏的一个面） ──────────────────────────
+   宽屏（≥1260px）与对话并排，窄屏整栏切换；内容复用审计台的纯渲染器，
+   独立 view=audit 仍留给深链。 */
+function govAuditPaneHtml() {
+  return `<aside class="gov-audit-pane" id="gov-audit-pane" aria-label="缺陷调查" hidden>
+    <header class="gov-pane-head">
+      <div class="gov-pane-title"><p class="eyebrow">AUDIT</p><h2>缺陷调查</h2></div>
+      <div class="gov-pane-actions">
+        <button class="gov-wb-button quiet" type="button" data-gov-judgments-dialog>判断汇总</button>
+        <button class="gov-pane-close" type="button" data-gov-pane-close aria-label="关闭调查面板">×</button>
+      </div>
+    </header>
+    <div class="gov-pane-body" id="gov-pane-body"></div>
+  </aside>`;
+}
+
+function paintGovAuditPane() {
+  const host = document.getElementById("gov-audit-pane");
+  if (!host || host.hidden) return;
+  const body = document.getElementById("gov-pane-body");
+  if (!body) return;
+  if (govAudit.loading) {
+    body.innerHTML = '<div class="gov-empty-state" role="status"><b>正在读取调查记录…</b><span>等待当前目标的审计包与证据。</span></div>';
+    return;
+  }
+  if (govAudit.error || !govBundle || govAudit.dir !== govWork.dir) {
+    body.innerHTML = '<div class="gov-empty-state" role="status"><b>调查记录读取失败</b><span>未确认记录，不表示目标没有缺陷。</span></div>';
+    return;
+  }
+  const findings = Array.isArray(govBundle.findings) ? govBundle.findings : [];
+  const selected = findings.find(item => item.finding_id === govWork.finding) || null;
+  const visible = filterFindings(findings, govWork);
+  body.innerHTML = govSummaryHtml({ dir: govWork.dir, bundle: govBundle, findings })
+    + `<div class="gov-pane-list-head"><h3>已登记发现</h3><span>${num(visible.length)} / ${num(findings.length)}</span></div>`
+    + findingsTableHtml(govWork.dir, findings, govWork, govWork.finding)
+    + (selected
+      ? findingDetailHtml(govWork.dir, selected, { repairable: (govBundle.target || {}).profile !== "artifact" })
+      : '<p class="gov-pane-hint">选择一条发现查看证据与处置。</p>');
+}
+
+async function openGovAuditPane(dir) {
+  if (!dir) return;
+  if (!govActive() || govSurface !== "dialog") showGovSurface("dialog");
+  govChat.paneOpen = true;
+  const host = document.getElementById("gov-audit-pane");
+  if (host) host.hidden = false;
+  document.querySelector(".gov-dlg")?.classList.add("has-pane");
+  document.querySelector(".app")?.classList.add("gov-pane-mode");
+  paintGovAuditPane();
+  const epoch = viewGate.sequence;
+  try {
+    await loadGovAuditBundle(dir, epoch, { hash: false });
+  } catch { /* 失败态由 paintGovAuditPane 呈现 */ }
+  paintGovAuditPane();
+}
+
+function closeGovAuditPane() {
+  govChat.paneOpen = false;
+  const host = document.getElementById("gov-audit-pane");
+  if (host) host.hidden = true;
+  document.querySelector(".gov-dlg")?.classList.remove("has-pane");
+  document.querySelector(".app")?.classList.remove("gov-pane-mode");
 }
 
 function govDialogErrorHtml(message) {
   return `<div class="gov-dialog-error">${esc(message)}</div>`;
 }
 
-/* 切面；需要时重绘到对应 DOM。返回是否触发了重绘。 */
+/* 切面；需要时重绘到对应 DOM。返回是否触发了重绘。
+   审计台是独立 view：旧 workbench 入口统一落到合并后的 audit 面。 */
 function showGovSurface(surface) {
+  if (surface === "workbench" || surface === "audit") {
+    govWork.inspector = "";
+    if (store.mode !== "audit" || !document.getElementById("gov-audit-targets")) {
+      renderMode("audit");
+      return true;
+    }
+    return false;
+  }
+  if (!["dialog", "team", "bot", "evolution"].includes(surface)) surface = "dialog";
   const changed = govSurface !== surface;
   govSurface = surface;
   // 切换器已收进侧栏：同面内不重渲染时也要点亮新面。
@@ -3157,6 +3757,7 @@ function showGovSurface(surface) {
   const host = surface === "dialog" ? "gov-dialog-stream"
     : surface === "team" ? "gov-team-roster"
     : surface === "bot" ? "gov-bot-detail-host"
+    : surface === "evolution" ? "evo-body"
     : "gov-summary";
   if (!govActive() || changed || !document.getElementById(host)) {
     renderMode("gov");
@@ -3185,32 +3786,50 @@ async function fetchGovBundle(dir) {
 /* 主区重绘入口：summary + 发现表 + 详情抽屉各自一个宿主。
    搜索框在 input 时只重绘结果列表（paintGovFindingsResults），
    避免整块 innerHTML 把焦点/光标打掉。 */
+function govSetHtml(host, html) {
+  if(!host || host._govLastHtml===html)return;
+  host.innerHTML=html;host._govLastHtml=html;
+}
 function paintGovWorkbench() {
   if (!govActive()) return;
-  const summaryHost = document.getElementById("gov-summary");
-  if (!summaryHost) return;
-  const findings = govBundle && Array.isArray(govBundle.findings) ? govBundle.findings : [];
-  summaryHost.innerHTML = govSummaryHtml({ dir: govWork.dir, bundle: govBundle, findings });
-  const findingsHost = document.getElementById("gov-findings-host");
-  const detailHost = document.getElementById("gov-detail-host");
-  if (!govBundle) {
-    if (findingsHost) findingsHost.innerHTML = "";
-    if (detailHost) detailHost.innerHTML = "";
+  const summaryHost=document.getElementById("gov-summary");
+  if(!summaryHost)return;
+  const findingsHost=document.getElementById("gov-findings-host");
+  const detailHost=document.getElementById("gov-detail-host");
+  const hypothesisHost=document.getElementById("gov-hypothesis-host");
+  if(govAudit.loading || govAudit.error || !govBundle || govAudit.dir!==govWork.dir){
+    const html=govAudit.loading?'<div class="gov-empty-state" role="status"><b>正在读取调查记录…</b><span>等待当前目标的审计包与证据。</span></div>':
+      govAudit.error?'<div class="gov-empty-state" role="status"><b>调查记录读取失败</b><span>未确认记录，不表示目标没有缺陷。</span></div>':
+      govSummaryHtml({});
+    govSetHtml(summaryHost,html);
+    if(findingsHost){findingsHost.innerHTML="";findingsHost._govToolbarKey="";}
+    if(detailHost){detailHost.innerHTML="";detailHost._govIdentity="";}
+    govSetHtml(hypothesisHost,"");
     return;
   }
-  if (govWork.finding && !findings.some(f => f.finding_id === govWork.finding)) {
-    govWork.finding = "";
+  const findings=Array.isArray(govBundle.findings)?govBundle.findings:[];
+  govSetHtml(summaryHost,govSummaryHtml({dir:govWork.dir,bundle:govBundle,findings}));
+  govSetHtml(hypothesisHost,shadowCandidatesHtml(govAudit.chain));
+  if(govWork.finding&&!findings.some(f=>f.finding_id===govWork.finding))govWork.finding="";
+  const selected=findings.find(f=>f.finding_id===govWork.finding)||null;
+  const visible=filterFindings(findings,govWork);
+  if(findingsHost){
+    const key=JSON.stringify([govWork.dir,govWork.severity,govWork.unhandled]);
+    if(findingsHost._govToolbarKey!==key||!findingsHost.querySelector("#gov-findings-list")){
+      findingsHost._govToolbarKey=key;
+      const sev={high:0,medium:0,low:0,unknown:0};
+      for(const f of findings)sev[["high","medium","low"].includes(f.severity)?f.severity:"unknown"]+=1;
+      findingsHost.innerHTML='<div class="gov-investigation-list-head"><h2>已登记发现</h2><span>按严重度排序</span></div><div id="gov-findings-toolbar">'+findingsToolbarHtml(govWork,{visible:visible.length,total:findings.length,high:sev.high,medium:sev.medium,low:sev.low,unknown:sev.unknown})+'</div><div id="gov-findings-list"></div>';
+    }
+    paintGovFindingsResults();
   }
-  const selected = findings.find(f => f.finding_id === govWork.finding) || null;
-  const visible = filterFindings(findings, govWork);
-  if (findingsHost) {
-    findingsHost.innerHTML = `<div id="gov-findings-toolbar">${findingsToolbarHtml(govWork, { visible: visible.length, total: findings.length })}</div>
-      <div id="gov-findings-list">${findingsTableHtml(govWork.dir, findings, govWork, govWork.finding)}</div>`;
-  }
-  if (detailHost) {
-    detailHost.innerHTML = findingDetailHtml(govWork.dir, selected, {
-      repairable: (govBundle.target || {}).profile !== "artifact",
-    });
+  // Preserve operator input during unrelated list filters and polling.
+  const identity=JSON.stringify([govWork.dir,govWork.finding,govAudit.seq]);
+  if(detailHost&&detailHost._govIdentity!==identity){
+    detailHost._govIdentity=identity;
+    detailHost.innerHTML=findingDetailHtml(govWork.dir,selected,{
+      repairable:(govBundle.target||{}).profile!=="artifact"
+    })+govAuditEvidenceHtml(selected);
   }
 }
 
@@ -3218,7 +3837,7 @@ function paintGovFindingsResults() {
   const list = document.getElementById("gov-findings-list");
   if (!list || !govBundle) return;
   const findings = Array.isArray(govBundle.findings) ? govBundle.findings : [];
-  list.innerHTML = findingsTableHtml(govWork.dir, findings, govWork, govWork.finding);
+  govSetHtml(list,findingsTableHtml(govWork.dir, findings, govWork, govWork.finding));
   const count = document.getElementById("gov-findings-count");
   if (count) {
     const visible = filterFindings(findings, govWork);
@@ -3227,29 +3846,35 @@ function paintGovFindingsResults() {
 }
 
 function govJobCardHtml(job) {
-  const state = job.status === "done" ? "完成"
-    : job.status === "failed" ? "失败" : "挖掘中";
-  const stats = job.status === "done"
-    ? `${num(job.findings || 0)} 发现 · ${num(job.evidence || 0)} 证据记录${job.audit_id ? " · " + job.audit_id : ""}`
-    : job.status === "failed" ? String(job.error || "未知错误").slice(0, 160) : "离线审计管线运行中…";
+  const state = ({done:"完成",failed:"失败",pending:"待批准",queued:"排队",running:"执行中",rejected:"已拒绝"})[job.status] || "状态未确认";
   const open = job.status === "done" && job.audit_id
-    ? `<button class="gov-wb-button quiet" type="button" data-gov-hist="${esc(job.audit_id)}">查看结果 →</button>`
-    : "";
-  // 对话发起的手动 run 与团队共享同一条运行流：完成前后都能跳到频道里的同一张卡。
+    ? `<button class="gov-wb-button quiet" type="button" data-gov-hist="${esc(job.audit_id)}">查看结果 →</button>` : "";
   const channel = job.run_id
-    ? `<button class="gov-wb-button quiet" type="button" data-gov-run-focus="${esc(job.run_id)}">频道 →</button>`
-    : "";
-  const source = job.run_id ? '<span class="gov-run-source">对话</span>' : "";
-  return `<article class="gov-job is-${esc(job.status || "running")}">
-    <div class="gov-job-head">
-      <span class="gov-job-dot" aria-hidden="true"></span>
-      <b>${esc(job.target || "")}</b>
-      ${source}
-      <span class="gov-job-state">${esc(state)}</span>
-    </div>
-    <p class="gov-job-meta">${esc(stats)}</p>
-    <div class="gov-job-actions">${open}${channel}</div>
-  </article>`;
+    ? `<button class="gov-wb-button quiet" type="button" data-gov-run-focus="${esc(job.run_id)}">频道 →</button>` : "";
+  const evidence = job.status==="done" && job.audit_id
+    ? `<details class="gov-evidence-details" data-activity-key="evidence-${esc(job.run_id||job.job_id)}"><summary>审计事件与工具记录</summary>
+       <button class="gov-wb-button quiet" type="button" data-gov-load-events="${esc(job.run_id||job.job_id)}">${job.eventState==="loading"?"读取中…":job.eventChain?"重新读取":"读取已存事件"}</button>
+       ${evidenceActivityHtml(job.eventChain,job.eventState)}</details>` : "";
+  return `<article class="gov-job is-${esc(job.status||"unknown")}">
+    <div class="gov-job-head"><b>${esc(job.target||"")}</b><span class="gov-run-source">对话</span><span class="gov-job-state">${esc(state)}${job.poll_stale?" · 上次记录":""}</span></div>
+    ${runActivityHtml(job,job.bot_id||"auditor")}
+    ${evidence}
+    <div class="gov-job-actions">${open}${channel}</div></article>`;
+}
+async function loadGovJobEvents(id) {
+  const job=govJobs.get(id);
+  if(!job||job.status!=="done"||!job.audit_id||job.eventState==="loading")return;
+  const audit=job.audit_id;
+  job.eventState="loading";
+  paintGovDialog();paintGovActivity();
+  try {
+    const response=await fetch("/api/audit/chain/"+encodeURIComponent(audit),{cache:"no-store"});
+    if(!response.ok)throw new Error("chain unavailable");
+    const chain=await response.json();
+    if(job.audit_id!==audit)return;
+    job.eventChain=chain;job.eventState="loaded";
+  } catch {job.eventChain=null;job.eventState="error";}
+  paintGovDialog();paintGovActivity();
 }
 
 function paintGovActivity() {
@@ -3259,29 +3884,31 @@ function paintGovActivity() {
     .sort((a, b) => String(b.job_id).localeCompare(String(a.job_id)))
     .map(govJobCardHtml)
     .join("");
-  host.innerHTML = govWork.inspector + jobs;
+  const html=govWork.inspector+jobs;
+  if(host._govLastHtml!==html){
+    const opened=new Set([...host.querySelectorAll("details[open][data-activity-key]")].map(el=>el.dataset.activityKey));
+    host.innerHTML=html;host._govLastHtml=html;
+    for(const el of host.querySelectorAll("details[data-activity-key]"))if(opened.has(el.dataset.activityKey))el.open=true;
+    hydrateDoodles(host);
+  }
   host.hidden = !host.innerHTML;
 }
 
-/* 治理历史 → 工作台选中该目标。治理区外点击时先进入治理台，
-   renderGov 会按 govWork.dir 拉对应 bundle。 */
-async function openGovRecord(dir) {
+/* 治理历史 / 卡片 → 合并后的审计台选中该 bundle。审计台是独立 view，
+   不再经过 govSurface；深链先写 hash，再由 renderGovAudit 统一预选。 */
+function openGovRecord(dir) {
   const d = String(dir || "").trim();
   if (!d) return;
-  govSurface = "workbench";
   govWork.dir = d;
   govWork.finding = "";
   govWork.inspector = "";
-  if (!govActive() || !document.getElementById("gov-summary")) { renderMode("gov"); return; }
-  const seq = ++govLoadSeq;
-  try {
-    const bundle = await fetchGovBundle(d);
-    if (seq !== govLoadSeq) return;
-    applyGovBundle(d, bundle);
-    paintGovWorkbench();
-  } catch (error) {
-    toast("打开审计记录失败：" + error.message);
+  // 独立审计台（深链 /#/audit/<dir>）里继续就地换目标；
+  // 其他地方一律在治理对话右侧打开调查分栏，不再跳走。
+  if (store.mode === "audit") {
+    loadGovAuditBundle(d);
+    return;
   }
+  openGovAuditPane(d);
 }
 
 function showGovChain(dir, surface = "dialog") {
@@ -3292,21 +3919,22 @@ function showGovChain(dir, surface = "dialog") {
     return;
   }
   showGovSurface(surface);
-  if (surface === "dialog") pushGovDialog({ kind: "user", text: `/链 ${d}` }, true);
+  const slot=surface==="dialog"?beginGovResponse(`/链 ${d}`, "正在读取证据链…"):null;
+  const epoch=govDialogEpoch;
   (async () => {
     try {
       const r = await fetch("/api/audit/chain/" + encodeURIComponent(d), { cache: "no-store" });
       const chain = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(chain.error || `HTTP ${r.status}`);
       const html = chainCardHtml(d, chain);
-      if (surface === "dialog") pushGovDialog({ kind: "card", html }, true);
+      if (surface === "dialog") { if(epoch===govDialogEpoch)finishGovResponse(slot,{kind:"card",html}); }
       else {
         govWork.inspector = html;
         paintGovActivity();
       }
     } catch (error) {
-      if (surface === "dialog") {
-        pushGovDialog({ kind: "card", html: govDialogErrorHtml("链查询失败：" + error.message) }, true);
+      if (surface === "dialog" && epoch===govDialogEpoch) {
+        finishGovResponse(slot,{ kind: "card", html: govDialogErrorHtml("链查询失败：" + error.message) });
       }
       toast("链查询失败：" + error.message);
     }
@@ -3315,21 +3943,22 @@ function showGovChain(dir, surface = "dialog") {
 
 function showGovJudgments(surface = "dialog") {
   showGovSurface(surface);
-  if (surface === "dialog") pushGovDialog({ kind: "user", text: "/判断" }, true);
+  const slot=surface==="dialog"?beginGovResponse("/判断", "正在读取判断记录…"):null;
+  const epoch=govDialogEpoch;
   (async () => {
     try {
       const r = await fetch("/api/review-profile", { cache: "no-store" });
       const profile = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(profile.error || `HTTP ${r.status}`);
       const html = judgmentsCardHtml(profile);
-      if (surface === "dialog") pushGovDialog({ kind: "card", html }, true);
+      if (surface === "dialog") { if(epoch===govDialogEpoch)finishGovResponse(slot,{kind:"card",html}); }
       else {
         govWork.inspector = html;
         paintGovActivity();
       }
     } catch (error) {
-      if (surface === "dialog") {
-        pushGovDialog({ kind: "card", html: govDialogErrorHtml("判断汇总失败：" + error.message) }, true);
+      if (surface === "dialog" && epoch===govDialogEpoch) {
+        finishGovResponse(slot,{ kind: "card", html: govDialogErrorHtml("判断汇总失败：" + error.message) });
       }
       toast("判断汇总失败：" + error.message);
     }
@@ -3342,7 +3971,8 @@ function paintGovTeam() {
   if (!govActive()) return;
   const summaryHost = document.getElementById("gov-team-summary");
   if (!summaryHost) return;
-  summaryHost.innerHTML = govBotSummaryHtml(govTeam.bots);
+  summaryHost.innerHTML = (govTeam.stale ? '<p class="gov-activity-note" role="status">团队状态暂不可用，以下为上次记录。</p>' : "") + govBotSummaryHtml(govTeam.bots);
+  document.getElementById("gov-team-roster")?.classList.toggle("gov-team-stale",govTeam.stale);
   const rosterHost = document.getElementById("gov-team-roster");
   const dispatchHost = document.getElementById("gov-team-dispatch");
   // 频道宿主住在 rail-body（rail 在 #main 之外，renderMain 不会销毁它）。
@@ -3370,9 +4000,15 @@ function paintGovTeam() {
     }
   }
   if (channelHost) {
-    channelHost.innerHTML = govTeam.loaded
-      ? govBotChannelHtml(govTeam.runs, govTeam.bots, govTeam.explanations)
-      : `<div class="gov-loading dim">正在读取团队频道…</div>`;
+    const html=govTeam.loaded
+      ? govBotChannelHtml(govTeam.runs.map(run=>({...run,poll_stale:govTeam.stale})), govTeam.bots, govTeam.explanations)
+      : '<div class="gov-loading dim">正在读取团队频道…</div>';
+    if(channelHost._govLastHtml!==html){
+      const opened=new Set([...channelHost.querySelectorAll("details[open][data-activity-key]")].map(el=>el.dataset.activityKey));
+      channelHost.innerHTML=html;channelHost._govLastHtml=html;
+      for(const el of channelHost.querySelectorAll("details[data-activity-key]"))if(opened.has(el.dataset.activityKey))el.open=true;
+      hydrateDoodles(channelHost);
+    }
   }
   const routineListHost = document.getElementById("gov-routine-list-host");
   if (routineListHost) {
@@ -3411,30 +4047,32 @@ async function loadGovTeam() {
       fetch("/api/gov/runs?limit=40", { cache: "no-store" }),
       fetch("/api/gov/swarms?limit=10", { cache: "no-store" }),
     ]);
-    const botsData = botsResponse.ok ? await botsResponse.json() : { bots: [] };
-    const runsData = runsResponse.ok ? await runsResponse.json() : { runs: [] };
-    const swarmsData = swarmsResponse.ok ? await swarmsResponse.json() : { swarms: [] };
+    if(!botsResponse.ok||!runsResponse.ok||!swarmsResponse.ok)throw new Error("team data unavailable");
+    const [botsData,runsData,swarmsData]=await Promise.all([botsResponse.json(),runsResponse.json(),swarmsResponse.json()]);
+    if(!Array.isArray(botsData.bots)||!Array.isArray(runsData.runs)||!Array.isArray(swarmsData.swarms))throw new Error("invalid team data");
     if (seq !== govTeamSeq) return;
     govTeam.bots = Array.isArray(botsData.bots) ? botsData.bots : [];
     govTeam.runs = Array.isArray(runsData.runs) ? runsData.runs : [];
     govTeam.explanations = runsData.explanations || {};
     govTeam.swarms = Array.isArray(swarmsData.swarms) ? swarmsData.swarms : [];
     govTeam.loaded = true;
+    govTeam.stale = false;
     if (!govTeam.bots.some(bot => bot.id === govBotSelected) && govTeam.bots[0]) {
       govBotSelected = govTeam.bots[0].id;
     }
     if (!govTeam.bots.some(bot => bot.id === govRoutineSelected) && govTeam.bots[0]) {
       govRoutineSelected = govTeam.bots[0].id;
     }
-    const signature = JSON.stringify([govTeam.bots, govTeam.runs, govTeam.explanations, govTeam.swarms]);
+    const signature = JSON.stringify([govTeam.bots, govTeam.runs, govTeam.explanations, govTeam.swarms, govTeam.stale]);
     if (govActive() && govSurface === "team" && signature !== govTeamSig) {
       govTeamSig = signature;
       paintGovTeam();
     }
   } catch {
     if (seq !== govTeamSeq) return;
-    govTeam.loaded = true;
-    if (govActive() && govSurface === "team" && !govTeamSig) paintGovTeam();
+    govTeam.stale=true;
+    govTeamSig="";
+    if (govActive() && govSurface === "team") paintGovTeam();
   }
 }
 
@@ -3466,7 +4104,7 @@ function syncGovBotDispatch() {
   if (input) {
     input.placeholder = bot && (bot.id === "verifier" || bot.id === "analyst")
       ? "审计 id（留空 = 最新一次）"
-      : "目标路径，如 fixtures/demo-target";
+      : "相对于工作区根目录的目标路径";
   }
   const host = document.getElementById("gov-team-dispatch");
   if (host) host.dataset.govSig = govTeam.bots.map(item => item.id).join(",") + "|" + govBotSelected;
@@ -3605,63 +4243,154 @@ async function govSwarmAction(swarmId, action) {
   }
 }
 
+function govFixChecksHtml(fix) {
+  const checks = (fix.verdict && fix.verdict.checks) || [];
+  if (!checks.length) return "";
+  const rows = checks.map(check => {
+    const tone = check.passed ? "ok" : "bad";
+    const detail = check.error || (check.stderr_tail || "").trim().split("\n").slice(-2).join(" ");
+    return `<li class="gov-fix-check ${tone}"><span>${check.passed ? "✓" : "×"}</span>`
+      + `<b>${esc(check.name || "")}</b><em>${esc(check.outcome || "")} · exit ${check.exit_code === null ? "—" : check.exit_code}</em>`
+      + (detail ? `<small>${esc(detail.slice(0, 240))}</small>` : "") + "</li>";
+  }).join("");
+  return `<ul class="gov-fix-checks">${rows}</ul>`;
+}
+
+function govFixHashesHtml(fix) {
+  const rows = [
+    ["baseline", fix.baseline_tree_hash],
+    ["candidate", fix.candidate_tree_hash],
+    ["patch", fix.patch_sha256],
+    ["contract", fix.contract_digest],
+    ["evidence", fix.evidence_digest],
+  ].filter(([, value]) => value);
+  if (!rows.length) return "";
+  return `<div class="gov-fix-hashes">` + rows.map(([label, value]) =>
+    `<span><b>${esc(label)}</b><code>${esc(String(value).slice(0, 16))}</code></span>`).join("") + "</div>";
+}
+
 function govFixResultHtml(fix) {
   const files = (fix.files || []).map(file => `<code>${esc(file)}</code>`).join(" ");
   const work = fix.work_run_id
     ? `<button class="gov-wb-button quiet" type="button" data-run-open="${esc(fix.work_run_id)}">打开 Work 运行 →</button>`
     : "";
+  const verdict = fix.verdict || {};
+  const reasons = (verdict.reasons || []).map(item => `<li>${esc(item)}</li>`).join("");
+  const limitations = (fix.limitations || []).map(item => `<li>${esc(item)}</li>`).join("");
+  const caseInfo = fix.case || {};
+  const defect = caseInfo.defect || {};
+  const controls = fix.status === "verified"
+    ? `<div class="gov-fix-actions">
+        <button class="gov-wb-button strong" type="button" data-gov-fix-approve="${esc(fix.id)}">批准并应用</button>
+        <button class="gov-wb-button quiet" type="button" data-gov-fix-reject="${esc(fix.id)}">拒绝</button>
+      </div>`
+    : fix.status === "unknown"
+      ? `<div class="gov-fix-actions"><button class="gov-wb-button quiet" type="button" data-gov-fix-reject="${esc(fix.id)}">拒绝</button></div>`
+      : "";
+  const binding = (caseInfo.verification || {}).binding || {};
+  const bindingLine = binding.basis
+    ? `<p class="dim">行为绑定：${esc(binding.basis)}${binding.anchor && binding.anchor.file ? ` · ${esc(binding.anchor.file)}:${esc(String(binding.anchor.line || ""))}` : ""}${binding.status ? ` · ${esc(binding.status)}` : ""}</p>`
+    : "";
+  const nextSteps = (verdict.next_steps || []).map(item => `<li>${esc(item)}</li>`).join("");
+  const evidence = `${govFixChecksHtml(fix)}${govFixHashesHtml(fix)}${bindingLine}`
+    + (reasons ? `<ul class="gov-fix-reasons">${reasons}</ul>` : "")
+    + (nextSteps ? `<ul class="gov-fix-next">${nextSteps}</ul>` : "")
+    + (limitations ? `<p class="dim">限制：${esc((fix.limitations || []).join(" · "))}</p>` : "");
+  const patchPreview = fix.patch_preview
+    ? `<details class="gov-fix-preview"><summary>候选补丁</summary><pre>${esc(fix.patch_preview)}</pre></details>`
+    : "";
+
   if (fix.status === "delegated") {
     const state = fix.work_status ? ` · ${esc(fix.work_status)}` : "";
     return `<p>Work 修复运行 <code>${esc(fix.work_run_id || "")}</code>${state}，正在隔离副本生成补丁…</p>
-      <p class="dim">完成后这里会自动出现验证结果与批准入口；原目录尚未改动。</p>${work}`;
+      <p class="dim">完成后会先跑缺陷复现、候选验证、回归与负对照；原目录尚未改动。</p>${work}`;
   }
   if (fix.status === "delegation_failed") {
     return `<div class="gov-dialog-error">${esc(fix.error || "Work 修复失败")}</div>${work}`;
   }
-  if (fix.status === "proposed") {
-    return `<p>补丁已在隔离副本验证 · ${files || "无文件"}</p>
-      <div class="gov-fix-actions">
-        <button class="gov-wb-button strong" type="button" data-gov-fix-approve="${esc(fix.id)}">批准并应用</button>
-        <button class="gov-wb-button quiet" type="button" data-gov-fix-reject="${esc(fix.id)}">拒绝</button>
-      </div>
-      <p class="dim">批准后才写回原目录，并自动发起一次复扫；Fixer 不会把 finding 标成已修复。</p>${work}`;
+  if (fix.status === "verified") {
+    return `<p><span class="gov-fix-verdict ok">ACCEPT</span> 独立验收通过 · ${files || "无文件"}</p>
+      <p class="dim">缺陷来源：${esc(defect.category || "")} · ${esc(defect.root_cause_group || "")}；基线树与候选树已绑定。</p>
+      ${evidence}${controls}${patchPreview}${work}`;
+  }
+  if (fix.status === "unknown") {
+    return `<p><span class="gov-fix-verdict warn">UNKNOWN</span> 证据不足，不能批准 · ${files || "无文件"}</p>
+      ${evidence}${controls}${patchPreview}`;
+  }
+  if (fix.status === "rejected") {
+    return `<p><span class="gov-fix-verdict bad">REJECT</span> 候选被独立验收拒绝 · ${files || "无文件"}</p>
+      ${evidence}${patchPreview}`;
+  }
+  if (fix.status === "recovery_required") {
+    return `<p><span class="gov-fix-verdict bad">RECOVERY_REQUIRED</span> 应用状态需要人工对账</p>
+      <div class="gov-dialog-error">${esc(fix.error || "")}</div>${evidence}`;
+  }
+  if (fix.status === "applying") {
+    return `<p>应用状态未知，正在与真实目标内容对账…</p>${evidence}`;
   }
   if (fix.status === "applied") {
+    const receipt = fix.apply_receipt || {};
     const rerun = fix.reaudit_run_id
       ? `<button class="gov-wb-button quiet" type="button" data-gov-run-focus="${esc(fix.reaudit_run_id)}">查看复扫运行 →</button>`
       : "";
     const error = fix.reaudit_error
       ? `<p class="gov-dialog-error">${esc(fix.reaudit_error)}</p>` : "";
-    return `<p>补丁已应用 · ${files || "无文件"}</p>${rerun}${error}`;
+    return `<p><span class="gov-fix-verdict ok">APPLIED</span> 已按验收内容写回 · ${files || "无文件"}</p>
+      ${govFixHashesHtml(fix)}
+      <p class="dim">apply receipt：${esc(receipt.applied_at || "")} · target ${esc(String(receipt.target_tree_hash || "").slice(0, 16))}</p>
+      ${rerun}${error}`;
   }
-  if (fix.status === "rejected") return `<p>补丁已拒绝，原目录未改动 · ${files || "无文件"}</p>`;
-  return `<p>${esc(fix.status || "未知状态")}</p>`;
+  return `<p>${esc(fix.status || "未知状态")}</p>${evidence}`;
 }
 
-function pollGovFix(box, fixId) {
+// Retrieving history is read-only. Refresh only the chosen repair.
+function sameFinding(box, fix) {
+  return fix && fix.audit_dir === box.dataset.dir && fix.finding_id === box.dataset.finding;
+}
+
+async function listRepairs(button) {
+  const box = button.closest(".gov-fix-box");
+  const host = box.querySelector("[data-fix-list]");
+  button.disabled = true;
+  try {
+    const {items} = await readGovJson("/api/gov/fix-index");
+    host.innerHTML = items.filter(fix => sameFinding(box, fix)).map(fix =>
+      `<button class="gov-wb-button quiet" data-fix-read="${esc(fix.id)}">${esc(fix.id)} · ${esc(fix.status)}</button>`
+    ).join("") || "最近 200 条记录中没有此发现的修复。";
+  } catch (error) { host.textContent = error.message; }
+  finally { button.disabled = false; }
+}
+
+function pollGovFix(box, fixId, preview = false) {
   const result = box?.querySelector(".gov-fix-result");
-  if (!result) return;
+  if (!result || !fixId) return;
+  const ticket = box._fixRequest = Symbol();
+  const current = () => box.isConnected && box._fixRequest === ticket;
+  const retry = `<button class="gov-wb-button quiet" data-fix-refresh="${esc(fixId)}">继续核验此修复</button>`;
   let tries = 0;
-  const timer = setInterval(async () => {
-    if (!document.body.contains(box) || tries++ > 60) {
-      clearInterval(timer);
-      return;
-    }
+  async function tick() {
+    if (!current()) return;
+    const path = "/api/gov/fixes/" + encodeURIComponent(fixId);
     try {
-      const response = await fetch("/api/gov/fixes?limit=20", { cache: "no-store" });
-      const data = response.ok ? await response.json() : { fixes: [] };
-      const fix = (data.fixes || []).find(item => item.id === fixId);
-      if (!fix) return;
-      result.innerHTML = govFixResultHtml(fix);
-      if (fix.status !== "delegated") {
-        clearInterval(timer);
-        toast(fix.status === "proposed" ? "Work 补丁已生成，等待批准"
-          : fix.status === "delegation_failed" ? "Work 修复失败"
-          : "修复状态已更新");
+      const {fix} = await readGovJson(preview ? path : path + "/refresh", preview ? {} : {method:"POST"});
+      if (!current()) return;
+      if (!sameFinding(box, fix) || fix.id !== fixId) {
+        result.textContent = "修复记录与当前发现不匹配，已停止。";
+        return;
       }
-    } catch { /* 单次轮询失败保旧态 */ }
-  }, 3000);
-  box.dataset.govFixTimer = "1";
+      result.innerHTML = govFixResultHtml(fix);
+      if (!["delegated", "applying", "approved"].includes(fix.status)) return;
+      if (preview || ++tries >= 60) {
+        result.insertAdjacentHTML("beforeend", retry);
+        return;
+      }
+      setTimeout(tick, 3000);
+    } catch {
+      if (current()) result.innerHTML = "状态未知，请核对后继续。" + retry;
+    }
+  }
+  if (preview) result.textContent = "正在读取修复记录…";
+  tick();
 }
 
 async function startGovFixDelegate(button) {
@@ -3671,11 +4400,19 @@ async function startGovFixDelegate(button) {
   const findingId = box?.dataset.finding || "";
   const input = box?.querySelector(".gov-fix-verification");
   const verification = input?.value.trim() || "";
+  const regression = box?.querySelector(".gov-fix-regression")?.value.trim() || "";
+  const negativeControl = box?.querySelector(".gov-fix-negative")?.value.trim() || "";
+  const baselineSignal = box?.querySelector(".gov-fix-signal")?.value.trim() || "";
+  const behaviorConfirmed = !!box?.querySelector(".gov-fix-confirmed")?.checked;
   if (!verification) {
-    toast("先填写修复后的验证命令");
+    toast("先填写缺陷验证命令");
     input?.focus();
     return;
   }
+  if (box._creating) return;
+  box._creating = true;
+  box._fixRequest = null;
+  result.textContent = "正在提交…";
   button.disabled = true;
   try {
     const response = await fetch("/api/gov/fixes", {
@@ -3683,6 +4420,8 @@ async function startGovFixDelegate(button) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         audit_id: dir, finding_id: findingId, verification,
+        regression, negative_control: negativeControl,
+        baseline_signal: baselineSignal, behavior_confirmed: behaviorConfirmed,
       }),
     });
     const data = await response.json().catch(() => ({}));
@@ -3695,6 +4434,7 @@ async function startGovFixDelegate(button) {
     if (result) result.innerHTML = `<div class="gov-dialog-error">${esc(error.message)}</div>`;
     toast("派 Work 修复失败：" + error.message);
   } finally {
+    box._creating = false;
     button.disabled = false;
   }
 }
@@ -3705,7 +4445,17 @@ async function submitGovFix(button) {
   const dir = box?.dataset.dir || "";
   const findingId = box?.dataset.finding || "";
   const patch = box?.querySelector(".gov-fix-patch")?.value || "";
+  const verification = box?.querySelector(".gov-fix-verification")?.value.trim() || "";
+  const regression = box?.querySelector(".gov-fix-regression")?.value.trim() || "";
+  const negativeControl = box?.querySelector(".gov-fix-negative")?.value.trim() || "";
+  const baselineSignal = box?.querySelector(".gov-fix-signal")?.value.trim() || "";
+  const behaviorConfirmed = !!box?.querySelector(".gov-fix-confirmed")?.checked;
   if (!patch.trim()) { toast("先粘贴修复补丁"); return; }
+  if (!verification) { toast("先填写缺陷验证命令"); return; }
+  if (box._creating) return;
+  box._creating = true;
+  box._fixRequest = null;
+  result.textContent = "正在提交…";
   button.disabled = true;
   try {
     const response = await fetch("/api/gov/fixes", {
@@ -3713,16 +4463,23 @@ async function submitGovFix(button) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         audit_id: dir, finding_id: findingId, patch,
+        verification, regression, negative_control: negativeControl,
+        baseline_signal: baselineSignal, behavior_confirmed: behaviorConfirmed,
       }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     if (result) result.innerHTML = govFixResultHtml(data.fix || {});
-    toast("补丁已在隔离副本验证");
+    const status = (data.fix || {}).status;
+    toast(status === "verified" ? "独立验收通过，等待批准"
+      : status === "rejected" ? "独立验收拒绝"
+      : status === "unknown" ? "证据不足，裁决 UNKNOWN"
+      : "补丁已进入验收");
   } catch (error) {
     if (result) result.innerHTML = `<div class="gov-dialog-error">${esc(error.message)}</div>`;
     toast("补丁验证失败：" + error.message);
   } finally {
+    box._creating = false;
     button.disabled = false;
   }
 }
@@ -3740,7 +4497,10 @@ async function decideGovFix(button, approve) {
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     if (result) result.innerHTML = govFixResultHtml(data.fix || {});
     if (approve) {
-      toast("补丁已应用 · 已发起复扫");
+      const fix=data.fix||{};
+      toast(fix.status==="applied"?(fix.reaudit_run_id?"补丁已应用 · 已发起复扫":"补丁已应用"):
+        fix.status==="recovery_required"?"应用状态需要人工对账":"已提交批准 · 等待实际应用结果");
+      if(fix.status==="applying")pollGovFix(button.closest(".gov-fix-box"),fix.id||fixId);
       refreshGovHistory();
     } else {
       toast("补丁已拒绝");
@@ -4049,24 +4809,30 @@ function renderGovTeam() {
       <div class="gov-wb-intro">
         <p class="eyebrow">GOVERNANCE / TEAM</p>
         <h1 class="page-title">治理团队</h1>
-        <p class="page-meta">常驻角色按固定职责运行；审计与复核证据仍来自离线确定性管线，操作员保留处置权。</p>
+        <p class="page-meta">管理常驻审计、复核与分析角色，安排任务与资源。角色权限独立，操作员保留处置权。</p>
       </div>
     </header>
     <div id="gov-team-summary"></div>
-    <section class="gov-team-section">
+    <div class="gov-team-tabs" role="tablist" aria-label="团队管理">
+      <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="roster" aria-selected="true">常驻角色</button>
+      <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="dispatch" aria-selected="false">派活</button>
+      <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="swarm" aria-selected="false">目标蜂群</button>
+      <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="routines" aria-selected="false">定时排程</button>
+    </div>
+    <section class="gov-team-section" data-gov-team-panel="roster">
       <div class="gov-team-section-head"><span>ROSTER</span><b>常驻角色</b></div>
       <div id="gov-team-roster"></div>
     </section>
-    <section class="gov-team-section">
+    <section class="gov-team-section" data-gov-team-panel="dispatch" hidden>
       <div class="gov-team-section-head"><span>DISPATCH</span><b>派活</b></div>
       <div id="gov-team-dispatch"></div>
     </section>
-    <section class="gov-team-section">
+    <section class="gov-team-section" data-gov-team-panel="swarm" hidden>
       <div class="gov-team-section-head"><span>SWARM</span><b>目标蜂群</b></div>
       <div id="gov-swarm-form-host"></div>
       <div id="gov-swarm-list-host"></div>
     </section>
-    <section class="gov-team-section">
+    <section class="gov-team-section" data-gov-team-panel="routines" hidden>
       <div class="gov-team-section-head"><span>ROUTINES</span><b>定时排程</b></div>
       <div id="gov-routine-list-host"></div>
       <div id="gov-routine-form-host"></div>
@@ -4082,8 +4848,39 @@ function renderGovTeam() {
   });
 }
 
+/* 团队面四个区段收进分段控件：一次只做一个主任务（看名册 / 派活 / 蜂群 /
+   排程），其余三段留在 DOM 里但收起——宿主 id 全部保留，paintGovTeam
+   的写入路径不变。 */
+function setGovTeamTab(name) {
+  const root = document.querySelector(".gov-team");
+  if (!root || !name) return;
+  for (const tab of root.querySelectorAll("[data-gov-team-tab]")) {
+    const on = tab.dataset.govTeamTab === name;
+    tab.setAttribute("aria-selected", String(on));
+    tab.classList.toggle("active", on);
+  }
+  for (const panel of root.querySelectorAll("[data-gov-team-panel]")) {
+    panel.hidden = panel.dataset.govTeamPanel !== name;
+  }
+}
+
+/* 审计台的目标列表从常驻侧栏改成顶栏选择器：选中目标后收起浮层，
+   否则它会一直压在发现列表上方。 */
+function closeGovTargetPopover() {
+  const pop = document.getElementById("gov-audit-targets");
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  const toggle = document.querySelector("[data-gov-targets-toggle]");
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
+}
+
 /* 对话面：治理区的默认入口。复用 Work 的输入框与消息骨架，但只接受
    治理命令；响应是控制台印章头像 + 服务端事实卡。 */
+document.addEventListener("toggle", event => {
+  const panel = event.target;
+  if (panel.open && panel.matches?.("[data-case-list]")) loadCases(panel.querySelector("[data-case-rows]"));
+}, true);
+
 function renderGovDialog() {
   stopGovTeamPoll();
   stopGovBotDetailPoll();
@@ -4091,182 +4888,460 @@ function renderGovDialog() {
   document.getElementById("tb-chips").innerHTML = "";
   setFoot("治理台 · 控制台", "");
   renderMain(`<div class="gov-dlg">
-    <header class="gov-dlg-head">
-      <div class="gov-wb-intro">
-        <p class="eyebrow">GOVERNANCE / CONSOLE</p>
-        <h1 class="page-title">治理台</h1>
-        <p class="page-meta">挖洞、判断、链——以命令与响应卡进行。审计由离线确定性管线完成，模型不进环。</p>
+    <div class="gov-dlg-layout">
+      <div class="gov-dlg-col">
+        <header class="gov-dlg-head">
+          <div class="gov-wb-intro">
+            <p class="eyebrow">GOVERNANCE / CONSOLE</p>
+            <h1 class="page-title">治理台</h1>
+            <p class="page-meta">发现问题、复核证据与组织治理任务。模型提出假设，独立证据决定结论。</p>
+          </div>
+        </header>
+        <div class="gov-home-shell" id="gov-home-shell"></div>
+        <div id="gov-dialog-stream" class="gov-dialog-stream" aria-live="polite"></div>
       </div>
-    </header>
-    <div id="gov-dialog-stream" class="gov-dialog-stream" aria-live="polite"></div>
+      ${govAuditPaneHtml()}
+    </div>
   </div>`, { mode: "gov" });
   if (railOpen) setChromeState({ rail: false });
-  // 对话面需要输入框；工作台面由 renderMain 保持隐藏。
+  // 对话面需要输入框；审计台由 renderMain 隐藏。
   const composerWrap = document.querySelector(".composer-wrap");
   if (composerWrap) composerWrap.hidden = false;
   paintGovDialog();
+  paintGovChrome(true);
+  if (govChat.paneOpen) {
+    const pane = document.getElementById("gov-audit-pane");
+    if (pane) pane.hidden = false;
+    document.querySelector(".gov-dlg")?.classList.add("has-pane");
+    paintGovAuditPane();
+  }
   loadGovRecent();
   scheduleGovPoll();
 }
 
 function renderGov() {
+  const badge = document.getElementById("chain-badge");
+  if (badge) {
+    badge.className = "chain-pill";
+    badge.innerHTML = '<span class="dot"></span><span>无进行中的运行</span>';
+  }
   if (govSurface === "bot") return renderGovBotDetail();
   if (govSurface === "team") return renderGovTeam();
-  return govSurface === "workbench" ? renderGovWorkbench() : renderGovDialog();
+  if (govSurface === "evolution") return renderGovEvolution();
+  return renderGovDialog();
 }
 
-async function renderGovWorkbench() {
+/* 进化台：候选 Genome 的隔离评测、硬门禁与晋级/回滚。
+   页面只读服务端账本；候选补丁永远以文本渲染，不进入 DOM 执行路径。 */
+let evolutionBusy = false;
+
+function renderGovEvolution() {
   stopGovTeamPoll();
   stopGovBotDetailPoll();
-  document.getElementById("tb-title").textContent = "治理台";
+  if (intake.active) closeIntake(false);
+  if (settingsOpen) closeSettingsPage(false);
+  if (activeSession()) detachLive();
+  store.key = null;
+  store.trace = null;
+  renderNav();
+  renderTabs();
+  document.getElementById("tb-title").textContent = "进化台";
   document.getElementById("tb-chips").innerHTML = "";
-  setFoot("治理台 · 工作台", "");
-  // 活动区是命令响应（链/判断），属于一次性输出；重新进入工作台时不
-  // 把上一次的链卡当作当前事实继续展示。新作业仍会从 govJobs 重绘。
+  setFoot("治理台 · 进化台", "");
+  renderMain('<div class="evo-page"><div id="evo-body"><div class="empty">读取进化账本…</div></div></div>', { mode: "gov" });
+  if (railOpen) setChromeState({ rail: false });
+  loadEvolution();
+}
+
+function paintEvolution(snapshot) {
+  const host = document.getElementById("evo-body");
+  if (!host || !snapshot) return;
+  host.innerHTML = evolutionBodyHtml(snapshot);
+}
+
+async function loadEvolution() {
+  const host = document.getElementById("evo-body");
+  if (!host) return;
+  try {
+    const response = await fetch("/api/evolution", { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    paintEvolution(data);
+  } catch (error) {
+    host.innerHTML = '<div class="empty">无法读取进化账本：' + esc(error.message) + '</div>';
+  }
+}
+
+async function runEvolutionDemo() {
+  if (evolutionBusy) return;
+  evolutionBusy = true;
+  const button = document.querySelector("[data-evo-demo]");
+  const label = button ? button.textContent : "";
+  if (button) { button.disabled = true; button.textContent = "评测中…"; }
+  try {
+    const response = await fetch("/api/evolution/demo", { method: "POST" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (data.status) paintEvolution(data.status);
+    else await loadEvolution();
+    toast("这一代已完成：有效候选待晋级，对照候选被拒绝");
+  } catch (error) {
+    toast("进化评测失败：" + error.message);
+  } finally {
+    evolutionBusy = false;
+    const next = document.querySelector("[data-evo-demo]");
+    if (next) { next.disabled = false; next.textContent = label || "运行一代"; }
+  }
+}
+
+async function promoteEvolution(receiptId) {
+  if (evolutionBusy || !receiptId) return;
+  evolutionBusy = true;
+  try {
+    const response = await fetch("/api/evolution/promote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receipt_id: receiptId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (data.status) paintEvolution(data.status);
+    toast("候选已晋级为实验室 active genome");
+  } catch (error) {
+    toast("晋级失败：" + error.message);
+  } finally {
+    evolutionBusy = false;
+  }
+}
+
+async function rollbackEvolution() {
+  if (evolutionBusy) return;
+  evolutionBusy = true;
+  try {
+    const response = await fetch("/api/evolution/rollback", { method: "POST" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (data.status) paintEvolution(data.status);
+    toast("已回滚到上一代");
+  } catch (error) {
+    toast("回滚失败：" + error.message);
+  } finally {
+    evolutionBusy = false;
+  }
+}
+
+function paintGovAuditTargets() {
+  const host = document.getElementById("gov-audit-targets");
+  if (!host) return;
+  const list=document.getElementById("gov-target-results");
+  govSetHtml(list,govTargetsHtml(govTargets,govWork.dir,govTargetQuery,govTargetsState));
+  const note=document.getElementById("gov-target-status");
+  if(note)note.textContent=govTargetsState==="error"?"目标列表更新失败，显示上次记录。":"";
+  hydrateDoodles(host);
+}
+
+async function refreshGovAuditTargets() {
+  try {
+    const response = await fetch("/api/audit/bundles", { cache: "no-store" });
+    if(!response.ok)throw new Error("targets unavailable");
+    const data=await response.json();
+    if(!Array.isArray(data.bundles))throw new Error("invalid target list");
+    govTargetsState="ready";
+    govTargets = aggregateTargets(data.bundles);
+    paintGovAuditTargets();
+  } catch { govTargetsState="error";paintGovAuditTargets(); }
+}
+
+function paintAuditChainBadge(chain) {
+  const badge=document.getElementById("chain-badge");
+  if(!badge)return;
+  const state=integrityState(chain);
+  badge.className="chain-pill"+(state.tone==="ok"?" ok":state.tone==="bad"?" bad":"");
+  badge.innerHTML='<span class="dot"></span><span>'+esc(chain?state.text:"未加载")+
+    (state.count?' · '+num(state.count)+' 事件':'')+'</span>';
+}
+
+/* 验收记录：Verdict / Integration / policy 分开显示，不折叠成 "fixed"。 */
+function govAcceptanceHtml(findingId) {
+  if(govAudit.acceptance===null)return '<p class="gov-scope-note">验收记录读取失败，状态未确认。</p>';
+  const record = govAudit.acceptance[findingId];
+  if (!record) {
+    return `<div class="at-kv"><span class="k">验收记录</span><span class="v">这条 finding 还没有 DefectCase</span></div>`;
+  }
+  const verdict = record.verdict || "—";
+  const integration = record.integration_status || "—";
+  const tone = record.verified ? "ok" : record.verdict === "ACCEPT" ? "warn" : "dim";
+  const reasons = (record.reason_codes || []).map(item => esc(item)).join(" · ");
+  const binding = record.binding_status ? ` · binding ${esc(record.binding_status)}` : "";
+  // A legacy ACCEPT without verifier evidence is history, not a current repair.
+  const qualification = record.qualified === false
+    ? `<em class="at-badge at-warn">未按现行策略复核 · ${esc(record.qualification || "")}</em>`
+    : "";
+  return `<div class="at-reg-row"><span class="at-reg-label"><span class="at-badge at-${tone}">${esc(verdict)}</span></span>
+    <span class="at-reg-item">integration ${esc(integration)}${binding}${reasons ? ` · ${reasons}` : ""}</span>
+    ${qualification}
+  </div>
+  <div class="at-kv"><span class="k">case</span><span class="v">${esc(record.case_id || "")}</span></div>
+  <div class="at-kv"><span class="k">evidence</span><span class="v">${esc(String(record.evidence_digest || "").slice(0, 16))}</span></div>`;
+}
+
+function govAuditEvidenceHtml(finding) {
+  const bundle = govAudit.bundle;
+  if (!bundle) return "";
+  return `<section class="gov-audit-evidence" id="gov-audit-evidence" aria-label="证据与签名链">
+    <div class="gov-audit-evidence-head"><span>证据与链</span><span>只读 · 由宿主重算</span></div>
+    ${finding ? findingEvidenceHtml(finding, govAudit.records, govWork.dir) : '<p class="gov-evidence-hint">选择一条发现，查看它的 PoC 证据、oracle 与负对照。</p>'}
+    ${finding ? '<div class="at-acceptance"><div class="at-acceptance-head">独立验收</div>'+govAcceptanceHtml(finding.finding_id)+'</div>' : ""}
+    <div class="gov-investigation-context"><h3>目标级证据</h3><p class="gov-scope-note">以下授权、覆盖与链记录属于整个审计包。</p></div>
+    ${renderAuthorization(bundle)}
+    ${renderReaEvidence(bundle, govWork.dir)}
+    ${renderUncovered(bundle)}
+    ${renderCoverage(bundle)}
+    ${renderExternalTools(bundle)}
+    ${renderChain(govAudit.chain)}
+  </section>`;
+}
+
+async function fetchGovAcceptance(dir) {
+  try {
+    const response = await fetch(
+      "/api/audit/acceptance/" + encodeURIComponent(dir), { cache: "no-store" });
+    if(!response.ok)return null;
+    const data=await response.json();
+    return data.records&&typeof data.records==="object"&&!Array.isArray(data.records)?data.records:null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadGovAuditBundle(dir, epoch = viewGate.sequence, opts = {}) {
+  const seq = ++govAudit.seq;
+  govAudit.loading = true;
+  govAudit.error = "";
+  govWork.dir=dir;govWork.finding="";
+  paintGovAuditTargets();paintGovWorkbench();paintAuditChainBadge(null);
+  try {
+    const bundle = await fetchGovBundle(dir);
+    const refs = Array.isArray(bundle.poc_evidence_refs) ? bundle.poc_evidence_refs : [];
+    const records = (await Promise.all(refs.map(async (ref) => {
+      try {
+        const response = await fetch(
+          `/api/audit/evidence/${encodeURIComponent(dir)}/${encodeURIComponent(ref)}`,
+          { cache: "no-store" },
+        );
+        if (!response.ok) return null;
+        const doc = await response.json();
+        return doc && typeof doc === "object" && doc.poc_id ? doc : null;
+      } catch {
+        return null;
+      }
+    }))).filter(Boolean);
+    let chain = null;
+    try {
+      const response = await fetch(`/api/audit/chain/${encodeURIComponent(dir)}`, { cache: "no-store" });
+      if (response.ok) chain = await response.json();
+    } catch { chain = null; }
+    const acceptance = await fetchGovAcceptance(dir);
+    if (epoch !== viewGate.sequence || seq !== govAudit.seq) return;
+    if (govAudit.dir !== dir) govWork.finding = "";
+    govAudit.dir = dir;
+    govAudit.bundle = bundle;
+    govAudit.records = records;
+    govAudit.chain = chain;
+    govAudit.acceptance = acceptance;
+    govAudit.loading = false;
+    applyGovBundle(dir, bundle);
+    govWork.dir = dir;
+    const findings = Array.isArray(bundle.findings) ? bundle.findings : [];
+    // 从调查分栏带过来的选中发现：只有在它确实属于这个审计包时才恢复。
+    const carried = govWork.pendingFinding;
+    govWork.pendingFinding = "";
+    if (carried && findings.some(item => item.finding_id === carried)) {
+      govWork.finding = carried;
+    }
+    if (govWork.finding && !findings.some(item => item.finding_id === govWork.finding)) {
+      govWork.finding = "";
+    }
+    paintGovAuditTargets();
+    paintGovWorkbench();
+    paintAuditChainBadge(chain);
+    if (opts.hash !== false && auditHashTarget(location.hash) !== dir) {
+      history.replaceState(null, "", `#/audit/${dir}`);
+    }
+  } catch (error) {
+    if (epoch !== viewGate.sequence || seq !== govAudit.seq) return;
+    govAudit.loading = false;
+    govAudit.error = "load-failed";
+    govAudit.dir = "";
+    govAudit.bundle = null;
+    govAudit.records = [];
+    govAudit.chain = null;
+    govAudit.acceptance=null;
+    applyGovBundle("", null);
+    paintGovWorkbench();
+    paintAuditChainBadge(null);
+    if (auditHashTarget(location.hash)) {
+      history.replaceState(null, "", "#/audit");
+    }
+    govWork.dir = "";
+    paintGovAuditTargets();
+    toast("加载审计包失败：" + error.message);
+  }
+}
+
+async function renderGovAudit() {
+  stopGovTeamPoll();
+  stopGovBotDetailPoll();
+  if (intake.active) closeIntake(false);
+  if (settingsOpen) closeSettingsPage(false);
+  if (activeSession()) detachLive();
+  store.key = null;
+  store.trace = null;
+  renderNav();
+  renderTabs();
+  document.getElementById("tb-title").textContent = "审计台";
+  document.getElementById("tb-chips").innerHTML = "";
+  setFoot("治理台 · 审计台", "");
   govWork.inspector = "";
-  renderMain(`<div class="gov-wb">
+  renderMain(`<div class="gov-audit">
     <header class="gov-wb-header">
       <div class="gov-wb-intro">
-        <p class="eyebrow">GOVERNANCE / REA</p>
-        <h1 class="page-title">治理台</h1>
-        <p class="page-meta">取证由离线确定性管线完成；处置、修复与复核由操作员决定。模型不进环。</p>
+        <h1 class="page-title">缺陷调查</h1>
+        <p class="page-meta">审计目标 / 缺陷 / 证据 / 修复验收</p>
       </div>
       <div class="gov-wb-head-side">
-        <form class="gov-new-audit" id="gov-new-audit">
-          <label class="gov-target-field">
-            <span>审计目标</span>
-            <input id="gov-target-input" name="target" type="text" autocomplete="off" spellcheck="false"
-              placeholder="/Applications/EvoX.app 或 /path/to/repo" aria-label="审计目标">
-          </label>
-          <button class="gov-wb-button strong" type="submit">开始审计</button>
-          <button class="gov-wb-button quiet" type="button" data-gov-judgments>判断汇总</button>
-        </form>
+        <div class="gov-target-picker">
+          <button class="gov-target-current" type="button" data-gov-targets-toggle aria-expanded="false" aria-controls="gov-audit-targets">
+            <span>切换目标</span><span class="gov-target-current-chev" aria-hidden="true">▾</span>
+          </button>
+          <div class="gov-audit-targets gov-target-popover" id="gov-audit-targets" aria-label="审计目标" hidden>
+            <input class="gov-target-search" id="gov-target-search" type="search" placeholder="搜索目标…" aria-label="搜索审计目标">
+            <p class="gov-scope-note" id="gov-target-status" role="status"></p>
+            <div id="gov-target-results"></div>
+          </div>
+        </div>
+        <details class="gov-new-audit-box">
+          <summary>新建审计</summary>
+          <form class="gov-new-audit" id="gov-new-audit">
+            <label class="gov-target-field">
+              <span>审计目标</span>
+              <input id="gov-target-input" name="target" type="text" autocomplete="off" spellcheck="false"
+                placeholder="/Applications/EvoX.app 或 /path/to/repo" aria-label="审计目标">
+            </label>
+            <button class="gov-wb-button strong" type="submit">开始审计</button>
+          </form>
+        </details>
+        <button class="gov-wb-button quiet" type="button" data-gov-judgments>判断汇总</button>
       </div>
     </header>
     <div class="gov-wb-layout">
       <section class="gov-wb-list" aria-label="审计发现">
         <div id="gov-summary"></div>
         <div id="gov-findings-host"></div>
+        <div id="gov-hypothesis-host"></div>
       </section>
       <div id="gov-detail-host" class="gov-wb-detail"></div>
     </div>
     <section id="gov-activity" class="gov-wb-activity" aria-label="审计作业与链验证" hidden></section>
-  </div>`, { mode: "gov" });
+  </div>`, { mode: "audit" });
   if (railOpen) setChromeState({ rail: false });
+  const railCount = document.getElementById("rail-count");
+  if (railCount) railCount.textContent = "";
+  const railBody = document.getElementById("rail-body");
+  if (railBody) railBody.innerHTML = '<div class="rail-empty">审计台的证据在右侧详情面板；任务详情与事件链仍可在「活动」中查看。</div>';
+  const scroller = document.querySelector(".main");
+  if (scroller) scroller.scrollTop = 0;
+  govTargetQuery="";govTargetsState="loading";govAudit.loading=true;govAudit.error="";
+  paintGovAuditTargets();
   paintGovWorkbench();
   paintGovActivity();
+  const preselect = auditHashTarget(location.hash) || "";
   const epoch = viewGate.sequence;
   try {
     const r = await fetch("/api/audit/bundles", { cache: "no-store" });
-    const data = r.ok ? await r.json() : { bundles: [] };
-    if (epoch !== viewGate.sequence) return;
-    const bundles = data.bundles || [];
-    const targets = aggregateTargets(bundles);
-    const known = bundles.some(b => b.dir === govWork.dir);
-    if (!known) {
-      govWork.dir = targets[0]?.dir || "";
-      govWork.finding = "";
+    if(!r.ok)throw new Error("targets unavailable");
+    const data=await r.json();
+    if(!Array.isArray(data.bundles))throw new Error("invalid target list");
+    if(epoch!==viewGate.sequence)return;
+    govTargetsState="ready";
+    govTargets=aggregateTargets(data.bundles);
+    const known = govTargets.some(item => item.dir === govWork.dir);
+    if (preselect) {
+      // Deep links can name an older bundle of the same target; load it even
+      // though the left list shows only the latest run per target.
+      govWork.dir = preselect;
+    } else if (!known) {
+      govWork.dir = govTargets[0]?.dir || "";
     }
+    paintGovAuditTargets();
     if (govWork.dir) {
-      const seq = ++govLoadSeq;
-      try {
-        const bundle = await fetchGovBundle(govWork.dir);
-        if (epoch !== viewGate.sequence || seq !== govLoadSeq) return;
-        applyGovBundle(govWork.dir, bundle);
-      } catch {
-        if (epoch !== viewGate.sequence) return;
-        applyGovBundle(govWork.dir, null);
-      }
+      await loadGovAuditBundle(govWork.dir, epoch);
     } else {
+      govAudit.loading=false;
       applyGovBundle("", null);
+      paintGovWorkbench();
+      paintAuditChainBadge(null);
+      if (preselect) history.replaceState(null, "", "#/audit");
     }
-    paintGovWorkbench();
-  } catch { /* 网络抖动：保留空态，下次进入重取 */ }
+  } catch { if(epoch===viewGate.sequence){govAudit.loading=false;govAudit.error="targets-unavailable";govTargetsState="error";paintGovAuditTargets();paintGovWorkbench();} }
   scheduleGovPoll();
 }
 
+let govPollBusy=false;
 function scheduleGovPoll() {
-  if (govPollTimer) return;
-  govPollTimer = setInterval(async () => {
-    const active = [...govJobs.entries()].filter(([, job]) =>
-      ["queued", "running"].includes(String(job.status || "")));
-    if (!active.length) {
-      clearInterval(govPollTimer);
-      govPollTimer = null;
-      return;
-    }
-    // 对话 /挖洞 现在是一条持久化 run：轮询运行流而不是内存 job。
-    const manual = active.filter(([, job]) => job.run_id);
-    if (manual.length) {
-      try {
-        const r = await fetch("/api/gov/runs?limit=40", { cache: "no-store" });
-        const data = r.ok ? await r.json() : { runs: [] };
-        const byId = new Map((data.runs || []).map(run => [run.run_id, run]));
-        for (const [, job] of manual) {
-          const run = byId.get(job.run_id);
-          if (!run || run.status === job.status) continue;
-          Object.assign(job, {
-            status: run.status,
-            audit_id: run.audit_id,
-            findings: run.findings,
-            evidence: run.evidence,
-            error: run.error,
-            target: run.target,
-            source: run.source,
-            trigger: run.trigger,
-          });
-          if (job.status === "done" && job.audit_id) {
-            refreshGovHistory();
-            govWork.dir = job.audit_id;
-            govWork.finding = "";
-            const seq = ++govLoadSeq;
-            try {
-              const bundle = await fetchGovBundle(job.audit_id);
-              if (seq === govLoadSeq) applyGovBundle(job.audit_id, bundle);
-            } catch { /* 单次拉取失败：保留旧工作台，审计台仍可打开 */ }
+  if(govPollTimer)return;
+  govPollTimer=setInterval(async()=>{
+    if(govPollBusy)return;
+    const active=[...govJobs.entries()].filter(([,job])=>
+      ["queued","running","pending","unknown"].includes(job.status));
+    if(!active.length){clearInterval(govPollTimer);govPollTimer=null;return;}
+    govPollBusy=true;
+    try {
+      const manual=active.filter(([,job])=>job.run_id);
+      if(manual.length){
+        try{
+          const r=await fetch("/api/gov/runs?limit=200",{cache:"no-store"});
+          if(!r.ok)throw new Error("run list unavailable");
+          const data=await r.json();
+          if(!Array.isArray(data.runs))throw new Error("invalid runs");
+          const byId=new Map(data.runs.map(run=>[run.run_id,run]));
+          for(const [,job] of manual){
+            const run=byId.get(job.run_id);
+            if(!run){job.poll_stale=true;continue;}
+            const before=job.status;
+            for(const field of ["status","audit_id","findings","evidence","error","target","source","trigger","bot_id","job_id","started_at","finished_at","triage_status","triage_mode"])
+              if(Object.hasOwn(run,field))job[field]=run[field];
+            job.poll_stale=false;
+            if(before!=="done"&&job.status==="done"&&job.audit_id)refreshGovHistory();
           }
-        }
-      } catch { /* 单次轮询失败保旧态 */ }
-    }
-    // 兼容此前只存在于内存的 audit job 卡（刷新后本就不会出现）。
-    const legacy = active.filter(([, job]) => !job.run_id);
-    await Promise.all(legacy.map(async ([id, job]) => {
-      try {
-        const r = await fetch("/api/audit/jobs/" + encodeURIComponent(id), { cache: "no-store" });
-        const data = r.ok ? await r.json() : null;
-        if (data && data.status && data.status !== job.status) {
-          Object.assign(job, data);
-          if (job.status === "done" && job.audit_id) {
-            refreshGovHistory();
-            govWork.dir = job.audit_id;
-            govWork.finding = "";
-            const seq = ++govLoadSeq;
-            try {
-              const bundle = await fetchGovBundle(job.audit_id);
-              if (seq === govLoadSeq) applyGovBundle(job.audit_id, bundle);
-            } catch { /* 单次拉取失败：保留旧工作台，审计台仍可打开 */ }
-          }
-        }
-      } catch { /* 单次轮询失败保旧态 */ }
-    }));
-    if (govActive()) {
-      if (govSurface === "dialog") paintGovDialog();
-      else {
-        paintGovWorkbench();
-        paintGovActivity();
+        }catch{for(const [,job] of manual)job.poll_stale=true;}
       }
-    }
-  }, 2500);
+      await Promise.all(active.filter(([,job])=>!job.run_id).map(async([id,job])=>{
+        try{
+          const r=await fetch("/api/audit/jobs/"+encodeURIComponent(id),{cache:"no-store"});
+          if(!r.ok)throw new Error("job unavailable");
+          const data=await r.json();if(!data.status)throw new Error("invalid job");
+          const before=job.status;Object.assign(job,data,{poll_stale:false});
+          if(before!=="done"&&job.status==="done"&&job.audit_id)refreshGovHistory();
+        }catch{job.poll_stale=true;}
+      }));
+      if(govActive()){
+        if(store.mode==="audit"){paintGovAuditTargets();paintGovWorkbench();paintGovActivity();}
+        else if(govSurface==="dialog"){paintGovDialog();paintGovAuditPane();}
+      }
+    }finally{govPollBusy=false;}
+  },2500);
 }
 
-/* options.surface: 工作台表单/重挖显式传 workbench；命令与 Work 入口
+/* options.surface: 审计台表单/重挖显式传 audit；命令与 Work 入口
    默认进对话，让操作员看到作业卡与后续响应。
    可选 flag：--target-md <path> / --osv-snapshot <path>，由服务端限制在仓库内。 */
 function startGovAudit(target, options = {}) {
   const parsed = parseGovAuditArgs(target);
   const t = parsed.target;
   const raw = String(target || "").trim();
-  const surface = options.surface === "workbench" ? "workbench" : "dialog";
+  const surface = options.surface === "workbench" || options.surface === "audit"
+    ? "audit" : "dialog";
   if (!t) {
     showGovSurface(surface);
     if (surface === "dialog") {
@@ -4278,13 +5353,19 @@ function startGovAudit(target, options = {}) {
       }
       toast("输入 /挖洞 <target>（如 /挖洞 /Applications/EvoX.app）");
     } else {
-      document.getElementById("gov-target-input")?.focus();
-      toast("在治理台顶部输入审计目标（如 /Applications/EvoX.app）");
+      const input = document.getElementById("gov-target-input");
+      if (input) {
+        const box = input.closest("details");
+        if (box) box.open = true;
+        input.focus();
+      }
+      toast("在「新建审计」里输入审计目标（如 /Applications/EvoX.app）");
     }
     return;
   }
   showGovSurface(surface);
-  if (surface === "dialog") pushGovDialog({ kind: "user", text: `/挖洞 ${raw}` }, true);
+  const slot=surface==="dialog"?beginGovResponse(`/挖洞 ${raw}`, "正在提交审计任务…"):null;
+  const epoch=govDialogEpoch;
   (async () => {
     try {
       const r = await fetch("/api/gov/runs", {
@@ -4301,18 +5382,17 @@ function startGovAudit(target, options = {}) {
       const runId = String(run.run_id || "");
       if (!runId) throw new Error("服务端没有返回运行 id");
       govJobs.set(runId, {
-        run_id: runId, job_id: runId, source: "console",
-        target: run.target || t, status: run.status || "queued",
-        findings: 0, evidence: 0,
+        ...run, run_id: runId, source: run.source || "console",
+        target: run.target || t, status: run.status || "unknown",
       });
-      if (surface === "dialog") pushGovDialog({ kind: "job", jobId: runId }, true);
+      if (surface === "dialog") { if(epoch===govDialogEpoch)finishGovResponse(slot,{kind:"job",jobId:runId}); }
       else paintGovActivity();
       refreshGovHistory();
       toast("挖洞已发起 · 团队频道同步这条运行");
       scheduleGovPoll();
     } catch (error) {
-      if (surface === "dialog") {
-        pushGovDialog({ kind: "card", html: govDialogErrorHtml("挖洞发起失败：" + error.message) }, true);
+      if (surface === "dialog" && epoch===govDialogEpoch) {
+        finishGovResponse(slot,{ kind: "card", html: govDialogErrorHtml("挖洞发起失败：" + error.message) });
       }
       toast("挖洞发起失败：" + error.message);
     }
@@ -4330,6 +5410,9 @@ document.addEventListener("change", event => {
   const disposition = select.value;
   if (!dir || !fid) return;
   (async () => {
+    const status = select.parentElement?.querySelector(".gov-disp-status");
+    if (status) status.textContent = "记录中…";
+    select.disabled=true;
     try {
       const r = await fetch(
         `/api/audit/disposition/${encodeURIComponent(dir)}/${encodeURIComponent(fid)}`,
@@ -4341,19 +5424,21 @@ document.addEventListener("change", event => {
       const meta = govFindings.get(dir);
       const finding = meta && meta.findings.find(f => f.finding_id === fid);
       if (finding) finding.operator_disposition = disposition || null;
-      if (govActive()) paintGovWorkbench();
+      if (govActive()&&govWork.dir===dir)paintGovWorkbench();
+      if (status) status.textContent = "已记录";
       toast(`已记录 · ${fid} → ${disposition ? "已落链" : "已清除"}`);
     } catch (error) {
       // 回滚到投影中的当前值
       const meta = govFindings.get(dir);
       const finding = meta && meta.findings.find(f => f.finding_id === fid);
       select.value = (finding && finding.operator_disposition) || "";
+      if (status) status.textContent = `记录失败：${error.message}`;
       toast("处置失败：" + error.message);
-    }
+    } finally {select.disabled=false;}
   })();
 });
 
-/* Phase1 工作台:只看未处置（checkbox change）与搜索框 input。
+/* 审计台发现表:只看未处置（checkbox change）与搜索框 input。
    搜索只重绘结果表——整块重绘会丢焦点/光标。 */
 document.addEventListener("change", event => {
   const toggle = event.target.closest("[data-gov-unhandled]");
@@ -4363,6 +5448,7 @@ document.addEventListener("change", event => {
 });
 
 document.addEventListener("input", event => {
+  if(event.target.id==="gov-target-search"){govTargetQuery=event.target.value;paintGovAuditTargets();return;}
   const search = event.target.closest("[data-gov-search]");
   if (!search || !govActive()) return;
   govWork.query = search.value;
@@ -4394,7 +5480,7 @@ document.addEventListener("submit", event => {
   if (!form) return;
   event.preventDefault();
   const input = document.getElementById("gov-target-input");
-  startGovAudit(input ? input.value : "", { surface: "workbench" });
+  startGovAudit(input ? input.value : "", { surface: "audit" });
 });
 
 document.addEventListener("change", event => {
@@ -4424,6 +5510,7 @@ const {
   renderChatConfig, saveChatConfig, clearChatConfigKey, setDefaultChatModel,
   addChatConfigProvider, deleteChatConfigProvider,
   testChatConfig, deleteVisionConfig,
+  toggleChatModelEffort, pickChatModelEffort, closeChatModelEffort,
 } = createChatConfig({
   esc, num, chat, chatModelChoice, saveChatModelChoice, paintModelBadge, toast,
   adoptDefaultWorkModel,
@@ -4435,6 +5522,7 @@ const {
   getChatConfigSource: () => chatConfigSource,
   setChatConfigSource: value => { chatConfigSource = value; },
   getChatModelTouched: () => chatModelTouched,
+  getWorkModelChoice: () => modelChoice,
 });
 
 
@@ -4457,39 +5545,6 @@ const { renderMarketplace } = createMarketplace({
   renderMain, setFoot, toast, hydrateDoodles,
   getViewGateSequence: () => viewGate.sequence,
   fetchImpl: (...args) => fetch(...args),
-});
-
-/* 审计台 surface（viewer/audit/audit-view.js 的 createAuditSurface）。
-   渲染、hash 维护、深链预选与死链自愈都在模块里;这里只注入 app 侧
-   关注点：进入收尾、chrome、主区渲染与当前 mode 读取。本文件保留的
-   挂点只有三个：MODE_ENTRY 的 audit 项、hashchange 监听、DOMContentLoaded
-   深链分支。收尾动作与 openLedger 同源（关浮层/断开实时流/清 store）。 */
-const {
-  renderAudit, healAuditDeepLink,
-} = createAuditSurface({
-  beforeEnter() {
-    if (intake.active) closeIntake(false);
-    if (settingsOpen) closeSettingsPage(false);
-    if (activeSession()) detachLive();
-    store.key = null;
-    store.trace = null;
-    renderNav();
-    renderTabs();
-    const scroller = document.querySelector(".main");
-    if (scroller) scroller.scrollTop = 0;
-  },
-  setChrome() {
-    document.getElementById("tb-title").textContent = "审计台 · 发现账本";
-    document.getElementById("tb-chips").innerHTML = "";
-    const badge = document.getElementById("chain-badge");
-    if (badge) {
-      badge.className = "chain-pill";
-      badge.innerHTML = `<span class="dot"></span><span>未加载</span>`;
-    }
-  },
-  renderMain,
-  getMode: () => store.mode,
-  openRail: () => { if (!railOpen) setChromeState({ rail: true }); },
 });
 
 /* 侧栏渲染与外壳交互已抽成独立模块（viewer/app/sidebar.js）。运行行/项目段
@@ -4536,8 +5591,9 @@ const {
   withRunStatus: (...args) => withRunStatus(...args),
   chatCardHtml: (...args) => chatCardHtml(...args),
   nearMainBottom, scrollMainBottom, hydrateDoodles, parseSseFrame, renderMarkdown,
-  copyText, startIntake, threadOrigin, adoptDefaultChatModel, loadChatModels,
+  copyText, startIntake, adoptDefaultChatModel, loadChatModels,
   paintCtxRing, renderApprovalMenu,
+  getChatModels: () => chatModels,
   getApprovalMode: () => approvalMode,
   getHealth: () => health,
   getChatThreads: () => chatThreads,
@@ -4548,22 +5604,6 @@ const {
   getViewEpoch: () => viewGate.sequence,
   invalidateView: () => viewGate.invalidate(),
 });
-
-/* 对话上下文随委托一起走：本轮目标是 message.text，但“周三/当天/到了后”
-   指代的是本线程前文。取尾部 24 条（越近越相关），每条截断 600 字，
-   与后端 validate_delegation_spec 的上限一致。 */
-const ORIGIN_MESSAGES = 24;
-const ORIGIN_CHARS = 600;
-
-function threadOrigin(thread) {
-  if (!thread) return null;
-  const messages = (thread.messages || [])
-    .filter(item => item.status !== "error" && (item.role === "user" || item.role === "assistant"))
-    .map(item => ({ role: item.role, text: String(item.text || "").slice(0, ORIGIN_CHARS) }))
-    .filter(item => item.text)
-    .slice(-ORIGIN_MESSAGES);
-  return { threadId: thread.id || null, threadTitle: thread.title || "", messages };
-}
 
 /* ------------------------------------------- 对话内执行卡（chat v2 · P1）
    对话本身绝不执行工具：模型只能在回答里提出一个提案块，前端把它渲染成一张
@@ -4591,6 +5631,32 @@ let addMenuError = "";
 function bindChatAttachments() {
   const files = document.getElementById("chat-files");
   if (files) files.addEventListener("change", handleChatFiles);
+}
+
+/* “+”菜单在舞台态会从屏幕中部的 composer 展开：固定向上会在短视口
+   越出顶栏。按实际可用空间选择方向并限制高度，菜单内部滚动。 */
+function placeAddMenu() {
+  const menu = document.getElementById("composer-add-menu");
+  const box = document.getElementById("composer-box");
+  if (!menu || !box || menu.hidden) return;
+  const topbar = document.querySelector(".topbar");
+  const ceiling = topbar ? topbar.getBoundingClientRect().bottom + 8 : 8;
+  menu.style.top = "";
+  menu.style.bottom = "";
+  menu.style.maxHeight = "";
+  const m = menu.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  const above = Math.max(0, b.top - 8 - ceiling);
+  const below = Math.max(0, window.innerHeight - b.bottom - 8 - 12);
+  if (above >= Math.min(240, below) || above >= below) {
+    menu.style.bottom = "calc(100% + 8px)";
+    menu.style.top = "auto";
+    menu.style.maxHeight = `${Math.min(460, above)}px`;
+  } else {
+    menu.style.top = "calc(100% + 8px)";
+    menu.style.bottom = "auto";
+    menu.style.maxHeight = `${Math.min(460, below)}px`;
+  }
 }
 
 function renderAddMenu() {
@@ -4625,6 +5691,7 @@ function renderAddMenu() {
     });
   }
   menu.hidden = false;
+  placeAddMenu();
   plus?.classList.add("open");
   plus?.setAttribute("aria-expanded", "true");
   plus?.setAttribute("title", "收起添加内容");
@@ -4911,6 +5978,12 @@ function bind() {
   bindEvidence();
   bindMainInteractions();
   document.addEventListener("click", handleProjectControls);
+  document.addEventListener("error", event => {
+    const media = event.target;
+    if (!media || !["VIDEO", "AUDIO"].includes(media.tagName || "")) return;
+    const figure = typeof media.closest === "function" ? media.closest(".run-card-media") : null;
+    if (figure) figure.classList.add("media-failed");
+  }, true);
   bindShell();
   // 上下文容量圆圈:每 3s 从 runHistory 取最新 budget 数据刷新
   setInterval(paintCtxRing, 3000);
@@ -4922,7 +5995,20 @@ function bindComposer() {
     if (event.target.files[0]) fromFile(event.target.files[0]);
   });
   const ta = document.getElementById("composer-ta");
+  document.getElementById("gov-command-toggle")?.addEventListener("click",()=>{
+    if(!govComposerActive())return;
+    if(document.getElementById("gov-command-menu").hidden){showGovPicker(true);ta.focus();}
+    else closeGovPicker();
+  });
+  document.getElementById("gov-command-menu")?.addEventListener("click",event=>{
+    const row=event.target.closest("[data-gov-command]");
+    if(row)chooseGovCommand(row.dataset.govCommand);
+  });
+  document.addEventListener("pointerdown",event=>{
+    if(!event.target.closest("#gov-command-menu,#gov-command-toggle,#composer-ta"))closeGovPicker();
+  });
   ta.addEventListener("input", () => {
+    if(govComposerActive()){autosize(ta);showGovPicker();paintGovInput();return;}
     updateWorkspaceMention();
     autosize(ta);
     updateSlashMenu();
@@ -4933,6 +6019,33 @@ function bindComposer() {
     }
   });
   ta.addEventListener("keydown", event => {
+    if(govComposerActive()){
+      if(event.isComposing || event.keyCode===229)return;
+      const menu=document.getElementById("gov-command-menu");
+      if(!menu.hidden){
+        if(event.key==="Escape"){event.preventDefault();closeGovPicker();return;}
+        if(["ArrowDown","ArrowUp"].includes(event.key)){
+          event.preventDefault();govInput.index=Math.max(0,Math.min(govInput.items.length-1,govInput.index+(event.key==="ArrowDown"?1:-1)));renderGovPicker();return;
+        }
+        if((event.key==="Enter"&&!event.shiftKey)||event.key==="Tab"){
+          event.preventDefault();chooseGovCommand(govInput.items[govInput.index]?.cmd);return;
+        }
+      }
+      if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();composerSubmit();return;}
+      if(event.key==="ArrowUp"&&ta.selectionStart===0&&govInput.history.length){
+        event.preventDefault();
+        if(govInput.historyIndex===-1){govInput.before=ta.value;govInput.historyIndex=govInput.history.length-1;}
+        else govInput.historyIndex=Math.max(0,govInput.historyIndex-1);
+        ta.value=govInput.history[govInput.historyIndex];autosize(ta);paintGovInput();return;
+      }
+      if(event.key==="ArrowDown"&&govInput.historyIndex!==-1){
+        event.preventDefault();govInput.historyIndex++;
+        if(govInput.historyIndex>=govInput.history.length){govInput.historyIndex=-1;ta.value=govInput.before;}
+        else ta.value=govInput.history[govInput.historyIndex];
+        autosize(ta);paintGovInput();return;
+      }
+      return;
+    }
     // `@` 选择器优先于提交/历史：菜单开着时 ↑↓/Enter/Esc 属于它。
     if (workspaceMentionKey(event)) return;
     // 判定在 core/keyboard.js（Node 可测）：IME 守卫 → 斜杠菜单 → 提交/历史。
@@ -5001,7 +6114,50 @@ function bindComposer() {
   const modelBtn = document.getElementById("model-btn");
   const chatModelMenu = document.getElementById("chat-model-menu");
   const workModelMenu = document.getElementById("work-model-menu");
-  const closeModelMenus = () => { chatModelMenu.hidden = true; workModelMenu.hidden = true; };
+  const effortToggleSelector = "[data-chatmodel-effort-toggle]";
+  const closeModelMenus = () => {
+    chatModelMenu.hidden = true;
+    workModelMenu.hidden = true;
+    closeChatModelEffort();
+  };
+  const syncModelMenuAria = () => {
+    const open = [chatModelMenu, workModelMenu].find(menu => !menu.hidden);
+    modelBtn.setAttribute("aria-expanded", String(!!open));
+    modelBtn.setAttribute("aria-controls", (open || (chat.active ? chatModelMenu : workModelMenu)).id);
+  };
+  // Existing close paths own the state; reflect them instead of adding another menu state.
+  const modelMenuObserver = new MutationObserver(() => {
+    if (chatModelMenu.hidden) closeChatModelEffort();
+    syncModelMenuAria();
+  });
+  for (const menu of [chatModelMenu, workModelMenu]) {
+    modelMenuObserver.observe(menu, { attributes: true, attributeFilter: ["hidden"] });
+    menu.addEventListener("keydown", event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      const items = [...menu.querySelectorAll("button:not(:disabled)")].filter(el => el.getClientRects().length);
+      if (!items.length) return;
+      const i = items.indexOf(document.activeElement);
+      let next;
+      if (event.key === "ArrowDown") next = (i + 1) % items.length;
+      else if (event.key === "ArrowUp") next = (i < 0 ? items.length - 1 : (i - 1 + items.length) % items.length);
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = items.length - 1;
+      else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (menu === chatModelMenu && menu.querySelector(`${effortToggleSelector}[aria-expanded="true"]`)) {
+          toggleChatModelEffort();
+          menu.querySelector(effortToggleSelector)?.focus({ preventScroll: true });
+        } else {
+          closeModelMenus();
+          modelBtn.focus({ preventScroll: true });
+        }
+        return;
+      } else return;
+      event.preventDefault(); items[next].focus();
+    });
+  }
+  syncModelMenuAria();
   apvBtn.addEventListener("click", event => {
     event.stopPropagation();
     closeModelMenus();
@@ -5158,16 +6314,11 @@ function bindComposer() {
   attachPanel.addEventListener("keydown", event => {
     if (event.key !== "Enter") return;
     const sourceInput = event.target.closest("[data-attach-source-input]");
-    if (!sourceInput) return;
+    if (!sourceInput || event.isComposing) return;
     event.preventDefault();
-    const url = String(sourceInput.value || "").trim();
-    if (!url) return;
-    if (!/^https?:\/\/.+\./.test(url)) { toast("来源必须是合法的 http(s) URL"); return; }
-    if (attach.sources.includes(url)) { toast("该来源已添加"); return; }
-    if (attach.sources.length >= 5) { toast("最多 5 个来源"); return; }
-    attach.sources.push(url);
-    attach.sourcesDraft = "";
-    renderAttachPanel();
+    if (!sourceInput.value.trim()) return;
+    attachPanel.querySelector("[data-attach-source-add]")?.click();
+    attachPanel.querySelector("[data-attach-source-input]")?.focus();
   });
   const projectComposer = document.getElementById("project-composer");
   projectComposer.addEventListener("click", event => {
@@ -5218,41 +6369,111 @@ function bindComposer() {
     if (openMenu.hidden) {
       if (chat.active) {
         renderChatModelMenu();
-        // 服务端枚举回来后会重渲染（行数变化 → 高度/锚点变化），重渲染后要重新量一次
-        loadChatModels().then(() => {
-          if (openMenu.hidden) return;
+        // 目录变化时才重绘，避免后台刷新打断正在选档的操作。
+        loadChatModels().then(changed => {
+          if (!changed || openMenu.hidden) return;
+          const focus = document.activeElement;
+          const modelKey = focus?.dataset.chatmodelPick;
+          const effortLevel = focus?.dataset.chatmodelEffortPick;
+          const effortFocused = focus?.matches(effortToggleSelector);
+          const settingsFocused = focus?.hasAttribute("data-chatmodel-settings");
           renderChatModelMenu();
           placeModelMenu(openMenu);
+          if (modelKey) [...openMenu.querySelectorAll("[data-chatmodel-pick]")].find(el => el.dataset.chatmodelPick === modelKey && !el.disabled)?.focus();
+          else if (effortLevel) openMenu.querySelector(`[data-chatmodel-effort-pick="${effortLevel}"]`)?.focus();
+          else if (effortFocused) openMenu.querySelector(effortToggleSelector)?.focus();
+          else if (settingsFocused) openMenu.querySelector("[data-chatmodel-settings]")?.focus();
         });
       } else {
         renderModelMenu();
+        refreshWorkModelCatalog().then(changed => {
+          if (!changed || openMenu.hidden) return;
+          const focus = document.activeElement;
+          const modelKey = focus?.dataset.modelPick;
+          renderModelMenu();
+          placeModelMenu(openMenu);
+          if (modelKey) [...openMenu.querySelectorAll("[data-model-pick]")].find(el => el.dataset.modelPick === modelKey && !el.disabled)?.focus();
+        });
       }
     }
     otherMenu.hidden = true;
     openMenu.hidden = !openMenu.hidden;
-    if (!openMenu.hidden) placeModelMenu(openMenu);
+    if (!openMenu.hidden) {
+      placeModelMenu(openMenu);
+      if (event.detail === 0) {
+        const current = openMenu.querySelector(".model-item.active:not(:disabled), [data-chatmodel-pick][aria-pressed='true']");
+        (current || openMenu.querySelector("button:not(:disabled)"))?.focus();
+      }
+    } else modelBtn.focus({ preventScroll: true });
+    syncModelMenuAria();
   });
-  /* 对话菜单：模型挑选 + 设置入口。 */
+  /* 一个 composer、一个模型胶囊：Work（modelChoice）与 Chat（chatModelChoice）
+     原本是两套独立状态，于是在工作区菜单里选了 DeepSeek，切到对话区发消息
+     仍然走宿主默认的 mock。任一侧显式选择后同步到另一侧，并两侧都标记 touched，
+     宿主默认不再回写。目标目录里没有这个 key 时不同步，避免指向会被后端拒绝的模型。 */
+  function syncWorkModelChoice(key) {
+    if (typeof key !== "string" || !key) return false;
+    if (!modelCatalog.some(model => model.key === key && model.available)) return false;
+    modelChoice.key = key;
+    modelChoice.touched = true;
+    saveModelChoice();
+    modelBudget.models = null;
+    attach.budget = null;
+    return true;
+  }
+  function syncChatModelChoice(key) {
+    if (typeof key !== "string" || !key) return false;
+    if (!chatModels.some(model => model.key === key && model.available)) return false;
+    chatModelChoice.key = key;
+    saveChatModelChoice(true);
+    return true;
+  }
+  /* 对话菜单：模型挑选 + 思考强度 + 设置入口。 */
   chatModelMenu.addEventListener("click", event => {
     const chatSettings = event.target.closest("[data-chatmodel-settings]");
     if (chatSettings) {
+      closeChatModelEffort();
       chatModelMenu.hidden = true;
       renderMode("settings");
       activateSettingsSection("model");
       return;
     }
+    const effortToggle = event.target.closest(effortToggleSelector);
+    if (effortToggle) {
+      const expanded = toggleChatModelEffort();
+      const selector = expanded ? '[data-chatmodel-effort-pick][aria-pressed="true"]' : effortToggleSelector;
+      chatModelMenu.querySelector(selector)?.focus();
+      return;
+    }
+    const effortPick = event.target.closest("[data-chatmodel-effort-pick]");
+    if (effortPick) {
+      pickChatModelEffort(effortPick.dataset.chatmodelEffortPick);
+      chatModelMenu.hidden = true;
+      modelBtn.focus({ preventScroll: true });
+      return;
+    }
     const chatPick = event.target.closest("[data-chatmodel-pick]");
     if (chatPick && !chatPick.disabled) {
+      closeChatModelEffort();
       chatModelChoice.key = chatPick.dataset.chatmodelPick;
       chatModelTouched = true;
       saveChatModelChoice();
+      if (syncWorkModelChoice(chatModelChoice.key)) renderModelMenu();
       renderChatModelMenu();
       paintModelBadge();
       chatModelMenu.hidden = true;
+      modelBtn.focus({ preventScroll: true });
     }
   });
   /* 工作菜单：委托模型挑选 + 思考强度档位。 */
   workModelMenu.addEventListener("click", event => {
+    const modelSettings = event.target.closest("[data-model-settings]");
+    if (modelSettings) {
+      workModelMenu.hidden = true;
+      renderMode("settings");
+      activateSettingsSection("model");
+      return;
+    }
     const pick = event.target.closest("[data-model-pick]");
     if (pick && !pick.disabled) {
       modelChoice.key = pick.dataset.modelPick;
@@ -5260,9 +6481,11 @@ function bindComposer() {
       saveModelChoice();
       modelBudget.models = null;
       attach.budget = null;
+      if (syncChatModelChoice(modelChoice.key)) renderChatModelMenu();
       renderModelMenu();
       paintModelBadge();
       workModelMenu.hidden = true;
+      modelBtn.focus({ preventScroll: true });
       return;
     }
     const effortToggle = event.target.closest("[data-effort-toggle]");
@@ -5276,12 +6499,15 @@ function bindComposer() {
     }
     const effort = event.target.closest("[data-effort-pick]");
     if (effort) {
-      modelChoice.key = "kimi";
+      const entry = modelCatalog.find(m => m.key === effort.dataset.effortModel && m.available && m.supportsEffort);
+      if (!entry || !EFFORT_LEVELS.includes(effort.dataset.effortPick)) return;
+      modelChoice.key = entry.key;
       modelChoice.effort = effort.dataset.effortPick;
       modelChoice.touched = true;
       saveModelChoice();
       modelBudget.models = null;
       attach.budget = null;
+      if (syncChatModelChoice(modelChoice.key)) renderChatModelMenu();
       renderModelMenu();
       paintModelBadge();
     }
@@ -5320,6 +6546,13 @@ function bindGlobalActions() {
     // 「+」菜单/面板的异步重绘可能落在点击冒泡的监听器间隙：此时 event.target
     // 已是游离节点，对它判断"点击发生在外部"永远是假，会误关刚点过的菜单。
     if (event.target instanceof Node && !event.target.isConnected) return;
+    const summary = event.target.closest?.("details[data-activity-key] > summary, details[data-run-process] > summary");
+    if (summary) summary.parentElement.dataset.touched = "1";
+    const copyPath = event.target.closest?.("[data-path-copy]");
+    if (copyPath) {
+      copyText(copyPath.dataset.pathCopy).then(ok => toast(ok ? "路径已复制" : "复制失败"));
+      return;
+    }
     if (!apvMenu.hidden && !apvBtn.contains(event.target) && !apvMenu.contains(event.target)) apvMenu.hidden = true;
     apvBtn.setAttribute("aria-expanded", apvMenu.hidden ? "false" : "true");
     for (const menu of [chatModelMenu, workModelMenu]) {
@@ -5369,13 +6602,23 @@ function bindGlobalActions() {
       document.getElementById("foot-menu").hidden = true;
       document.getElementById("user-btn")?.setAttribute("aria-expanded", "false");
     }
-    // 侧栏 nav-item / 治理面切换器(团队/工作台/审计台) / S2.1 区切换器 /
+    // 侧栏 nav-item / 治理面切换器(治理台/团队/审计台) / S2.1 区切换器 /
     // W1 对话卡跳转共用 data-open → renderMode 一条路。
-    // 从区切换器进入 Governance 时回到对话面；工作台是复核时的显式选择。
+    // 从区切换器进入 Governance 时回到对话面；审计台是复核时的显式选择。
     if (event.target.closest('.zone-btn[data-open="gov"]')) govSurface = "dialog";
     const navOpen = event.target.closest(".nav-item[data-open], .gov-surface-btn[data-open], .zone-btn[data-open], .wcard-jump[data-open], .side-market[data-open]");
     if (navOpen) { renderMode(navOpen.dataset.open); return; }
     // 对话作业卡 → 团队频道里的同一条 run（同一运行流，不另开详情）。
+    const caseButton = event.target.closest("[data-case-open]");
+    if (caseButton) { openWorkCase(caseButton); return; }
+    const casePage = event.target.closest("[data-case-page]");
+    if (casePage) { loadCases(casePage.closest("[data-case-rows]"), Number(casePage.dataset.casePage)); return; }
+    if (event.target.closest("[data-case-home]")) {
+      newGovDialog();
+      const panel = document.querySelector("[data-case-list]");
+      if (panel) panel.open = true;
+      return;
+    }
     const govRunFocus = event.target.closest("[data-gov-run-focus]");
     if (govRunFocus) { focusGovRun(govRunFocus.dataset.govRunFocus); return; }
     // 发现卡/链卡 → 按 audit id 定位对应运行；判断卡 → 打开统一运行流。
@@ -5403,13 +6646,89 @@ function bindGlobalActions() {
       openGovRecord(govHist.dataset.govHist);
       return;
     }
-    // Phase1 工作台:严重度筛选 / 发现行选中 / 关闭详情 / 链 / 判断汇总
+    // 治理对话提案卡：确认发起（宿主侧 confirm）/ 本地忽略。
+    const govConfirm = event.target.closest("[data-gov-confirm]");
+    if (govConfirm && govConfirm.dataset.govConfirm) {
+      confirmGovProposal(govConfirm.dataset.govConfirm);
+      return;
+    }
+    const govDismiss = event.target.closest("[data-gov-dismiss]");
+    if (govDismiss && govDismiss.dataset.govDismiss) {
+      dismissGovProposal(govDismiss.dataset.govDismiss);
+      return;
+    }
+    const govPaneClose = event.target.closest("[data-gov-pane-close]");
+    if (govPaneClose) {
+      closeGovAuditPane();
+      return;
+    }
+    // 分栏里的「判断汇总」：卡片落进对话流（与 /判断 同一条路径），
+    // 判断记录页仍从那张卡进入，不因为审计台移出侧栏而断链。
+    const govJudgmentsDialog = event.target.closest("[data-gov-judgments-dialog]");
+    if (govJudgmentsDialog) {
+      showGovJudgments("dialog");
+      return;
+    }
+    // 审计台:严重度筛选 / 发现行选中 / 关闭详情 / 链 / 判断汇总
     const govMode = event.target.closest("[data-gov-mode]");
     if (govMode) {
-      const next = ["dialog", "team", "workbench"].includes(govMode.dataset.govMode)
+      const next = ["dialog", "team", "audit", "workbench", "evolution"].includes(govMode.dataset.govMode)
         ? govMode.dataset.govMode : "dialog";
       if (govMode.closest(".sidebar")) setMobileNavigation(false);
       showGovSurface(next);
+      return;
+    }
+    const evoDemo = event.target.closest("[data-evo-demo]");
+    if (evoDemo) {
+      runEvolutionDemo();
+      return;
+    }
+    const evoPromote = event.target.closest("[data-evo-promote]");
+    if (evoPromote && evoPromote.dataset.evoPromote) {
+      promoteEvolution(evoPromote.dataset.evoPromote);
+      return;
+    }
+    const evoRollback = event.target.closest("[data-evo-rollback]");
+    if (evoRollback) {
+      rollbackEvolution();
+      return;
+    }
+    const govTargetsToggle = event.target.closest("[data-gov-targets-toggle]");
+    if (govTargetsToggle) {
+      const pop = document.getElementById("gov-audit-targets");
+      if (pop) {
+        pop.hidden = !pop.hidden;
+        govTargetsToggle.setAttribute("aria-expanded", String(!pop.hidden));
+        if (!pop.hidden) document.getElementById("gov-target-search")?.focus();
+      }
+      return;
+    }
+    const govTeamTab = event.target.closest("[data-gov-team-tab]");
+    if (govTeamTab) {
+      setGovTeamTab(govTeamTab.dataset.govTeamTab || "");
+      return;
+    }
+    const govTarget = event.target.closest("[data-gov-target-dir]");
+    if (govTarget) {
+      openGovRecord(govTarget.dataset.govTargetDir || "");
+      closeGovTargetPopover();
+      return;
+    }
+    const govEvidenceJump = event.target.closest("[data-gov-evidence-jump]");
+    if (govEvidenceJump) {
+      const evidence = document.getElementById("gov-audit-evidence");
+      if (evidence) {
+        evidence.scrollIntoView({ block: "start", behavior: "smooth" });
+        return;
+      }
+      // 调查分栏里没有证据与签名链（那属于独立审计视图）：带上当前发现过去，
+      // 让「展开证据」在任何入口都有真实出口，而不是点完没反应。
+      const dir = govWork.dir;
+      if (!dir) { toast("尚未选择审计目标"); return; }
+      govWork.pendingFinding = govWork.finding || "";
+      const hash = "#/audit/" + dir;
+      if (location.hash === hash) renderMode("audit");
+      else location.hash = hash;
       return;
     }
     const govRoutineDelete = event.target.closest("[data-gov-routine-delete]");
@@ -5490,36 +6809,51 @@ function bindGlobalActions() {
     if (govFinding) {
       govWork.finding = govFinding.dataset.govFinding || "";
       paintGovWorkbench();
+      paintGovAuditPane();
+      if(matchMedia("(max-width: 1000px)").matches)document.getElementById("gov-detail-host")?.scrollIntoView({block:"start",behavior:"instant"});
       return;
     }
     const govDetailClose = event.target.closest("[data-gov-detail-close]");
     if (govDetailClose) {
+      const id=govWork.finding;
       govWork.finding = "";
       paintGovWorkbench();
+      paintGovAuditPane();
+      [...document.querySelectorAll("[data-gov-finding]")].find(el=>el.dataset.govFinding===id)?.focus();
       return;
     }
     const govChain = event.target.closest("[data-gov-chain]");
     if (govChain) {
-      showGovChain(govChain.dataset.govChain || govWork.dir, "workbench");
+      showGovChain(govChain.dataset.govChain || govWork.dir, "audit");
       return;
     }
     const govJudgments = event.target.closest("[data-gov-judgments]");
     if (govJudgments) {
-      showGovJudgments("workbench");
+      showGovJudgments("audit");
       return;
     }
     // 治理命令提示条:填充命令词(等操作员补参数后按 ↵),不直接执行
+    const govEvents=event.target.closest("[data-gov-load-events]");
+    if(govEvents){loadGovJobEvents(govEvents.dataset.govLoadEvents);return;}
     const govFill = event.target.closest("[data-gov-fill]");
     if (govFill) {
       const ta = document.getElementById("composer-ta");
       if (ta) {
         ta.value = govFill.dataset.govFill;
-        autosize(ta);
+        closeGovPicker();autosize(ta);paintGovInput();
         ta.focus();
       }
       return;
     }
     // Fixer 写路径：补丁先隔离验证，批准后才应用并复扫。
+    const historyButton = event.target.closest("[data-fix-history]");
+    if (historyButton) { listRepairs(historyButton); return; }
+    const repair = event.target.closest("[data-fix-read], [data-fix-refresh]");
+    if (repair) {
+      const box = repair.closest(".gov-fix-box");
+      if (!box._creating) pollGovFix(box, repair.dataset.fixRead || repair.dataset.fixRefresh, !!repair.dataset.fixRead);
+      return;
+    }
     const fixDelegate = event.target.closest("[data-gov-fix-delegate]");
     if (fixDelegate) { startGovFixDelegate(fixDelegate); return; }
     const fixSubmit = event.target.closest("[data-gov-fix-submit]");
@@ -5579,7 +6913,7 @@ function bindGlobalActions() {
       const dir = govRedig.dataset.govRedig;
       const meta = govFindings.get(dir);
       if (!meta || !meta.target) { toast("审计目标缺失，无法重新挖洞"); return; }
-      startGovAudit(meta.target, { surface: "workbench" });
+      startGovAudit(meta.target, { surface: "audit" });
       return;
     }
     // G2 治理台发现卡:处置下拉 change 事件在 document 级委托(见下方
@@ -5626,6 +6960,12 @@ function bindGlobalActions() {
     if (event.target.closest("[data-chat-cancel]")) { cancelChatEdit(); return; }
     const chatRegen = event.target.closest("[data-chat-regen]");
     if (chatRegen) { regenerateChat(chatRegen.dataset.chatRegen); return; }
+    const govCopy = event.target.closest("[data-gov-copy]");
+    if (govCopy) {
+      const message = govChatMessage(govCopy.dataset.govCopy);
+      if (message) copyText(chatVisibleText(message.text)).then(ok => toast(ok ? "已复制回答" : "复制失败"));
+      return;
+    }
     const chatCopy = event.target.closest("[data-chat-copy]");
     if (chatCopy) { copyChatMessage(chatCopy.dataset.chatCopy); return; }
     const chatDelegate = event.target.closest("[data-chat-delegate]");
@@ -5684,6 +7024,7 @@ function bindGlobalActions() {
     if (event.target.closest("#gov-new-dialog")) { newGovDialog(); return; }
     if (event.target.closest("#send")) {
       if (chat.active && chat.streaming) { stopChat(); return; }
+      if (govComposerActive() && govChat.streaming) { stopGovChat(); return; }
       composerSubmit();
       return;
     }
@@ -5843,7 +7184,7 @@ function bindNavigation() {
             saveProjectContext();
             renderProjectComposer();
             const input = document.getElementById("composer-ta");
-            if (input) input.placeholder = "从项目开始，或直接描述任务…";
+            if (input) input.placeholder = "描述你想完成的任务…";
           }
           cancelProjectForm();
           await loadProjects();
@@ -5872,7 +7213,7 @@ function bindNavigation() {
           saveProjectContext();
           renderProjectComposer();
           const input = document.getElementById("composer-ta");
-          if (input) input.placeholder = "从项目开始，或直接描述任务…";
+          if (input) input.placeholder = "描述你想完成的任务…";
         }
       }
     });
@@ -5996,82 +7337,90 @@ function bindEvidence() {
   });
 }
 
-function guardHtmlPreview(html) {
-  const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; script-src \'none\'; connect-src \'none\'; form-action \'none\';">';
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, head => head + csp);
-  return `<!doctype html><html><head>${csp}</head><body>${html}</body></html>`;
-}
-
-/* HTML 动画产物：在沙箱 iframe 里预览。sandbox 去掉 scripts/origin，
-   再注入 CSP 阻断外链与网络；CSS/SVG 动画不受影响。 */
-async function openHtmlPreview(runId, path) {
-  if (!runId || !path) return;
-  const overlay = document.createElement("div");
-  overlay.className = "html-preview-overlay";
-  overlay.innerHTML = `<div class="html-preview-card" role="dialog" aria-modal="true" aria-label="动画预览">
-    <div class="html-preview-head"><b>${esc(path)}</b><span>sandbox · 无脚本 · 无外链</span><button type="button" class="html-preview-close" data-html-preview-close>关闭</button></div>
-    <div class="html-preview-body" style="padding:24px;color:var(--text-3)">正在读取工作区文件…</div>
-  </div>`;
-  document.body.appendChild(overlay);
-  const close = () => {
-    overlay.remove();
-    document.removeEventListener("keydown", onKey);
-  };
-  const onKey = event => { if (event.key === "Escape") close(); };
-  document.addEventListener("keydown", onKey);
-  overlay.addEventListener("click", event => {
-    if (event.target === overlay || event.target.closest("[data-html-preview-close]")) close();
-  });
-  try {
-    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/workspace/${encodeURIComponent(path)}`, { cache: "no-store" });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    const frame = document.createElement("iframe");
-    frame.className = "html-preview-frame";
-    frame.setAttribute("sandbox", "");
-    frame.setAttribute("title", path);
-    frame.srcdoc = guardHtmlPreview(String(data.content || ""));
-    overlay.querySelector(".html-preview-body").replaceWith(frame);
-  } catch (error) {
-    overlay.querySelector(".html-preview-body").textContent = `读取失败：${error.message}`;
-  }
-}
+const artifactWorkspace = createArtifactWorkspace();
+function openHtmlPreview(runId, path) { return artifactWorkspace.openRun(runId, path); }
 
 async function handleProjectControls(event) {
+  if (artifactWorkspace.handleClick(event)) return;
+  const codeCopy = event.target.closest("[data-chat-code-copy]");
+  if (codeCopy) {
+    const code = codeCopy.closest(".chat-code-wrap, .aw-code-block")?.querySelector("pre code");
+    const ok = await copyText(code ? code.textContent : "");
+    toast(ok ? "代码已复制" : "复制失败");
+    return;
+  }
+  const code = event.target.closest("[data-open-artifact-code]");
+  if (code) {
+    const block = code.parentElement.querySelector("pre > code");
+    if (block) artifactWorkspace.openText(block.textContent, block.dataset.lang || "txt");
+    return;
+  }
   const htmlButton = event.target.closest("[data-project-html]");
   if (htmlButton) {
     const runId = htmlButton.dataset.runId || projectRunId(shownTrace());
     openHtmlPreview(runId, htmlButton.dataset.projectHtml || "");
     return;
   }
-  const applyButton = event.target.closest("[data-project-apply]");
-  if (applyButton) {
-    // 两击确认:应用会修改原目录,第一次点击只进入待确认态。
-    if (applyButton.dataset.armed !== "1") {
-      applyButton.dataset.armed = "1";
-      applyButton.textContent = "再点一次确认应用";
+  const deliverButton = event.target.closest("[data-project-deliver]");
+  if (deliverButton) {
+    // 两击确认：应用、撤销、推送、开 PR 都会改动原目录或触达外部，第一次
+    // 点击只进入待确认态；文案由状态条按动作给出。
+    if (deliverButton.dataset.armed !== "1") {
+      deliverButton.dataset.armed = "1";
+      const restore = deliverButton.textContent;
+      deliverButton.textContent = deliverButton.dataset.confirm || "再点一次确认";
       setTimeout(() => {
-        if (applyButton.dataset.armed === "1") {
-          applyButton.dataset.armed = "0";
-          applyButton.textContent = "应用到原项目";
+        if (deliverButton.dataset.armed === "1") {
+          deliverButton.dataset.armed = "0";
+          deliverButton.textContent = restore;
         }
       }, 4000);
       return;
     }
-    applyButton.dataset.armed = "0";
-    applyButton.textContent = "应用到原项目";
-    const owner = applyButton.closest("[data-project-result], [data-project-work]");
+    deliverButton.dataset.armed = "0";
+    const owner = deliverButton.closest("[data-project-result], [data-project-work]");
     const taskId = owner?.dataset.projectResult || owner?.dataset.projectWork || "";
     const runId = taskId.startsWith("task-") ? taskId.slice(5) : projectRunId(shownTrace());
     if (!runId) { toast("找不到运行 id"); return; }
+    const action = deliverButton.dataset.projectDeliver;
+    const route = {
+      apply: "apply-patch", "apply-branch": "apply-patch",
+      revert: "revert-patch", push: "publish", pr: "publish",
+    }[action];
+    const body = {
+      apply: { mode: "working-tree" },
+      "apply-branch": { mode: "branch", branch: `fixaccept/${runId.slice(-8)}` },
+      revert: {},
+      push: { target: "push", confirm: true },
+      pr: { target: "pr", confirm: true },
+    }[action] || {};
+    if (!route) { toast("未知的交付动作"); return; }
     (async () => {
       try {
-        const r = await fetch(`/api/runs/${encodeURIComponent(runId)}/apply-patch`, { method: "POST" });
+        const r = await fetch(`/api/runs/${encodeURIComponent(runId)}/${route}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-        toast(`补丁已应用到原项目（${data.files?.length || 0} 个文件）· 建议重新挖洞验证`);
+        const done = {
+          apply: "补丁已应用到原项目",
+          "apply-branch": `已创建分支 ${data.branch || ""} 并提交`,
+          revert: "已撤销",
+          push: `已推送分支 ${data.branch || ""}`,
+          pr: data.pr_created ? `Pull Request：${data.pr_url || "已创建"}` : (data.compare_url ? "已生成 compare 链接" : "已推送，未开 PR"),
+        }[action] || "已完成";
+        toast(done);
+        // 状态条从服务端回执重建：重新拉取 project（含 delivery）并重绘。
+        const trace = shownTrace();
+        if (trace) {
+          trace.project = { ...(trace.project || {}), loading: true };
+          await loadProjectDelivery(trace);
+          refreshProjectViews(trace);
+        }
       } catch (error) {
-        toast("应用失败：" + error.message);
+        toast(`${action === "apply" || action === "apply-branch" ? "应用" : action === "revert" ? "撤销" : "发布"}失败：` + error.message);
       }
     })();
     return;
@@ -6472,6 +7821,8 @@ function bindShell() {
     document.getElementById("theme-icon-moon").hidden = dark;
     document.getElementById("theme-icon-sun").hidden = !dark;
     themeToggle.title = dark ? "切换日间模式" : "切换夜间模式";
+    themeToggle.setAttribute("aria-label", themeToggle.title);
+    themeToggle.setAttribute("aria-pressed", String(dark));
   };
   themeIconSync();
   themeToggle.addEventListener("click", () => {
@@ -6533,7 +7884,7 @@ function bindShell() {
       setChromeState({ sidebar: !shell.classList.contains("side-collapsed") });
       return;
     }
-    if (mod && e.key === ".") { e.preventDefault(); if (chat.active && chat.streaming) { stopChat(); return; } if (s && s.running) stopRun(); return; }
+    if (mod && e.key === ".") { e.preventDefault(); if (chat.active && chat.streaming) { stopChat(); return; } if (govComposerActive() && govChat.streaming) { stopGovChat(); return; } if (s && s.running) stopRun(); return; }
     if (mod && s && s.pending && !s.deciding && (e.key === "Enter" || e.key === "Backspace" || e.key === "Delete")) {
       const palette = document.getElementById("palette");
       if (palette && !palette.hidden) return;
@@ -6602,7 +7953,7 @@ function bindShell() {
       }
       const modelMenus = ["chat-model-menu", "work-model-menu"]
         .map(id => document.getElementById(id)).filter(menu => menu && !menu.hidden);
-      if (modelMenus.length) { modelMenus.forEach(menu => { menu.hidden = true; }); return; }
+      if (modelMenus.length) { modelMenus.forEach(menu => { menu.hidden = true; }); document.getElementById("model-btn")?.focus({ preventScroll: true }); return; }
       if (workspaceMention.open) { closeWorkspaceMention(); return; }
       const addMenu = document.getElementById("composer-add-menu");
       if (addMenu && !addMenu.hidden) { closeAddMenu(); return; }
@@ -6616,6 +7967,10 @@ function bindShell() {
   });
 
   setInterval(() => {
+    for (const timer of document.querySelectorAll(".fc-clock[data-live-since]")) {
+      const label = `已用 ${Math.max(0, Math.floor((Date.now() - Number(timer.dataset.liveSince)) / 1000))} 秒`;
+      if (timer.textContent !== label) timer.textContent = label;
+    }
     const el = document.querySelector("[data-countdown]");
     const s = activeSession();
     if (!el || !s || !s.pendingDeadline) return;
@@ -6748,19 +8103,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 });
 
 /* #/audit 深链的统一入口:chat 完成卡片的链接、地址栏直达、前进后退都走这里。
-   不在审计面 → 进审计面(renderAudit 内部按 hash 预选包);已在审计面 →
-   只切换选中的包。选包的 replaceState 不触发本监听(无 hashchange 事件)。 */
+   合并后只有一个审计台 view；选包仍走 govWork/loadGovAuditBundle。 */
 window.addEventListener("hashchange", () => {
   const target = auditHashTarget(location.hash);
   if (target === null) return;
   if (store.mode !== "audit") { renderMode("audit"); return; }
   if (!target) return;
-  const current = document.querySelector("#at-bundles .at-bitem.at-sel")
-    ?.getAttribute("data-dir") || "";
-  if (target === current) return;
-  const item = document.querySelector(
-    `#at-bundles .at-bitem[data-dir="${CSS.escape(target)}"]`);
-  if (item) item.click();
-  else healAuditDeepLink();
+  if (govWork.dir === target) return;
+  openGovRecord(target);
 });
 

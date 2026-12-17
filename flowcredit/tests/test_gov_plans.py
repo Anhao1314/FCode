@@ -176,7 +176,7 @@ class PlanLifecycleTests(unittest.TestCase):
             self.assertTrue(step["result"]["checks"])
         # M2：默认检查集按角色注入
         self.assertEqual(final["steps"][0]["checks"],
-                         ["bundle.exists", "chain.intact"])
+                         ["bundle.exists", "chain.intact", "coverage.complete", "evidence.oracle"])
         self.assertEqual(final["steps"][2]["checks"], ["triage.recorded"])
         for step in final["steps"]:
             self.assertEqual(step["status"], "succeeded")
@@ -330,7 +330,7 @@ class CheckGateTests(unittest.TestCase):
         self.assertFalse(step["result"]["verified"])
         self.assertIn("声明检查未通过", final["error"])
 
-    def test_unreachable_bundle_fails_bundle_exists(self) -> None:
+    def test_unreachable_bundle_fails_existence_and_evidence_checks(self) -> None:
         class NoBundleAudit:
             def bundle(self, audit_id):
                 return ({"error": "not found"}, 404)
@@ -344,7 +344,38 @@ class CheckGateTests(unittest.TestCase):
         self.assertEqual(final["status"], "failed")
         names = [c["name"] for c in final["steps"][0]["result"]["checks"]
                  if not c["ok"]]
-        self.assertEqual(names, ["bundle.exists"])
+        self.assertEqual(names, ["bundle.exists", "coverage.complete", "evidence.oracle"])
+
+    def test_coverage_and_oracle_checks_are_semantic(self) -> None:
+        from gov_checks import run_gov_checks
+
+        class Audit:
+            def __init__(self, status="executed", replay="finding", control="as_expected"):
+                self.status = status
+                self.replay = replay
+                self.control = control
+
+            def bundle(self, audit_id):
+                return {
+                    "audit_id": audit_id,
+                    "findings": [{"finding_id": "F-1", "poc_refs": ["POC-1"]}],
+                    "coverage": {"rules": [{"rule_id": "R-1", "status": self.status}]},
+                }
+
+            def evidence(self, audit_id, ref):
+                return {"replay": {"outcome": self.replay},
+                        "negative_control": {"result": self.control},
+                        "capability_manifest": {"host_verdict": "within_declaration"}}
+
+        good = run_gov_checks(["coverage.complete", "evidence.oracle"],
+                              {"result": {"audit_id": "a"}, "audit": Audit()})
+        self.assertTrue(all(item["ok"] for item in good), good)
+        partial = run_gov_checks(["coverage.complete"],
+                                 {"result": {"audit_id": "a"}, "audit": Audit(status="partial")})
+        self.assertFalse(partial[0]["ok"])
+        no_oracle = run_gov_checks(["evidence.oracle"],
+                                   {"result": {"audit_id": "a"}, "audit": Audit(replay="not_reproduced")})
+        self.assertFalse(no_oracle[0]["ok"])
 
     def test_checks_are_chain_safe_json(self) -> None:
         plan = self.service.propose("审计", target="/tmp/target")
@@ -368,6 +399,47 @@ class PlanChainTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.service.shutdown()
         self.tmp.cleanup()
+
+    def test_only_one_approval_wins(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        pid = self.service.propose("审计", target="/tmp/target")["id"]
+        def decide(_):
+            try:
+                self.service.approve(pid)
+                return True
+            except ValueError:
+                return False
+        with patch.object(self.service, "_start_pump") as start, ThreadPoolExecutor(6) as pool:
+            self.assertEqual(sum(pool.map(decide, range(12))), 1)
+            start.assert_called_once_with(pid)
+        self.assertEqual(len(self.service.plan_events(pid)), 2)
+
+    def test_event_failure_rolls_back_decision_and_completion(self):
+        from unittest.mock import patch
+        service = self.service
+        pid = service.propose("审计", target="/tmp/target")["id"]
+        with patch.object(service, "_record_event", side_effect=RuntimeError("disk")):
+            with self.assertRaises(RuntimeError):
+                service.reject(pid)
+            self.assertEqual(service.get(pid)["status"], "proposed")
+            with service._db as db:
+                db.execute("UPDATE gov_plans SET status='executing' WHERE id=?", (pid,))
+                db.execute("UPDATE gov_plan_steps SET status='succeeded' WHERE plan_id=?", (pid,))
+            with self.assertRaises(RuntimeError):
+                service._finalize(pid)
+            self.assertEqual(service.get(pid)["status"], "executing")
+        service._finalize(pid)
+        service._finalize(pid)
+        self.assertEqual([e["type"] for e in service.plan_events(pid)], ["plan.proposed", "plan.finalized"])
+
+    def test_altered_step_cannot_be_approved(self):
+        pid = self.service.propose("审计", target="/tmp/target")["id"]
+        with self.service._db as db:
+            db.execute("UPDATE gov_plan_steps SET target='changed' WHERE plan_id=?", (pid,))
+        with self.assertRaises(ValueError):
+            self.service.approve(pid)
+        self.assertEqual(self.service.get(pid)["status"], "proposed")
 
     def test_full_lifecycle_produces_a_verifiable_chain(self) -> None:
         plan = self.service.propose("审计", target="/tmp/target")

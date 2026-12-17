@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import time
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,28 @@ _SNAPSHOT_LINE = re.compile(
 def agent_browser_bin() -> str:
     override = os.environ.get("FCODE_AGENT_BROWSER_BIN", "").strip()
     return override or "agent-browser"
+
+
+def _close_cli_session(bin_path: str, session: str, env: dict[str, str]) -> None:
+    """Best-effort ``agent-browser close`` for a per-session daemon.
+
+    The CLI keeps a daemon and a headless Chrome tree alive for up to an hour
+    after the last command. ``build_general_tools`` has no teardown hook, so a
+    runner that is merely dropped leaks them. ``weakref.finalize`` closes the
+    session on GC and at interpreter exit without keeping the runner alive;
+    calling it twice is a no-op. A missing daemon is expected and ignored.
+    """
+    try:
+        subprocess.run(
+            [bin_path, "--session", session, "close"],
+            text=True,
+            capture_output=True,
+            timeout=10,
+            env=env,
+            shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def parse_snapshot(text: str, *, max_elements: int = 200) -> list[dict[str, Any]]:
@@ -84,6 +107,11 @@ class AgentBrowserRunner(BrowserRunner):
         self._bin = bin or agent_browser_bin()
         digest = hashlib.sha256(str(Path(workspace_root).resolve()).encode("utf-8")).hexdigest()[:12]
         self._session = f"fcode-{digest}"
+        # No teardown hook exists in build_general_tools, so guarantee the
+        # daemon is released when the runner is collected or the process exits.
+        self._close_finalizer = weakref.finalize(
+            self, _close_cli_session, self._bin, self._session, self._env()
+        )
 
     # ------------------------------------------------------------------ cli
 
@@ -112,10 +140,11 @@ class AgentBrowserRunner(BrowserRunner):
     # ------------------------------------------------------------- contract
 
     def close(self) -> None:
-        try:
-            self._cli(["close"], timeout=10)
-        except (AgentError, OSError, subprocess.TimeoutExpired):
-            pass  # daemon already gone is fine; close is best-effort
+        """Release this session's daemon and browser (idempotent).
+
+        Still runs via the finalizer if the caller never calls ``close``.
+        """
+        self._close_finalizer()
 
     def _console_errors(self) -> list[str]:
         try:

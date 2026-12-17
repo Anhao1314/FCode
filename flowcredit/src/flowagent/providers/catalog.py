@@ -106,6 +106,10 @@ _SETTINGS_ENV_FIELDS: dict[str, dict[str, str]] = {
         "output_price_microusd_per_mtok": "DEEPSEEK_OUTPUT_PRICE_MICROUSD_PER_MTOK",
         "price_as_of": "DEEPSEEK_PRICE_AS_OF",
         "price_source": "DEEPSEEK_PRICE_SOURCE",
+        # DeepSeek 走专属 loader（deepseek_config.py），默认输出上限 64。
+        # 设置页写的 max_completion_tokens 以前在这里被静默丢弃；补上映射，
+        # 让操作员在设置页改的值真正生效（Kimi 一直有这一项）。
+        "max_completion_tokens": "DEEPSEEK_MAX_TOKENS",
     },
 }
 

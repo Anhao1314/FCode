@@ -33,7 +33,7 @@ def post_intake(handler):
     if mgr.runtime is None:
         return handler._json({"error": f"live mode unavailable: {mgr.runtime_error}"}, 503)
     body = handler._read_body()
-    message = str(body.get("message") or "")[:2000]
+    message = str(body.get("message") or "")
     spec = body.get("spec") if isinstance(body.get("spec"), dict) else {}
     choice = body.get("choice") if isinstance(body.get("choice"), dict) else None
     history = body.get("history") if isinstance(body.get("history"), list) else []
@@ -109,14 +109,74 @@ def post_chat_send(handler):
     model = _model_or_error(handler, chat, body)
     if model is _INVALID_MODEL:
         return None
+    effort = body.get("effort")
+    if effort is not None and effort not in ("low", "medium", "high"):
+        return handler._json({"error": "effort must be low/medium/high"}, 400)
     approval = body.get("approval")
     if approval is not None and approval not in ("off", "consequential", "all"):
         return handler._json({"error": "approval must be off/consequential/all"}, 400)
     events = chat.send(
         thread_id=thread_id, text=text, attachments=body.get("attachments"), model=model,
-        approval=approval,
+        approval=approval, effort=effort,
     )
     return handler._stream_chat(events)
+
+
+def apply_chat_budget(handler, chat, thread_id: str):
+    """对话扩额的唯一实现：主 Chat 与治理 Chat 共用同一段规则。
+
+    ``chat`` 由调用方给出（``manager.chat`` 或 ``handler.gov_chat``）；身份从
+    服务端取，请求体不能自称操作员。与 Work 的控制面同一条规则：
+    ``plan_adjustment`` 限制单次追加不超过 base 的一半、累计不超过 2x base；
+    ``requestId`` 让重复点击幂等，同一个 id 换一组数字则拒绝。模型侧没有
+    对应的工具——扩额只能由操作员发起。
+    """
+    from flowagent.core.contracts import AgentError
+
+    body = handler._read_body() or {}
+    requested = {}
+    for field, dimension in (
+        ("maxCalls", "calls"),
+        ("maxReads", "reads"),
+        ("maxCostMicrousd", "cost_microusd"),
+        ("maxTokens", "tokens"),
+    ):
+        if body.get(field) is not None:
+            requested[dimension] = body[field]
+    principal = (handler._operator_principal()
+                 if hasattr(handler, "_operator_principal")
+                 else {"operator": "console-operator", "auth": "unknown"})
+    try:
+        record = chat.adjust_budget(
+            thread_id,
+            reason=body.get("reason"),
+            request_id=body.get("requestId"),
+            total=requested or None,
+            operator=principal["operator"],
+            auth=principal["auth"],
+        )
+    except AgentError as error:
+        if error.code == "CHAT_THREAD_NOT_FOUND":
+            status = 404
+        elif error.code in ("CHAT_BUDGET_CONFLICT", "CHAT_BUDGET_CAP_REACHED",
+                            "CHAT_BUDGET_BELOW_USAGE"):
+            status = 409
+        else:
+            status = 400
+        return handler._json({"error": error.message, "code": error.code}, status)
+    return handler._json({"ok": True, **record})
+
+
+def post_chat_budget(handler, thread_id: str):
+    """主 Chat 的扩额入口（实现见 :func:`apply_chat_budget`）。
+
+    请求体：``{reason, requestId?, maxCalls?, maxReads?, maxCostMicrousd?,
+    maxTokens?}``。
+    """
+    chat = _chat(handler)
+    if chat is None:
+        return None
+    return apply_chat_budget(handler, chat, thread_id)
 
 
 def post_chat_tool_decision(handler, thread_id: str):
@@ -135,6 +195,49 @@ def post_chat_tool_decision(handler, thread_id: str):
         return handler._json({"error": "approval not found"}, 404)
     return handler._json({"ok": True, "decision": decision})
 
+
+
+def apply_tool_recovery(handler, chat, thread_id: str):
+    """对账的唯一实现：主 Chat 与治理 Chat 共用同一段身份与证据规则。
+
+    ``chat`` 由调用方给出（``manager.chat`` 或 ``gov_chat``）；身份从服务端
+    取，证据按同一套规则校验，冲突按同一状态码拒绝。
+    """
+    body = handler._read_body()
+    call_id = str(body.get("callId") or "").strip()
+    if not call_id:
+        return handler._json({"error": "callId is required"}, 400)
+    side_effect = str(body.get("sideEffect") or "")
+    # The operator is whoever the server authenticated; a body field cannot
+    # name it. (A request that sends "operator" is ignored on purpose.)
+    principal = (handler._operator_principal()
+                 if hasattr(handler, "_operator_principal")
+                 else {"operator": "console-operator", "auth": "unknown"})
+    from flowagent.core.contracts import AgentError
+
+    try:
+        record = chat.reconcile_tool_call(
+            thread_id, call_id, side_effect=side_effect,
+            evidence=body.get("evidence"), operator=principal["operator"],
+            auth=principal["auth"],
+        )
+    except AgentError as error:
+        if error.code == "CHAT_CALL_NOT_FOUND":
+            status = 404
+        elif error.code == "CHAT_RECONCILIATION_CONFLICT":
+            status = 409
+        else:
+            status = 400
+        return handler._json({"error": error.message, "code": error.code}, status)
+    return handler._json({"ok": True, "record": record})
+
+
+def post_chat_tool_recovery(handler, thread_id: str):
+    """主 Chat 的对账入口（实现见 :func:`apply_tool_recovery`）。"""
+    chat = _chat(handler)
+    if chat is None:
+        return None
+    return apply_tool_recovery(handler, chat, thread_id)
 
 
 def post_chat_confirm(handler, thread_id: str):
@@ -162,6 +265,7 @@ def post_chat_confirm(handler, thread_id: str):
         return handler._json(
             {"error": "proposal already started", "runId": (message["run"] or {}).get("id")}, 409,
         )
+    original_action_goal = str(action.get("goal") or "").strip()
     try:
         action = mgr.merge_chat_action(
             action,
@@ -176,29 +280,38 @@ def post_chat_confirm(handler, thread_id: str):
         scenario = mgr.runtime.get_scenario(template)
     except Exception:
         return handler._json({"error": f"unknown template {template!r}"}, 400)
+    objective = str(action["goal"]).strip()
     spec = {
         "version": "fcode.intake/v1",
         "task": template,
         "mode": str(action.get("mode") or "script"),
         "source": "chat-action",
-        "origin_thread": {
-            "threadId": thread_id,
-            "threadTitle": thread.get("title", ""),
-            "messages": [
-                {"role": item["role"], "text": str(item["text"])[:600]}
-                for item in thread["messages"]
-                if item.get("role") in ("user", "assistant")
-                and item.get("text") and item.get("status") != "error"
-            ][-24:],
-        },
     }
     if action.get("sources"):
         spec["sources"] = list(action["sources"])
+    try:
+        spec = mgr.resolve_task_spec(objective, template, spec)
+    except ValueError as exc:
+        return handler._json({"error": str(exc)}, 400)
     approval = str(body.get("approval") or "consequential")
     if approval not in ("off", "consequential", "all"):
         return handler._json({"error": "approval must be off, consequential or all"}, 400)
     try:
+        from flowagent.core.task_context import freeze_origin
+
         mgr.validate_delegation_spec(spec, scenario)
+        spec["origin_thread"] = freeze_origin(thread, message_id, "assistant")
+        # Re-derive the task contract now that the frozen conversation is in
+        # the spec: the last real user turn becomes the authoritative source
+        # for goalContract even if the model's execution goal narrowed it.
+        if objective != original_action_goal:
+            # The operator explicitly rewrote the goal in the confirmation
+            # card; that edit is the new instruction and overrides the older
+            # chat turn for the requested-deliverable contract. Persist it on
+            # the spec so later resolve passes (create/validate) derive the
+            # same contract instead of falling back to the old chat turn.
+            spec["userGoal"] = objective[:2000]
+        spec = mgr.resolve_task_spec(objective, template, spec)
     except ValueError as exc:
         return handler._json({"error": str(exc)}, 400)
     model_field = body.get("model")
@@ -210,10 +323,10 @@ def post_chat_confirm(handler, thread_id: str):
         )
     except ValueError as exc:
         return handler._json({"error": str(exc)}, 400)
-    objective = str(action["goal"]).strip()[:600]
     run = mgr.create(objective, template, approval, spec, model_key=model_key, effort=effort)
     try:
-        chat.link_run(thread_id, message_id, run.id, goal=objective, mode=str(action["mode"]))
+        chat.link_run(thread_id, message_id, run.id, goal=objective,
+                      mode=str(spec.get("mode") or action["mode"]))
     except Exception as error:  # noqa: BLE001 — the run exists; report the anchor failure
         return handler._json(
             {"error": f"run {run.id} started but the thread anchor failed: {error}"}, 500,
@@ -233,12 +346,16 @@ def post_chat_edit(handler, thread_id: str):
     model = _model_or_error(handler, chat, body)
     if model is _INVALID_MODEL:
         return None
+    effort = body.get("effort")
+    if effort is not None and effort not in ("low", "medium", "high"):
+        return handler._json({"error": "effort must be low/medium/high"}, 400)
     events = chat.edit(
         thread_id=thread_id,
         message_id=message_id,
         text=text,
         attachments=body.get("attachments"),
         model=model,
+        effort=effort,
     )
     return handler._stream_chat(events)
 
@@ -254,7 +371,10 @@ def post_chat_regenerate(handler, thread_id: str):
     model = _model_or_error(handler, chat, body)
     if model is _INVALID_MODEL:
         return None
-    events = chat.regenerate(thread_id=thread_id, message_id=message_id, model=model)
+    effort = body.get("effort")
+    if effort is not None and effort not in ("low", "medium", "high"):
+        return handler._json({"error": "effort must be low/medium/high"}, 400)
+    events = chat.regenerate(thread_id=thread_id, message_id=message_id, model=model, effort=effort)
     return handler._stream_chat(events)
 
 
@@ -316,7 +436,7 @@ def post_intake_route(handler):
     import os
 
     body = handler._read_body()
-    message = str(body.get("message") or "")[:2000]
+    message = str(body.get("message") or "")
     if not message.strip():
         return handler._json({"error": "message is required"}, 400)
     context = body.get("context")

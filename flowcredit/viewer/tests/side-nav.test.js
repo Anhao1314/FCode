@@ -84,12 +84,12 @@ test("Projects 段：标题可折叠 + ＋动作，项目展开后嵌运行", ()
   assert.match(filled, /data-proj-edit="prj-1"/);
 });
 
-test("任务/对话列表交给调用方决定行渲染，空态文案是 Kimi 的原话", () => {
+test("任务/对话列表交给调用方决定行渲染，空态文案保持简洁中性", () => {
   assert.match(runRowsHtml([], {}), /任务会出现在这里/);
   const rows = runRowsHtml([1, 2], { rowHtml: n => `<div data-run="${n}"></div>` });
   assert.equal((rows.match(/data-run=/g) || []).length, 2);
 
-  assert.match(chatRowsHtml([], {}), /还没有对话/);
+  assert.match(chatRowsHtml([], {}), /对话会出现在这里/);
   const chats = chatRowsHtml([{ id: "t1", title: "周三高铁票" }], { activeId: "t1", total: 5, pinnedOf: () => false });
   assert.match(chats, /data-chat-id="t1"/);
   assert.match(chats, /data-chat-pin="t1"/);
@@ -188,7 +188,7 @@ test("治理历史:同一目标只一行，指向最近一次并汇总高危/运
 
 test("治理历史:空列表给引导,不发假行", () => {
   const html = govHistorySectionHtml([]);
-  assert.match(html, /还没有治理记录/);
+  assert.match(html, /治理记录会出现在这里/);
   assert.doesNotMatch(html, /data-gov-hist=/);
 });
 

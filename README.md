@@ -55,10 +55,10 @@ cat "$out/summary.md"
 在 `flowcredit/` 启动服务。若端口已占用，请换用空闲端口。
 
 ```bash
-python3 viewer/server.py --repo . --port 8765
+python3 scripts/start_fcode.py
 ```
 
-打开 [工作台](http://127.0.0.1:8765/) 或 [审计台](http://127.0.0.1:8765/#/audit)。部分界面仍显示项目旧名 FixAccept。体验结束后按 Ctrl+C 停止服务。
+打开 [工作台](http://127.0.0.1:8683/) 或 [审计台](http://127.0.0.1:8683/#/audit)。0.3.12 支持分段回看工具调用和模型提供的思考文字，可在对话中审批写入、查看文件回执。体验结束后按 Ctrl+C 停止服务。
 
 也可以直接在命令行审计仓库自带的示例。
 

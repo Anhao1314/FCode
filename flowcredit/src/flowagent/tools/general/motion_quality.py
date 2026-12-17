@@ -19,6 +19,7 @@ __all__ = [
     "LEG_ENDPOINT_TOLERANCE_PX",
     "LEG_LENGTH_MIN_PX",
     "analyze_motion",
+    "detect_motion_implementation",
     "merge_quality",
     "probe_quality",
 ]
@@ -67,6 +68,14 @@ _GEOMETRY_CHECKS = (
     "hip_anchor",
     "leg_length",
     "leg_endpoint",
+)
+
+#: Canvas/rAF animation has no DOM hooks to measure; its contract is rendered
+#: frame evidence (the page draws a non-blank canvas and the pixels change).
+_CANVAS_CHECKS = ("frame_capture", "canvas_rendered", "frame_motion")
+_CANVAS_IMPLEMENTATION = re.compile(
+    r"<canvas\b|getContext\s*\(\s*['\"]2d",
+    re.IGNORECASE,
 )
 
 #: A wheel/part may touch the scene edge by this many pixels; beyond that it is
@@ -137,6 +146,28 @@ def _animation(rule: str) -> tuple[str, int]:
         elif raw.endswith("s") and raw[:-1].replace(".", "", 1).isdigit():
             duration_ms = int(round(float(raw[:-1]) * 1000))
     return name, duration_ms
+
+
+def _rule_for_keyframes(css: str, *needles: str) -> str:
+    """Find a rule applying a keyframes name that contains one of the needles.
+
+    A valid SVG wheel is often ``<g class="wheel"><g class="wr">…</g></g>``
+    with the animation declared on the inner group, not on ``.wheel`` itself.
+    The semantic hook is still present, so the analyzer follows the keyframes
+    name instead of insisting the animation sit on the exact hook selector.
+    ``@keyframes`` declarations are skipped.
+    """
+    wanted = tuple(needle.lower() for needle in needles if needle)
+    if not wanted:
+        return ""
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css, re.DOTALL):
+        selector = match.group(1).strip()
+        if not selector or selector.startswith("@") or "keyframes" in selector.lower():
+            continue
+        name, duration = _animation(match.group(2))
+        if duration and name and any(needle in name.lower() for needle in wanted):
+            return match.group(2)
+    return ""
 
 
 def _angle_degrees(raw: str, unit: str) -> float:
@@ -240,11 +271,60 @@ def _has_class(html: str, name: str) -> bool:
     return bool(re.search(pattern, html, re.IGNORECASE))
 
 
+def detect_motion_implementation(html: str) -> str:
+    """Classify the animation mechanism from the artifact text.
+
+    ``canvas`` means static CSS keyframe rules are not the right contract; the
+    rendered-frame probe is the applicable measurement. Everything else keeps
+    the historical declarative CSS/SVG contract.
+    """
+    return "canvas" if _CANVAS_IMPLEMENTATION.search(str(html or "")) else "declarative"
+
+
+def _canvas_static_result() -> dict[str, Any]:
+    """Static analysis is not applicable to a Canvas/rAF artifact.
+
+    Never report a false CSS failure here: without a rendered probe the honest
+    verdict is unverified, and with one ``probe_quality`` supplies the pass/fail.
+    """
+    return {
+        "status": "unverified",
+        "score": 0,
+        "issues": ["canvas/rAF animation: rendered frame verification is required"],
+        "required_fixes": [],
+        "wheel_radius_px": 0,
+        "wheel_rotation_deg": 0,
+        "background_translate_px": 0,
+        "motion_measurement": "static_not_applicable",
+        "wheel_speed_px_s": 0,
+        "background_speed_px_s": 0,
+        "slip_bp": 0,
+        "crank_period_ms": 0,
+        "leg_period_ms": 0,
+        "phase_mismatch_bp": 0,
+        "foot_pedal_hooks": False,
+        "implementation": "canvas",
+        "coverage": {
+            "required": list(_CANVAS_CHECKS),
+            "covered": [],
+            "uncovered": list(_CANVAS_CHECKS),
+            "complete": False,
+        },
+    }
+
+
 def analyze_motion(html: str) -> dict[str, Any]:
     """Return a bounded, JSON-safe quality verdict for one HTML animation."""
+    if detect_motion_implementation(html) == "canvas":
+        return _canvas_static_result()
     css = _css(html)
     wheel_rule = _rule(css, ".wheel")
     wheel_name, wheel_ms = _animation(wheel_rule)
+    if not wheel_ms:
+        fallback = _rule_for_keyframes(css, "wheel")
+        fallback_name, fallback_ms = _animation(fallback)
+        if fallback_ms:
+            wheel_rule, wheel_name, wheel_ms = fallback, fallback_name, fallback_ms
     wheel_body = _keyframes(css, wheel_name) if wheel_name else ""
     radius = _wheel_radius(html)
     wheel_rotation_deg = _total_abs_delta(_keyframe_steps(wheel_body, _rotation_degrees))
@@ -255,6 +335,11 @@ def analyze_motion(html: str) -> dict[str, Any]:
 
     bg_rule = _rule(css, ".scenery") or _rule(css, ".background")
     bg_name, bg_ms = _animation(bg_rule)
+    if not bg_ms:
+        fallback = _rule_for_keyframes(css, "scroll", "scenery", "background")
+        fallback_name, fallback_ms = _animation(fallback)
+        if fallback_ms:
+            bg_rule, bg_name, bg_ms = fallback, fallback_name, fallback_ms
     bg_body = _keyframes(css, bg_name) if bg_name else ""
     bg_px = _total_abs_delta(_keyframe_steps(bg_body, _translate_x_px))
     bg_speed = int(round(bg_px * 1000 / bg_ms)) if bg_px and bg_ms else 0
@@ -343,6 +428,167 @@ def analyze_motion(html: str) -> dict[str, Any]:
         "leg_period_ms": leg_ms,
         "phase_mismatch_bp": phase_bp,
         "foot_pedal_hooks": foot_pedal,
+        "implementation": "declarative",
+    }
+
+
+def _canvas_probe_quality(probe: dict[str, Any]) -> dict[str, Any]:
+    geometry = [item for item in (probe.get("geometry") or []) if isinstance(item, dict)]
+    frames = [item for item in (probe.get("frames") or []) if isinstance(item, dict)]
+    canvas_infos = [
+        item.get("canvas") for item in geometry if isinstance(item.get("canvas"), dict)
+    ]
+    canvas_samples = [
+        sample
+        for info in canvas_infos
+        for sample in (info.get("samples") or [])
+        if isinstance(sample, dict)
+    ]
+    signatures = [str(item.get("canvas_signature") or "") for item in geometry]
+    canvas_count = max(
+        [int(probe.get("canvas_count") or 0)]
+        + [int(info.get("count") or 0) for info in canvas_infos]
+    )
+    sizes_ok = bool(canvas_samples) and all(
+        int(sample.get("width") or 0) > 0 and int(sample.get("height") or 0) > 0
+        for sample in canvas_samples
+    )
+    nonblank = canvas_count > 0 and any(
+        bool(sample.get("nonblank")) for sample in canvas_samples
+    )
+    measured_motion = len(signatures) >= 2 and all(signatures)
+    distinct_frames = len({signature for signature in signatures if signature})
+    animated = distinct_frames >= 2
+    page_errors = [str(error) for error in (probe.get("page_errors") or []) if str(error).strip()]
+
+    covered: list[str] = []
+    if frames:
+        covered.append("frame_capture")
+    if canvas_count > 0 and canvas_samples:
+        covered.append("canvas_rendered")
+    if measured_motion:
+        covered.append("frame_motion")
+    uncovered = [name for name in _CANVAS_CHECKS if name not in covered]
+
+    issues: list[str] = []
+    fixes: list[dict[str, Any]] = []
+    blocking = False
+    if canvas_count <= 0:
+        issues.append("canvas: no rendered <canvas> element was measured")
+        fixes.append({"code": "CANVAS_MISSING", "selector": "canvas", "expected": ">=1",
+                      "actual": "0", "message": "render the animation onto a visible <canvas>"})
+        blocking = True
+    elif not sizes_ok:
+        issues.append("canvas: rendered element has zero width or height")
+        fixes.append({"code": "CANVAS_EMPTY", "selector": "canvas", "expected": ">0px",
+                      "actual": "0px", "message": "give the canvas a visible rendered size"})
+        blocking = True
+    elif not nonblank:
+        issues.append("canvas: rendered canvas is blank in every sampled frame")
+        fixes.append({"code": "CANVAS_BLANK", "selector": "canvas",
+                      "expected": "non-blank drawing", "actual": "single color",
+                      "message": "draw the scene onto the canvas before the animation loop"})
+        blocking = True
+    if canvas_count > 0 and measured_motion and not animated:
+        issues.append("animation: rendered canvas frames are identical; no visible motion was measured")
+        fixes.append({"code": "ANIMATION_STATIC", "selector": "canvas",
+                      "expected": "changing frames across samples", "actual": "identical frames",
+                      "message": "animate the canvas between sampled frames"})
+        blocking = True
+    if page_errors:
+        issues.append(f"page error: {page_errors[0][:200]}")
+        fixes.append({"code": "PAGE_ERROR", "selector": "", "expected": "no page errors",
+                      "actual": page_errors[0][:200],
+                      "message": "fix the script error so the animation runs cleanly"})
+        blocking = True
+
+    if blocking:
+        status, score = "fail", 0
+    elif uncovered:
+        status = "unverified"
+        score = int(round(100 * len(covered) / max(len(_CANVAS_CHECKS), 1)))
+    else:
+        status, score = "pass", 100
+    return {
+        "status": status,
+        "score": score,
+        "issues": issues,
+        "required_fixes": fixes,
+        "coverage": {
+            "required": list(_CANVAS_CHECKS),
+            "covered": covered,
+            "uncovered": uncovered,
+            "complete": not uncovered,
+        },
+        "frame_count": len(frames),
+        "hip_count": 0,
+        "legs_checked": 0,
+        "max_leg_start_to_hip_px": 0,
+        "min_leg_length_px": 0,
+        "max_leg_end_to_foot_px": 0,
+        "max_foot_pedal_px": 0,
+        "unpaired_feet": 0,
+        "leg_wheel_overlap_px2": 0,
+        "leg_leg_overlap_px2": 0,
+        "composition_ok": True,
+        "composition_measured": True,
+        "wheel_count": 0,
+        "offscreen_parts": [],
+        "geometry_status": "rendered_frames",
+        "frames": _frame_records(frames),
+        "foot_pedal_details": [],
+        "contact": str(probe.get("contact") or ""),
+        "implementation": "canvas",
+        "motion_measurement": "rendered_frames",
+        "canvas_count": canvas_count,
+        "canvas_nonblank": nonblank,
+        "canvas_frames": distinct_frames,
+        "page_errors": page_errors,
+    }
+
+
+def _unverified_rendered(
+    issues: list[str], *, frames: list[dict[str, Any]] | None = None, contact: str = "",
+) -> dict[str, Any]:
+    return {
+        "status": "unverified",
+        "score": 0,
+        "issues": issues,
+        "required_fixes": [
+            {"code": "COVERAGE_MISSING", "selector": "", "expected": name,
+             "actual": "not measured", "message": f"measure or provide {name}"}
+            for name in _CANVAS_CHECKS
+        ],
+        "coverage": {
+            "required": list(_CANVAS_CHECKS),
+            "covered": [],
+            "uncovered": list(_CANVAS_CHECKS),
+            "complete": False,
+        },
+        "frame_count": len(frames or []),
+        "hip_count": 0,
+        "legs_checked": 0,
+        "max_leg_start_to_hip_px": 0,
+        "min_leg_length_px": 0,
+        "max_leg_end_to_foot_px": 0,
+        "max_foot_pedal_px": 0,
+        "unpaired_feet": 0,
+        "leg_wheel_overlap_px2": 0,
+        "leg_leg_overlap_px2": 0,
+        "composition_ok": False,
+        "composition_measured": False,
+        "wheel_count": 0,
+        "offscreen_parts": [],
+        "geometry_status": "unverified",
+        "frames": _frame_records(frames or []),
+        "foot_pedal_details": [],
+        "contact": contact,
+        "implementation": "canvas",
+        "motion_measurement": "unavailable",
+        "canvas_count": 0,
+        "canvas_nonblank": False,
+        "canvas_frames": 0,
+        "page_errors": [],
     }
 
 
@@ -354,6 +600,12 @@ def probe_quality(probe: dict[str, Any] | None) -> dict[str, Any]:
     invariant has already failed. Every number is integer pixels so the result
     can enter the hash chain.
     """
+    if (
+        isinstance(probe, dict)
+        and probe.get("ok")
+        and str(probe.get("implementation") or "") == "canvas"
+    ):
+        return _canvas_probe_quality(probe)
     required = list(_GEOMETRY_CHECKS)
     if not isinstance(probe, dict) or not probe.get("ok"):
         detail = str((probe or {}).get("error") or "frame probe unavailable")
@@ -753,6 +1005,51 @@ def merge_quality(base: dict[str, Any], probe: dict[str, Any] | None) -> dict[st
     The terminal run status is deliberately not part of this function: a
     finished artifact can be functionally correct and semantically unverified.
     """
+    canvas = base.get("implementation") == "canvas" or (
+        isinstance(probe, dict) and probe.get("implementation") == "canvas"
+    )
+    if canvas:
+        if (
+            isinstance(probe, dict)
+            and probe.get("ok")
+            and probe.get("implementation") == "canvas"
+        ):
+            geometry = _canvas_probe_quality(probe)
+        else:
+            detail = (
+                str(probe.get("error") or "frame probe unavailable")
+                if isinstance(probe, dict) else "frame probe unavailable"
+            )
+            frames = probe.get("frames") if isinstance(probe, dict) else None
+            contact = str(probe.get("contact") or "") if isinstance(probe, dict) else ""
+            geometry = _unverified_rendered(
+                [
+                    f"geometry unavailable: {detail[:300]}",
+                    "canvas/rAF animation: rendered frame verification is required",
+                ],
+                frames=frames if isinstance(frames, list) else None,
+                contact=contact,
+            )
+        merged = dict(base)
+        merged["status"] = geometry["status"]
+        merged["score"] = geometry["score"]
+        merged["issues"] = list(geometry["issues"])
+        merged["required_fixes"] = list(geometry["required_fixes"])
+        merged["coverage"] = geometry["coverage"]
+        for key in (
+            "frame_count", "hip_count", "legs_checked",
+            "max_leg_start_to_hip_px", "min_leg_length_px", "max_leg_end_to_foot_px",
+            "max_foot_pedal_px", "unpaired_feet", "leg_wheel_overlap_px2",
+            "leg_leg_overlap_px2", "geometry_status", "frames",
+            "foot_pedal_details", "contact",
+            "composition_ok", "composition_measured", "wheel_count", "offscreen_parts",
+            "implementation", "motion_measurement", "canvas_count",
+            "canvas_nonblank", "canvas_frames", "page_errors",
+        ):
+            if key in geometry:
+                merged[key] = geometry[key]
+        return merged
+
     geometry = probe_quality(probe)
     required = ["text_invariants", *geometry["coverage"]["required"]]
     covered = ["text_invariants", *geometry["coverage"]["covered"]]
@@ -806,6 +1103,7 @@ def merge_quality(base: dict[str, Any], probe: dict[str, Any] | None) -> dict[st
         "composition_ok", "composition_measured", "wheel_count", "offscreen_parts",
     ):
         merged[key] = geometry[key]
+    merged.setdefault("implementation", base.get("implementation") or "declarative")
     return merged
 
 

@@ -263,12 +263,12 @@ class GovPlanService:
                 " ADD COLUMN checks TEXT NOT NULL DEFAULT ''"
             )
         self._db.commit()
-        self._plan_heads: dict[str, str] = {}
 
     def _record_event(self, plan_id: str, type: str,
                       payload: Mapping[str, Any]) -> dict:
         """M3：计划生命周期事件——哈希链式追加，审批/派发/结果皆入链。"""
-        import uuid as _uuid
+        if not self._db.in_transaction:
+            raise RuntimeError("plan event requires a transaction")
 
         with self._lock:
             row = self._db.execute(
@@ -294,8 +294,6 @@ class GovPlanService:
                  json.dumps(dict(payload or {}), ensure_ascii=False),
                  prev, sha, _now()),
             )
-            self._db.commit()
-            self._plan_heads[plan_id] = sha
         return event
 
     def plan_events(self, plan_id: str) -> list[dict]:
@@ -374,7 +372,7 @@ class GovPlanService:
                         "objective": clean_objective, "target": clean_target}
         plan_id = f"plan-{uuid.uuid4().hex[:12]}"
         now = _now()
-        with self._lock:
+        with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO gov_plans"
                 " (id, objective, target, status, planner_model, planner_tokens,"
@@ -396,13 +394,12 @@ class GovPlanService:
                      step["agent_type"], step["objective"], step["target"],
                      step["deps"], step["checks"], step["done_when"], "pending"),
                 )
-            self._db.commit()
-        self._record_event(plan_id, "plan.proposed", {
-            "objective": clean_objective,
-            "target": clean_target,
-            "steps": steps,
-            "planner_model": planner_model or planner_meta.get("model", ""),
-        })
+            self._record_event(plan_id, "plan.proposed", {
+                "objective": clean_objective,
+                "target": clean_target,
+                "steps": steps,
+                "planner_model": planner_model or planner_meta.get("model", ""),
+            })
         return {"ok": True, **self.get(plan_id)}
 
     def _model_planner(self, objective: str, target: str) -> list[dict]:
@@ -494,45 +491,42 @@ class GovPlanService:
 
     # ------------------------------------------------------------- lifecycle
 
+    def _decide(self, plan_id: str, approve: bool) -> None:
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            plan = self.get(plan_id)
+            if plan is None:
+                raise ValueError("plan not found")
+            if plan["status"] != "proposed":
+                raise ValueError("plan is not waiting for approval")
+            events = plan["events"]
+            if not plan["chain_intact"] or len(events) != 1 or events[0]["type"] != "plan.proposed":
+                raise ValueError("invalid proposal history")
+            payload = {"approved_by": "operator"}
+            if approve:
+                proposal = events[0]["payload"]
+                steps = [dict(row) for row in self._db.execute(
+                    "SELECT seq, agent_type, objective, target, deps, checks, done_when "
+                    "FROM gov_plan_steps WHERE plan_id=? ORDER BY seq", (plan_id,))]
+                if (proposal.get("steps") != steps or not steps
+                        or any(step["status"] != "pending" for step in plan["steps"])
+                        or any(proposal.get(k) != plan[k] for k in ("objective", "target"))):
+                    raise ValueError("plan differs from proposal")
+                payload["proposal_sha256"] = events[0]["sha256"]
+                self._db.execute("UPDATE gov_plans SET status='approved', approved_at=?, "
+                                 "error=NULL WHERE id=?", (_now(), plan_id))
+            else:
+                self._db.execute("UPDATE gov_plans SET status='rejected', executed_at=? WHERE id=?",
+                                 (_now(), plan_id))
+            self._record_event(plan_id, "plan.approved" if approve else "plan.rejected", payload)
+
     def approve(self, plan_id: str) -> dict:
-        plan = self.get(plan_id)
-        if plan is None:
-            raise ValueError("plan not found")
-        if plan["status"] != "proposed":
-            raise ValueError("plan is not waiting for approval")
-        with self._lock:
-            self._db.execute(
-                "UPDATE gov_plans SET status='approved', approved_at=?, error=NULL"
-                " WHERE id=? AND status='proposed'",
-                (_now(), plan_id),
-            )
-            self._db.commit()
-        events = self.plan_events(plan_id)
-        proposed_sha = next(
-            (event["sha256"] for event in events
-             if event["type"] == "plan.proposed"),
-            "")
-        self._record_event(plan_id, "plan.approved", {
-            "approved_by": "operator",
-            "proposal_sha256": proposed_sha,
-        })
+        self._decide(plan_id, True)
         self._start_pump(plan_id)
         return self.get(plan_id) or {}
 
     def reject(self, plan_id: str) -> dict:
-        plan = self.get(plan_id)
-        if plan is None:
-            raise ValueError("plan not found")
-        if plan["status"] != "proposed":
-            raise ValueError("plan is not waiting for approval")
-        with self._lock:
-            self._db.execute(
-                "UPDATE gov_plans SET status='rejected', executed_at=?"
-                " WHERE id=? AND status='proposed'",
-                (_now(), plan_id),
-            )
-            self._db.commit()
-        self._record_event(plan_id, "plan.rejected", {"approved_by": "operator"})
+        self._decide(plan_id, False)
         return self.get(plan_id) or {}
 
     # ------------------------------------------------------------------ pump
@@ -620,8 +614,8 @@ class GovPlanService:
         return fallback
 
     def _run_step(self, plan_id: str, step: dict) -> None:
-        self._mark_step(plan_id, step["seq"], status="running",
-                        started_at=_now())
+        with self._lock, self._db:
+            self._mark_step(plan_id, step["seq"], status="running", started_at=_now())
         plan = self.get(plan_id) or {}
         target = self._step_target(plan_id, step, plan)
         try:
@@ -634,13 +628,14 @@ class GovPlanService:
                                      f"派发失败：{error}")
             return
         run_id = str(run.get("run_id") or "")
-        self._mark_step(plan_id, step["seq"], run_id=run_id)
-        self._record_event(plan_id, "step.dispatched", {
-            "seq": int(step["seq"]),
-            "agent_type": step["agent_type"],
-            "target": target,
-            "run_id": run_id,
-        })
+        with self._lock, self._db:
+            self._mark_step(plan_id, step["seq"], run_id=run_id)
+            self._record_event(plan_id, "step.dispatched", {
+                "seq": int(step["seq"]),
+                "agent_type": step["agent_type"],
+                "target": target,
+                "run_id": run_id,
+            })
         status = "unknown"
         deadline = time.monotonic() + 3600
         while not self._stop.is_set():
@@ -680,17 +675,18 @@ class GovPlanService:
         verified = bool(step_checks) and all(item["ok"] for item in check_results)
         result["verified"] = verified
         if verified:
-            self._mark_step(
-                plan_id, step["seq"], status="succeeded",
-                result_json=json.dumps(result, ensure_ascii=False),
-                finished_at=_now(),
-            )
-            self._record_event(plan_id, "step.result", {
-                "seq": int(step["seq"]), "status": "succeeded",
-                "verified": True, "checks": check_results,
-                "audit_id": result.get("audit_id"),
-                "findings": result.get("findings"),
-            })
+            with self._lock, self._db:
+                self._mark_step(
+                    plan_id, step["seq"], status="succeeded",
+                    result_json=json.dumps(result, ensure_ascii=False),
+                    finished_at=_now(),
+                )
+                self._record_event(plan_id, "step.result", {
+                    "seq": int(step["seq"]), "status": "succeeded",
+                    "verified": True, "checks": check_results,
+                    "audit_id": result.get("audit_id"),
+                    "findings": result.get("findings"),
+                })
             return
         failed_checks = [item for item in check_results if not item["ok"]]
         detail = "; ".join(
@@ -701,7 +697,7 @@ class GovPlanService:
 
     def _fail_step_and_plan(self, plan_id: str, seq: int, error: str,
                             *, result: dict | None = None) -> None:
-        with self._lock:
+        with self._lock, self._db:
             self._db.execute(
                 "UPDATE gov_plan_steps SET status='failed', result_json=?, finished_at=?"
                 " WHERE plan_id=? AND seq=?",
@@ -718,14 +714,13 @@ class GovPlanService:
                 " WHERE id=?",
                 (_clip(error, 400), _now(), plan_id),
             )
-            self._db.commit()
-        self._record_event(plan_id, "step.result", {
-            "seq": int(seq), "status": "failed",
-            "result": result or {"error": error},
-        })
+            self._record_event(plan_id, "step.result", {
+                "seq": int(seq), "status": "failed",
+                "result": result or {"error": error},
+            })
 
     def _finalize(self, plan_id: str) -> None:
-        with self._lock:
+        with self._lock, self._db:
             rows = self._db.execute(
                 "SELECT status FROM gov_plan_steps WHERE plan_id=?",
                 (plan_id,),
@@ -735,23 +730,22 @@ class GovPlanService:
             final_status = ""
             if finished and statuses and all(status == "succeeded" for status in statuses):
                 final_status = "completed"
-                self._db.execute(
+                update = self._db.execute(
                     "UPDATE gov_plans SET status='completed', executed_at=?, error=NULL"
                     " WHERE id=? AND status='executing'",
                     (_now(), plan_id),
                 )
             elif finished:
                 final_status = "failed"
-                self._db.execute(
+                update = self._db.execute(
                     "UPDATE gov_plans SET status='failed', executed_at=?,"
                     " error=COALESCE(error,'plan finished with failed steps')"
                     " WHERE id=? AND status='executing'",
                     (_now(), plan_id),
                 )
-            self._db.commit()
-        if final_status:
-            self._record_event(plan_id, "plan.finalized",
-                               {"status": final_status})
+            if final_status and update.rowcount:
+                self._record_event(plan_id, "plan.finalized",
+                                   {"status": final_status})
 
     # ------------------------------------------------------------------ writes
 
@@ -777,4 +771,3 @@ class GovPlanService:
                 " WHERE plan_id=? AND seq=?",
                 values,
             )
-            self._db.commit()

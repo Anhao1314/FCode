@@ -72,12 +72,6 @@ html.desktop-app .side-list { padding: 0 2px; }
 /* design.css 直接在 <svg> 上写 color: var(--text-3)，压过 span 上的规则
    （图标 stroke=currentColor，谁定 svg 的 color 谁赢）。规则原本只修工作侧
    （pane-work 已随适配重建删除），现在作用于统一侧栏的功能导航。 */
-#side-nav-items .nav-item svg,
-#side-nav-items .nav-item .d-icon,
-#side-nav-items .nav-item.active svg,
-#side-nav-items .nav-item.active .d-icon { color: var(--text-1); }
-#side-nav-items .nav-item:hover svg,
-#side-nav-items .nav-item:hover .d-icon { color: var(--text-1); }
 
 /* ---------- 段落折叠（原 kimi.css，body[data-hide~] 状态载体与 JS 契约不变） ----------
    grid 行 1fr→0fr + 透明度补间（Kimi 的 .sidebar-reveal 手法），不是 display:none。
@@ -92,10 +86,8 @@ html.desktop-app .side-block-inner {
 html.desktop-app .side-block-inner > * { min-height: 0; overflow: hidden; }
 body[data-hide~="govhist"] .side-block-inner:has([data-gov-hist-nav]),
 html.desktop-app body[data-hide~="govhist"] .side-block-inner:has([data-gov-hist-nav]),
-body[data-hide~="tasks"] .side-block-inner:has(#run-nav),
 html.desktop-app body[data-hide~="govhist"] .side-block-inner:has([data-gov-hist-nav]),
 html.desktop-app body[data-hide~="govhist"] .side-block-inner:has([data-gov-hist-nav]),
-body[data-hide~="tasks"] .side-block-inner:has(#run-nav),
 body[data-hide~="chats"] .side-block-inner:has(#chat-nav),
 html.desktop-app body[data-hide~="chats"] .side-block-inner:has(#chat-nav),
 body[data-hide~="projects"] .side-block-inner:has([data-proj-nav]),
@@ -104,6 +96,28 @@ body[data-hide~="pinned"] .side-block-inner:has([data-pin-nav]),
 html.desktop-app body[data-hide~="pinned"] .side-block-inner:has([data-pin-nav]) {
   grid-template-rows: 0fr; opacity: 0;
 }
+
+/* ---------- 运行记录折叠 ----------
+   同一套 grid 1fr→0fr 手法，但行区是 .run-rows 而不是 .side-block-inner：
+   .side-block-inner 给子节点加了常驻 overflow:hidden，会把行内「更多」浮层
+   （.row-menu，position:absolute，挂在 .run-row 上）裁掉。这里只在折叠态
+   才加 overflow，展开态浮层照常可见。
+   折叠载体仍是 body[data-hide~="tasks"]（JS 契约不变）。 */
+.run-rows {
+  display: grid; grid-template-rows: 1fr;
+  transition: grid-template-rows .16s cubic-bezier(.2, 0, 0, 1), opacity .12s ease-out;
+}
+.run-rows > * { min-height: 0; }
+body[data-hide~="tasks"] .run-rows,
+html.desktop-app body[data-hide~="tasks"] .run-rows { grid-template-rows: 0fr; opacity: 0; }
+body[data-hide~="tasks"] .run-rows > *,
+html.desktop-app body[data-hide~="tasks"] .run-rows > * { overflow: hidden; }
+
+/* ---------- 运行记录分组：与聊天历史分开 ----------
+   分隔线以上是聊天历史（置顶对话 / 项目 / 对话），以下是运行记录。
+   治理区整组不出现（#chat-tasks 本身已被 thread.css 隐藏，这里连分隔线一起收掉）。 */
+.side-runs { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+body[data-zone="gov"] .side-runs { display: none; }
 
 /* ---------- 可拖拽调宽（原 kimi.css ②）----------
    4px 命中区贴住侧栏右缘；::after 是 1px 渐变竖条：hover / 拖拽时 opacity .5，
@@ -213,7 +227,7 @@ body.reduce-motion .side-block-inner > .nav > .session {
 .app.rail-open .rail {
   position: relative; inset: auto; flex: 0 0 var(--evidence-w);
   width: var(--evidence-w); height: auto; transform: none; opacity: 1;
-  visibility: visible; border-left: 1px solid var(--line); background: #f8f8f8;
+  visibility: visible; border-left: 1px solid var(--line); background: var(--panel);
   box-shadow: none; z-index: 40;
   transition: transform 150ms var(--ease), opacity 150ms var(--ease), visibility 0s linear 0s;
 }
@@ -241,7 +255,7 @@ body.reduce-motion .side-block-inner > .nav > .session {
 .topbar, html.desktop-app .topbar {
   height: 54px; padding: 0 20px; gap: 12px;
   border-bottom: 1px solid var(--line);
-  background: rgba(251, 251, 251, .92);
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
   backdrop-filter: blur(16px);
 }
 
@@ -321,7 +335,7 @@ html.desktop-app .side-new .nav-shortcut {
   background: var(--k-fill-1); color: var(--k-label-3);
   font: 500 12px/20px var(--font-ui); letter-spacing: .2px;
 }
-html.desktop-app .side-new:hover .nav-shortcut { background: rgba(0, 0, 0, .06); }
+html.desktop-app .side-new:hover .nav-shortcut { background: var(--surface-selected); }
 html.desktop-app .side-section { display: flex; align-items: center; gap: 6px; }
 html.desktop-app .section-title-button {
   flex: 1; min-width: 0; height: 18px; padding: 0; border: 0; background: none;
@@ -368,7 +382,7 @@ html.desktop-app .quickstart-task {
   text-align: left; cursor: pointer; border-radius: 8px;
 }
 html.desktop-app .quickstart-checkbox {
-  flex: 0 0 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line-strong, rgba(0, 0, 0, .18));
+  flex: 0 0 14px; height: 14px; border-radius: 4px; border: 1px solid var(--line-strong);
   display: grid; place-items: center; font-size: 10px; line-height: 1; color: var(--text-1);
 }
 html.desktop-app .quickstart-task-title { font: 400 12px/18px var(--font-ui); color: var(--text-1); }
@@ -393,10 +407,10 @@ html.desktop-app .side-nav .nav-item.active { background: var(--k-fill-2); borde
    与 design.css「统一侧栏 · 终稿层」配套（P0 切片 4a）。追加在文件末尾，
    保持 thread.css 时代的文件级层叠（同特异性时后者胜）。 */
 
-html.desktop-app .sidebar { padding: 9px 8px 8px; background: #fbfaf9; }
+html.desktop-app .sidebar { padding: 9px 8px 8px; background: var(--panel); }
 html.desktop-app .side-head { height: 36px; margin: 0 -8px -3px; padding: 0 0 0 8px; gap: 6px; }
-html.desktop-app .side-new { height: 41px; margin: 6px 0 8px; border: .5px solid rgba(0,0,0,.13); border-radius: 12px; background: #fff; color: var(--text-1); box-shadow: none; }
-html.desktop-app .side-new:hover { background: #f5f5f5; border-color: rgba(0,0,0,.20); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+html.desktop-app .side-new { height: 41px; margin: 6px 0 8px; border: .5px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--text-1); box-shadow: none; }
+html.desktop-app .side-new:hover { background: var(--surface-hover); border-color: var(--line-strong); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
 html.desktop-app .side-new .nav-shortcut { background: var(--k-fill-1); color: var(--k-label-3); }
 html.desktop-app .side-nav .nav-item { height: 36px; border-radius: 12px; font-size: 14px; }
 html.desktop-app .side-section { margin-top: 12px; }

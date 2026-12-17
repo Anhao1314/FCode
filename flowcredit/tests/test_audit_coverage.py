@@ -60,6 +60,27 @@ class EngineCoverageTests(unittest.TestCase):
         self.assertEqual(records["RULE-AGI02-001"]["files_seen"], 0)
         self.assertFalse(records["RULE-AGI02-001"]["files_scanned"])
 
+    def test_unreadable_file_makes_rule_partial_not_executed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            path = root / "a.py"
+            path.write_text("SECRET = 'x'\n", encoding="utf-8")
+            path.chmod(0)
+            (root / "b.py").write_text("OTHER = 1\n", encoding="utf-8")
+            rule = engine.Rule(
+                id="RULE-TEST-1", status="active", category="TEST",
+                severity="low", title="test", root_cause_group="test",
+                trigger={"type": "static", "file_glob": "**/*.py",
+                         "any_of": ["SECRET"]},
+                poc={},
+            )
+            coverage = []
+            engine.static_scan(root, {"version": 1, "rules": {rule.id: rule}},
+                               coverage=coverage)
+            self.assertEqual(coverage[0]["status"], "partial")
+            self.assertEqual(coverage[0]["read_errors"], 1)
+            self.assertIn("unreadable", coverage[0]["reason"])
+
     def test_rea_web_rule_without_web_scan_is_not_applicable(self) -> None:
         ruleset = engine.load_ruleset(ROOT / "audit-rules")
         coverage: list[dict] = []
@@ -83,6 +104,7 @@ class EngineCoverageTests(unittest.TestCase):
 class RegressionCoverageTests(unittest.TestCase):
     def _prior(self, *, rule_id: str | None = "RULE-WEB06-001") -> dict:
         finding = {
+            "finding_id": "F-WEB06-1",
             "category": "WEB-06",
             "root_cause_group": "missing-security-headers",
             "fingerprint": "a" * 16,
@@ -99,13 +121,20 @@ class RegressionCoverageTests(unittest.TestCase):
         self.assertEqual(result["fixed"], [])
         self.assertEqual(len(result["unverified"]), 1)
 
-    def test_executed_rule_can_still_be_fixed(self) -> None:
+    def test_executed_rule_is_not_detected_not_fixed(self) -> None:
         result = regression(
             [self._prior()], [],
             coverage={"rules": [{"rule_id": "RULE-WEB06-001", "status": "executed"}]},
         )
-        self.assertEqual(len(result["fixed"]), 1)
+        self.assertEqual(result["fixed"], [])
+        self.assertEqual(len(result["not_detected"]), 1)
         self.assertEqual(result["unverified"], [])
+        verified = regression(
+            [self._prior()], [],
+            coverage={"rules": [{"rule_id": "RULE-WEB06-001", "status": "executed"}]},
+            verified_finding_ids={self._prior()["finding_id"]},
+        )
+        self.assertEqual(len(verified["fixed"]), 1)
 
     def test_legacy_finding_falls_back_to_category_and_group(self) -> None:
         result = regression(
@@ -120,10 +149,11 @@ class RegressionCoverageTests(unittest.TestCase):
         self.assertEqual(result["fixed"], [])
         self.assertEqual(len(result["unverified"]), 1)
 
-    def test_no_coverage_keeps_legacy_pure_function_behavior(self) -> None:
+    def test_no_coverage_is_not_detected_without_behavior_evidence(self) -> None:
         result = regression([self._prior()], [])
-        self.assertEqual(len(result["fixed"]), 1)
+        self.assertEqual(result["fixed"], [])
         self.assertEqual(result["unverified"], [])
+        self.assertEqual(len(result["not_detected"]), 1)
 
 
 class BundleCoverageTests(unittest.TestCase):

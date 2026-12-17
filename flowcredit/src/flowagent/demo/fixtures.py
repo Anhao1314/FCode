@@ -210,7 +210,7 @@ SCENARIOS: dict[str, Scenario] = {
         ),
         grant={
             "grant_id": "subagent-host-grant",
-            "revision": 1,
+            "revision": 2,
             "allowed_tools": [
                 "ls_workspace",
                 "repo_map",
@@ -224,13 +224,14 @@ SCENARIOS: dict[str, Scenario] = {
                 "report_blocked",
             ],
             "allowed_effects": ["read", "write"],
-            "max_calls": 8,
-            "max_reads": 24,
-            "max_cost_microusd": 100_000,
-            "max_tokens": 60_000,
+            # 2026-12：旧预算（8 次调用 / 6 轮）连一次像样的调查都做不完。
+            "max_calls": 16,
+            "max_reads": 48,
+            "max_cost_microusd": 150_000,
+            "max_tokens": 100_000,
         },
-        limits=BudgetLimits(8, 24, 100_000, 60_000),
-        max_rounds=6,
+        limits=BudgetLimits(16, 48, 150_000, 100_000),
+        max_rounds=12,
         module="general-work",
         internal=True,
     ),
@@ -241,7 +242,8 @@ SCENARIOS: dict[str, Scenario] = {
         story=(
             "运行时派生的内部角色。启动时把父工作区拷贝进自己的沙箱，"
             "读写互不影响；改完回传摘要，父用 apply_child_changes 显式应用"
-            "（write effect → 审批，逐文件冲突检测）。"
+            "（write effect → 审批，逐文件冲突检测）。跑命令与父代理同一套策略，"
+            "所以子代理可以自己跑测试再交付改动。"
         ),
         allowed_tools=(
             "ls_workspace",
@@ -254,11 +256,15 @@ SCENARIOS: dict[str, Scenario] = {
             "git_status",
             "write_file",
             "edit_file",
+            # 写子代理能跑命令：改完先自己跑测试，再交给父代理合回。
+            "run_command",
+            "terminal",
+            "job_control",
             "report_blocked",
         ),
         grant={
             "grant_id": "subagent-writer-host-grant",
-            "revision": 1,
+            "revision": 2,
             "allowed_tools": [
                 "ls_workspace",
                 "repo_map",
@@ -270,16 +276,20 @@ SCENARIOS: dict[str, Scenario] = {
                 "git_status",
                 "write_file",
                 "edit_file",
+                "run_command",
+                "terminal",
+                "job_control",
                 "report_blocked",
             ],
             "allowed_effects": ["read", "write"],
-            "max_calls": 12,
-            "max_reads": 40,
-            "max_cost_microusd": 200_000,
-            "max_tokens": 100_000,
+            # 2026-12：旧上限只够写完文件就走，连一次测试都跑不到。
+            "max_calls": 48,
+            "max_reads": 96,
+            "max_cost_microusd": 400_000,
+            "max_tokens": 200_000,
         },
-        limits=BudgetLimits(12, 40, 200_000, 100_000),
-        max_rounds=8,
+        limits=BudgetLimits(48, 96, 400_000, 200_000),
+        max_rounds=24,
         module="general-work",
         internal=True,
     ),
@@ -308,6 +318,8 @@ SCENARIOS: dict[str, Scenario] = {
             "edit_file",
             "run_command",
             "terminal",
+            # 能启动后台任务就要能查看和停止它——与 terminal 成对授予。
+            "job_control",
             "fetch_url",
             # 并行扇出:写 effect,进审批集——放大必须有意识。
             "spawn_subagents",
@@ -343,6 +355,7 @@ SCENARIOS: dict[str, Scenario] = {
                 "edit_file",
                 "run_command",
                 "terminal",
+                "job_control",
                 "fetch_url",
                 "spawn_subagents",
                 "request_budget_extension",
@@ -363,7 +376,15 @@ SCENARIOS: dict[str, Scenario] = {
         },
         limits=BudgetLimits(12, 30, 500_000, 120_000),
         max_rounds=12,
-        approval_tools=("write_file", "edit_file", "run_command"),
+        # browser_inspect 打开的是另一个本地服务并把内容交给模型：它是网络
+        # 读取，不是"读本工作区"。审批按 origin 记，与 fetch_url 同一条规则。
+        approval_tools=(
+            "write_file", "edit_file", "run_command", "browser_inspect",
+            # A spawn commits child budgets and starts children under their own
+            # approval policy; the multiplier must be shown to the operator
+            # before any child exists.
+            "spawn_subagents",
+        ),
         module="general-work",
     ),
 }

@@ -15,6 +15,7 @@
  */
 
 import { esc, num } from "../core/format.js";
+import { chatEffortLabel } from "./chat-config.js";
 import { parseVerificationCommand } from "./project-work.js";
 
 export function createComposerPanel(deps) {
@@ -127,10 +128,11 @@ export function createComposerPanel(deps) {
     }
     const chatEntry = chatModels.find(m => m.key === chatModelChoice.key)
       || chatModels.find(m => m.key === "mock");
+    const effort = chatEntry?.available && chatEntry.supportsEffort ? chatEffortLabel(chatModelChoice.effort) : "";
     labelEl.textContent = !chatEntry || chatEntry.key === "mock"
       ? "offline-mock"
-      : chatEntry.model;
-    btn.title = "选择对话模型；在设置页填写 API 配置";
+      : [chatEntry.model || chatEntry.label, effort].filter(Boolean).join(" · ");
+    btn.title = "选择对话模型与思考强度；在设置页填写 API 配置";
   }
 
   /* 空闲工作态：徽章显示委托模型与思考强度（work-model-menu 的选择结果）。 */
@@ -346,7 +348,7 @@ export function createComposerPanel(deps) {
           </button>
         </div>
       </div>`;
-    panel.innerHTML = head + modes + groups.map(g => {
+    const html = head + modes + groups.map(g => {
       const open = d.attach.openGroup === g.key;
       return `<section class="attach-group${open ? " open" : ""}">
         <button class="attach-sum" data-attach-sum="${g.key}" aria-expanded="${open}">
@@ -357,6 +359,26 @@ export function createComposerPanel(deps) {
         ${open ? `<div class="attach-body">${g.body}</div>` : ""}
       </section>`;
     }).join("");
+    // A late catalog refresh must not detach a live URL editor (including
+    // during IME composition or between pointerdown and click).
+    const current = panel.querySelector(".attach-source-add");
+    if (current && general && d.attach.openGroup === "sources"
+        && panel.sourceRows === sourceRows && panel.sourceTemplate === tplKey) {
+      const template = document.createElement("template");
+      template.innerHTML = html;
+      const group = current.closest(".attach-group.open");
+      const incoming = template.content.querySelector(".attach-group.open");
+      if (group?.parentElement === panel && incoming?.querySelector(".attach-source-add")) {
+        while (group.previousSibling) group.previousSibling.remove();
+        while (group.nextSibling) group.nextSibling.remove();
+        while (incoming.previousSibling) group.before(template.content.firstChild);
+        while (incoming.nextSibling) group.after(template.content.lastChild);
+        return;
+      }
+    }
+    panel.sourceRows = sourceRows;
+    panel.sourceTemplate = tplKey;
+    panel.innerHTML = html;
   }
 
   async function refreshAttachData() {
@@ -472,11 +494,7 @@ export function createComposerPanel(deps) {
     return spec;
   }
 
-  /* 浮窗默认向上展开（Kimi 的锚点规则）；但舞台态 composer 贴近页面下沿时，
-     向上会顶出画布顶部——最上面几行就点不到了。量一次：放不下就向下展开。
-     水平锚点按 #model-btn 实测右缘写内联 right：CSS 的 54px 是常规 composer
-     的常量，桌面变体 bar padding 更紧（51px），且窄屏媒体查询会改写 right。
-     默认量工作菜单；对话菜单打开时由 app.js 传节点进来。 */
+  /* 模型浮层跟随徽章，优先向上展开。短视口使用空间较多的一侧并滚动。 */
   function placeModelMenu(menu = document.getElementById("work-model-menu")) {
     if (!menu) return;
     const btn = document.getElementById("model-btn");
@@ -485,27 +503,27 @@ export function createComposerPanel(deps) {
     if (!chip.width) return;
     const margin = 12;
     const gap = 8;
-    // Kimi 的大卡片形态：以模型芯片右缘为锚，向上覆盖一部分对话区。
-    // 用 fixed 脱离 .main 的滚动裁剪；菜单自身限高并在内部滚动。
+    const preferred = menu.id === "chat-model-menu" ? 300 : 260;
+    const width = Math.max(0, Math.min(preferred, window.innerWidth - margin * 2));
+    const left = Math.max(margin, Math.min(chip.right - width, window.innerWidth - margin - width));
+    const topAnchor = Math.min(window.innerHeight - margin, Math.max(margin, chip.top));
+    const bottomAnchor = Math.min(window.innerHeight - margin, Math.max(margin, chip.bottom));
+    const above = Math.max(0, topAnchor - gap - margin);
+    const below = Math.max(0, window.innerHeight - bottomAnchor - gap - margin);
+    // Fit the available space rather than imposing a minimum height that
+    // can extend beyond a short viewport. Keep the existing body portal.
+    const upward = above >= Math.min(200, below) || above >= below;
     menu.style.position = "fixed";
-    menu.style.left = "auto";
-    menu.style.right = `${Math.max(margin, window.innerWidth - chip.right)}px`;
-    menu.style.width = `min(420px, calc(100vw - ${margin * 2}px))`;
+    menu.style.left = `${left}px`;
+    menu.style.right = "auto";
+    menu.style.width = `${width}px`;
     menu.style.zIndex = "200";
     menu.style.overflowY = "auto";
     menu.style.overscrollBehavior = "contain";
-    if (chip.top >= 200) {
-      menu.classList.remove("drop-down");
-      menu.style.top = "auto";
-      menu.style.bottom = `${Math.max(margin, window.innerHeight - chip.top + gap)}px`;
-      menu.style.maxHeight = `${Math.max(180, chip.top - margin - gap)}px`;
-    } else {
-      // 视口太矮，芯片贴近顶部：向下展开，仍限制在视口内。
-      menu.classList.add("drop-down");
-      menu.style.bottom = "auto";
-      menu.style.top = `${chip.bottom + gap}px`;
-      menu.style.maxHeight = `${Math.max(120, window.innerHeight - chip.bottom - gap - margin)}px`;
-    }
+    menu.classList.toggle("drop-down", !upward);
+    menu.style.maxHeight = `${upward ? above : below}px`;
+    menu.style.top = upward ? "auto" : `${bottomAnchor + gap}px`;
+    menu.style.bottom = upward ? `${window.innerHeight - topAnchor + gap}px` : "auto";
   }
 
   function renderModelMenu() {
@@ -513,26 +531,56 @@ export function createComposerPanel(deps) {
     if (!menu) return;
     const modelCatalog = d.getModelCatalog();
     const modelChoice = d.getModelChoice();
-    const items = modelCatalog.map(m => {
+    // 卡片只列「设置 > 模型与工具」里配好的模型：available 由服务端按
+    // chat-config.json + 环境变量算出，没配的端点不再占行（要配就点下面的
+    // 「管理模型配置…」）。唯一例外是记忆里选中的模型刚变成不可用——保留
+    // 一行写明原因，免得芯片和卡片对不上。
+    const rows = modelCatalog.filter(m => m.available || m.key === modelChoice.key);
+    const items = rows.map(m => {
       const current = m.available && m.key === modelChoice.key;
-      return `<button class="tpl-item model-item${current ? " active" : ""}${m.available ? "" : " disabled"}" data-model-pick="${esc(m.key)}"${m.available ? "" : " disabled"}>
-        <span class="t"><span>${esc(m.label)}</span><span class="m">${esc(m.model)}</span>${current ? '<span class="model-current-dot" aria-label="当前模型"></span>' : ""}</span>
-        <span class="d">${m.available ? (m.key === "mock" ? "离线确定性 mock · 演示与回归" : m.supportsEffort ? "云端模型 · 支持思考强度" : m.price ? "云端模型" : "本地推理") : esc(m.reason)}</span>
+      // 标题与芯片同源（芯片显示 entry.model，mock 固定 offline-mock），
+      // 描述行写设置里的显示名称——自定义端点的「显示名称」就来自那里。
+      const title = m.key === "mock" ? "offline-mock" : m.model;
+      const desc = !m.available ? esc(m.reason)
+        : m.key === "mock" ? "离线确定性 mock · 演示与回归"
+        : esc(m.label) + (m.supportsEffort ? " · 支持思考强度" : "");
+      return `<button class="tpl-item model-item model-option${current ? " active" : ""}${m.available ? "" : " disabled"}" data-model-pick="${esc(m.key)}" aria-pressed="${current}"${m.available ? "" : " disabled"}>
+        <span class="t model-option-main">
+          <span class="model-option-title-row"><span class="model-option-title">${esc(title)}</span>${current ? '<span class="model-option-tag">当前</span>' : ""}</span>
+          <span class="d model-option-desc">${desc}</span>
+        </span>
       </button>`;
     }).join("");
     // 思考强度块对"当前选中的模型"生效——菜单数据源是服务端枚举的
     // provider 清单，任何 supportsEffort 的条目（kimi 或主机声明的端点）
     // 选中时都能调档，不再写死单一 provider。
     const selected = modelCatalog.find(m => m.key === modelChoice.key);
+    // Thinking effort belongs only to the selected model. Showing another
+    // provider's effort control while DeepSeek/mock is selected is misleading:
+    // choosing it would silently switch the model.
     const effortHost = selected && selected.available && selected.supportsEffort
-      ? selected : modelCatalog.find(m => m.key === "kimi" && m.available && m.supportsEffort);
+      ? selected : null;
     const effortBlock = effortHost ? `<div class="model-effort">
-      <button class="me-head" type="button" data-effort-toggle aria-expanded="false"><span>思考强度${effortHost.key !== modelChoice.key ? ` · ${esc(effortHost.label)}` : ""}</span><span class="me-value">${esc(d.EFFORT_LABEL[modelChoice.effort] || "中")}</span><span class="me-chev" aria-hidden="true">›</span></button>
+      <button class="me-head thinking-trigger" type="button" data-effort-toggle aria-expanded="false"><span>思考强度${effortHost.key !== modelChoice.key ? ` · ${esc(effortHost.label)}` : ""}</span><span class="thinking-trigger-right"><span class="me-value">${esc(d.EFFORT_LABEL[modelChoice.effort] || "中")}</span><span class="me-chev" aria-hidden="true">›</span></span></button>
       <div class="me-opts">${d.EFFORT_LEVELS.map(level =>
-        `<button class="me-opt${modelChoice.key === effortHost.key && modelChoice.effort === level ? " active" : ""}" data-effort-pick="${level}">${d.EFFORT_LABEL[level]}</button>`
+        `<button class="me-opt thinking-option${modelChoice.key === effortHost.key && modelChoice.effort === level ? " active" : ""}" data-effort-pick="${level}" data-effort-model="${esc(effortHost.key)}" aria-pressed="${modelChoice.key === effortHost.key && modelChoice.effort === level}">${d.EFFORT_LABEL[level]}</button>`
       ).join("")}</div>
     </div>` : "";
-    menu.innerHTML = items + effortBlock + `<div class="tpl-note">模型由操作者选择；门控 / 预算 / 审计对任何模型同等生效</div>`;
+    // 设置入口与对话菜单同构：卡片本身就是「设置里那份模型配置」的选择面。
+    const settingsAction = `<button class="model-menu-action" type="button" data-model-settings><span>管理模型配置…</span><span class="me-chev" aria-hidden="true">›</span></button>`;
+    // If no remote provider is configured, say which ones are missing instead
+    // of hiding them without explanation (a fresh preview config otherwise
+    // makes the menu look like the provider was never supported).
+    const unavailable = modelCatalog.filter(m => m.key !== "mock" && !m.available);
+    const setupHint = unavailable.length && !modelCatalog.some(m => m.key !== "mock" && m.available)
+      ? `<div class="tpl-note model-setup-hint" data-model-setup-hint>云端模型未配置：${unavailable.map(m => esc(m.label || m.key)).join(" / ")} 暂无可用项；打开「管理模型配置…」填写 API Key 与价格后即可选择</div>`
+      : "";
+    // Kimi 的模型卡片没有标题行：芯片已经写着当前模型，行本身自解释。
+    // 「对新任务生效」这条承诺并进脚注，不丢语义。
+    menu.innerHTML = items
+      + `<div class="model-menu-divider" role="separator"></div>` + effortBlock + settingsAction
+      + setupHint
+      + `<div class="tpl-note">对新任务生效 · 模型由操作者选择；门控 / 预算 / 审计对任何模型同等生效</div>`;
     if (!menu.hidden) placeModelMenu();
   }
 

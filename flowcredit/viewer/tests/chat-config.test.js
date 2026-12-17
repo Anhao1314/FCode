@@ -14,7 +14,7 @@ const SNAPSHOT = {
   source: null,
 };
 
-function harness({ chatTouched = false, models, chatConfig = null } = {}) {
+function harness({ chatTouched = false, models, chatConfig = null, workChoice = null } = {}) {
   const chatChoice = { key: "mock" };
   const work = [];
   const toasts = [];
@@ -23,7 +23,7 @@ function harness({ chatTouched = false, models, chatConfig = null } = {}) {
   const state = {
     models: models || [
       { key: "mock", available: true, label: "offline-mock", model: "mock" },
-      { key: "kimi", available: true, label: "Kimi 云端", model: "kimi-k2.6" },
+      { key: "kimi", available: true, label: "Kimi 云端", model: "kimi-k3.1-pro", supportsEffort: true },
     ],
     config: chatConfig,
   };
@@ -55,6 +55,7 @@ function harness({ chatTouched = false, models, chatConfig = null } = {}) {
     getChatConfigSource: () => null,
     setChatConfigSource() {},
     getChatModelTouched: () => chatTouched,
+    getWorkModelChoice: () => workChoice,
   });
   return { config, chatChoice, work, toasts, posts, els, setFetch: fn => { fetchImpl = fn; }, state };
 }
@@ -71,6 +72,30 @@ test("an explicit chat choice is preserved while work adopts the shared default"
   config.adoptDefaultChatModel("kimi");
   assert.equal(chatChoice.key, "mock");
   assert.deepEqual(work, ["kimi"]);
+});
+
+test("an untouched chat inherits the model already picked in work", () => {
+  const { config, chatChoice } = harness({
+    models: [
+      { key: "mock", available: true, label: "offline-mock", model: "mock" },
+      { key: "deepseek", available: true, label: "DeepSeek 云端", model: "deepseek-flash" },
+    ],
+    workChoice: { key: "deepseek", touched: true },
+  });
+  config.adoptDefaultChatModel("mock");
+  assert.equal(chatChoice.key, "deepseek", "工作区选过 DeepSeek 时，对话区不再回落宿主默认 mock");
+});
+
+test("an untouched chat follows the host default when work never chose", () => {
+  const { config, chatChoice } = harness({ workChoice: { key: "mock", touched: false } });
+  config.adoptDefaultChatModel("kimi");
+  assert.equal(chatChoice.key, "kimi");
+});
+
+test("an untouched chat keeps the host default when the work model is unavailable", () => {
+  const { config, chatChoice } = harness({ workChoice: { key: "myep", touched: true } });
+  config.adoptDefaultChatModel("mock");
+  assert.equal(chatChoice.key, "mock");
 });
 
 test("default radio comes from the shared catalog, not a hardcoded list", () => {
@@ -111,12 +136,35 @@ test("rendered dynamic text is escaped", () => {
   assert.match(all, /&lt;b&gt;bad&lt;\/b&gt;/);
 });
 
-test("chat model menu describes the shared catalog, not the env-only old contract", () => {
-  const { config, els } = harness();
+test("chat model menu shows two effort levels only for a supported, available model", () => {
+  const { config, els, chatChoice } = harness();
   config.renderChatModelMenu();
-  const html = els["chat-model-menu"].innerHTML;
-  assert.match(html, /共用同一模型目录与全局默认值/);
-  assert.doesNotMatch(html, /仍由环境变量配置/);
+  const menu = els["chat-model-menu"];
+  assert.doesNotMatch(menu.innerHTML, /data-chatmodel-effort-toggle/);
+
+  chatChoice.key = "kimi";
+  chatChoice.effort = "low";
+  config.renderChatModelMenu();
+  assert.match(menu.innerHTML, /data-chatmodel-pick="kimi" aria-pressed="true"/);
+  assert.match(menu.innerHTML, /kimi-k3\.1-pro/);
+  assert.match(menu.innerHTML, /data-chatmodel-effort-toggle aria-expanded="false"/);
+  assert.match(menu.innerHTML, /data-chatmodel-effort-pick="medium" aria-pressed="true">标准/);
+  assert.match(menu.innerHTML, /data-chatmodel-effort-pick="high" aria-pressed="false">极致/);
+  assert.doesNotMatch(menu.innerHTML, /进阶|data-chatmodel-effort-pick="low"/);
+
+  config.toggleChatModelEffort();
+  assert.match(menu.innerHTML, /data-chatmodel-effort-toggle aria-expanded="true"/);
+  config.pickChatModelEffort("high");
+  assert.equal(chatChoice.effort, "high");
+  assert.match(menu.innerHTML, /data-chatmodel-effort-toggle aria-expanded="false"/);
+  assert.match(menu.innerHTML, /data-chatmodel-effort-pick="high" aria-pressed="true">极致/);
+
+  chatChoice.key = "mock";
+  config.pickChatModelEffort("medium");
+  config.renderChatModelMenu();
+  assert.equal(chatChoice.effort, "high");
+  assert.doesNotMatch(menu.innerHTML, /data-chatmodel-effort-toggle/);
+  assert.match(menu.innerHTML, /data-chatmodel-settings/);
 });
 
 test("saving a custom provider posts its fields", async () => {

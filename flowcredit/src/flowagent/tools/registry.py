@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+from ..core import redact
 from ..core.contracts import AgentError
 from ..core.hashing import digest
 from .base import (EFFECT_NETWORK, EFFECT_READ, EFFECT_WRITE, Observation,
                    VALID_SUMMARY_POLICIES, ToolSpec, validate_arguments,
                    validate_output)
+from .bounds import bound_result
 
 __all__ = ["ToolRegistry"]
 
@@ -83,7 +85,12 @@ class ToolRegistry:
         # names write tools as consequential. The handler's artifact store owns
         # the sandbox (atomic, content-addressed, append-only).
         normalised = validate_arguments(spec, arguments)
-        result = spec.handler(normalised)
+        try:
+            result = spec.handler(normalised)
+        except AgentError as error:
+            # A new object with the credentials withheld; ``from None`` keeps
+            # the original (secret included) out of any traceback.
+            raise redact.redact_error(error) from None
         return self.observe(name, normalised, result)
 
     def observe(self, name: str, arguments: Mapping[str, Any], result: dict[str, Any]) -> Observation:
@@ -94,7 +101,11 @@ class ToolRegistry:
         """
         spec = self.get(name)
         normalised = validate_arguments(spec, arguments)
+        # Before the digest: the chain stores, hashes and shows one same text.
+        result, _withheld = redact.redact_result(result)
         validate_output(spec, result)
+        # Persistence safety net for unexpectedly large handler results.
+        result, _truncated = bound_result(result)
         return Observation(
             tool=name,
             arguments=normalised,

@@ -130,9 +130,15 @@ def build_context(
             k: scan.get(k) for k in (
                 "total_files", "total_lines", "secrets_in_source",
                 "unpinned_dependencies", "placeholder_stubs", "import_cycles",
-                "ai_residue", "god_files", "todo_hotspots",
-                "constant_conflicts", "duplicate_functions", "issue_files",
+                "ai_residue", "god_files", "god_functions", "silent_catches",
+                "todo_hotspots", "constant_conflicts", "duplicate_functions",
+                "issue_files", "external_tools",
             )
+        },
+        "external_quality": {
+            key: host.get(key)
+            for key in ("lizard", "jscpd", "ast_grep")
+            if isinstance(host.get(key), dict)
         },
         "go_build": {
             "go_version": build_facts.get("go_version"),

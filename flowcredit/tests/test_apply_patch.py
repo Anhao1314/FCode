@@ -55,15 +55,20 @@ def _make_patch(base_files: dict[str, str], changed_files: dict[str, str]) -> st
 class FakeHandler:
     manager = None
 
-    def __init__(self, manager):
+    def __init__(self, manager, body=None):
         type(self).manager = manager
+        self._body = dict(body or {})
 
     def _json(self, payload, status=200):
         return (payload, status)
 
+    def _read_body(self):
+        return dict(self._body)
+
 
 def _setup(tmp: Path, *, patch: str, source_files: dict[str, str] | None = None,
-           finished: bool = True):
+           finished: bool = True, status: str = "succeeded",
+           trace_verified: bool | None = True):
     runs_dir = tmp / "runs"
     run_dir = runs_dir / "run-1"
     run_dir.mkdir(parents=True)
@@ -75,7 +80,8 @@ def _setup(tmp: Path, *, patch: str, source_files: dict[str, str] | None = None,
     }), encoding="utf-8")
     if patch:
         (run_dir / "changes.patch").write_text(patch, encoding="utf-8")
-    run = SimpleNamespace(id="run-1", finished=finished)
+    run = SimpleNamespace(id="run-1", finished=finished, status=status,
+                          trace_verified=trace_verified)
     manager = SimpleNamespace(runs_dir=runs_dir, get=lambda rid: run if rid == "run-1" else None)
     return manager, run_dir, source
 
@@ -113,6 +119,42 @@ class ApplyPatchTest(unittest.TestCase):
             payload, status = post_run_apply_patch(FakeHandler(manager), "run-1")
             self.assertEqual(status, 409)
             self.assertIn("in progress", payload["error"])
+
+    def test_refuse_unverified_failed_run(self) -> None:
+        patch = _make_patch({"app.py": "old\n"}, {"app.py": "new\n"})
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, run_dir, source = _setup(
+                Path(tmp), patch=patch, status="failed", trace_verified=True,
+            )
+            payload, status = post_run_apply_patch(FakeHandler(manager), "run-1")
+            self.assertEqual(status, 409, payload)
+            self.assertEqual(payload["code"], "RUN_NOT_VERIFIED")
+            self.assertEqual((source / "app.py").read_text(), "old\n")
+            self.assertFalse((run_dir / "apply.json").exists())
+
+    def test_refuse_trace_unverified_run(self) -> None:
+        patch = _make_patch({"app.py": "old\n"}, {"app.py": "new\n"})
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, _, source = _setup(
+                Path(tmp), patch=patch, status="succeeded", trace_verified=False,
+            )
+            payload, status = post_run_apply_patch(FakeHandler(manager), "run-1")
+            self.assertEqual(status, 409, payload)
+            self.assertEqual(payload["code"], "RUN_TRACE_UNVERIFIED")
+            self.assertEqual((source / "app.py").read_text(), "old\n")
+
+    def test_refuse_publish_for_failed_run(self) -> None:
+        from console_post import post_run_publish
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager, _, _ = _setup(
+                Path(tmp), patch="", status="failed", trace_verified=True,
+            )
+            payload, status = post_run_publish(
+                FakeHandler(manager, {"target": "push", "confirm": True}), "run-1",
+            )
+            self.assertEqual(status, 409, payload)
+            self.assertEqual(payload["code"], "RUN_NOT_VERIFIED")
 
     def test_refuse_no_patch_and_missing_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

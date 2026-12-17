@@ -1,0 +1,14 @@
+id: vibe-placeholder-throw-js
+language: JavaScript
+rule:
+  any:
+    - pattern: throw new Error("not implemented")
+    - pattern: throw new Error('not implemented')
+    - pattern: throw new Error("Not implemented")
+    - pattern: throw new Error('Not implemented')
+    - pattern: throw new Error("TODO")
+    - pattern: throw new Error('TODO')
+    - pattern: throw new Error("FIXME")
+    - pattern: throw new Error('FIXME')
+message: placeholder implementation throws instead of implementing
+severity: warning

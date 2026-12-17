@@ -107,6 +107,14 @@ class RunManager:
                     archived = self.chat.archive_stale(retention)
                     if archived:
                         print(f"[console] archived {archived} chat thread(s) older than {retention} days")
+                # A process that died mid-tool-call leaves chat_tool_started
+                # without a result. This is the restart: close those calls as
+                # unknown before anyone can resume the thread. Idempotent and
+                # dispatch-free by construction.
+                recovered = self.chat.recover_open_tool_calls()
+                if recovered["recovered"]:
+                    print(f"[console] recovered {len(recovered['recovered'])} "
+                          f"interrupted chat tool call(s) as unknown")
             except Exception:  # noqa: BLE001 — chat must not take the console down
                 traceback.print_exc()
         self._lock = threading.Lock()
@@ -291,6 +299,9 @@ class RunManager:
             raise ValueError("spec must be an object")
         general = scenario.module != DOMAIN_KEY
         if general:
+            from flowagent.task_contract import validate_contract_fields
+
+            validate_contract_fields(spec, scenario)
             mode = str(spec.get("mode") or "research")
             if mode not in ("research", "script", "open", "subagent"):
                 # ``open`` is the delegation whose plan the model extends; the
@@ -334,7 +345,9 @@ class RunManager:
             # does not want command-backed verification.
             contract_spec = spec.get("codingContract")
             if contract_spec is not None:
-                if str(spec.get("fastProfile") or "") == "motion-render":
+                from flowagent.task_contract import MOTION_PROFILES
+
+                if str(spec.get("fastProfile") or "") in MOTION_PROFILES:
                     raise ValueError(
                         "codingContract is not enforced by the motion capability runtime"
                     )
@@ -401,22 +414,37 @@ class RunManager:
                 for field in ("threadTitle",):
                     if origin.get(field) is not None and not isinstance(origin[field], str):
                         raise ValueError(f"origin_thread.{field} must be a string")
-                messages = origin.get("messages")
-                if messages is None:
-                    messages = []
-                if not isinstance(messages, list) or not all(
-                    isinstance(item, dict) and item.get("role") in ("user", "assistant")
-                    and isinstance(item.get("text"), str)
-                    for item in messages
-                ):
-                    raise ValueError("origin_thread.messages must be user/assistant objects")
-                if len(messages) > 24:
-                    # The tail, not the head: "周三 / 当天 / 到了之后" resolve
-                    # against the most recent turns.
-                    messages = messages[-24:]
-                origin["messages"] = [
-                    {"role": item["role"], "text": item["text"][:600]} for item in messages
-                ]
+                if "version" in origin:
+                    from flowagent.core.contracts import AgentError
+                    from flowagent.core.task_context import ORIGIN_VERSION, freeze_origin
+
+                    if (origin["version"] != ORIGIN_VERSION or self.chat is None
+                            or not origin.get("threadId") or not isinstance(origin.get("messageId"), str)
+                            or set(origin) != {"version", "threadId", "messageId"}):
+                        raise ValueError("无效的对话引用，请刷新后重新委托。")
+                    try:
+                        thread = self.chat.get_thread(origin["threadId"])
+                    except AgentError as exc:
+                        raise ValueError("对话不可读取，请刷新后重新委托。") from exc
+                    spec["origin_thread"] = freeze_origin(thread, origin["messageId"], "user")
+                else:
+                    # Older clients still supply a bounded transcript.
+                    messages = origin.get("messages")
+                    if messages is None:
+                        messages = []
+                    if not isinstance(messages, list) or not all(
+                        isinstance(item, dict) and item.get("role") in ("user", "assistant")
+                        and isinstance(item.get("text"), str)
+                        for item in messages
+                    ):
+                        raise ValueError("origin_thread.messages must be user/assistant objects")
+                    if len(messages) > 24:
+                        # The tail, not the head: "周三 / 当天 / 到了之后" resolve
+                        # against the most recent turns.
+                        messages = messages[-24:]
+                    origin["messages"] = [
+                        {"role": item["role"], "text": item["text"][:600]} for item in messages
+                    ]
         else:
             if spec.get("project") is not None:
                 raise ValueError("a project delegation requires a general-work template")
@@ -774,6 +802,45 @@ class RunManager:
         self._write_meta(run)
         return run
 
+    @staticmethod
+    def _remove_worktree(run_dir: Path) -> None:
+        """If ``run_dir/workspace`` is a git worktree, remove it properly.
+
+        ``git worktree remove --force`` deletes the directory *and* the
+        bookkeeping entry in the operator's repository; a plain ``rmtree``
+        leaves ``.git/worktrees/<name>`` behind and the source keeps
+        reporting the worktree as registered. Everything here is best effort:
+        deleting a run must never fail because a worktree was already gone.
+        """
+        import subprocess
+
+        workspace = Path(run_dir) / "workspace"
+        if not workspace.is_dir():
+            return
+        probe = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True, text=True, timeout=20,
+        )
+        if probe.returncode != 0:
+            return
+        common = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--git-common-dir"],
+            capture_output=True, text=True, timeout=20,
+        )
+        common_dir = (Path(str(common.stdout or "").strip()) if common.returncode == 0 else Path())
+        if not common_dir.is_absolute():
+            common_dir = (workspace / common_dir).resolve()
+        if not common_dir.is_dir():
+            return
+        subprocess.run(
+            ["git", "-C", str(common_dir.parent), "worktree", "remove", "--force", str(workspace)],
+            capture_output=True, text=True, timeout=60,
+        )
+        subprocess.run(
+            ["git", "-C", str(common_dir.parent), "worktree", "prune"],
+            capture_output=True, text=True, timeout=60,
+        )
+
     def delete(self, run_id: str) -> tuple[bool, str]:
         """Remove a finished run's record and directory. Running runs are refused."""
         with self._lock:
@@ -785,6 +852,10 @@ class RunManager:
             self.runs.pop(run_id, None)
             if run_id in self.order:
                 self.order.remove(run_id)
+        # A fast run's workspace is a git worktree of the operator's project;
+        # deleting the directory without telling git leaves a stale entry in
+        # their repository. Removing it first is what keeps the source clean.
+        self._remove_worktree(self.runs_dir / run_id)
         shutil.rmtree(self.runs_dir / run_id, ignore_errors=True)
         if self.case_index is not None:
             try:
@@ -854,6 +925,14 @@ class RunManager:
                 traces.append((trace_path.parent.name, trace))
         return builder(traces, module=module, template=template, outcome=outcome)
 
+    def resolve_task_spec(
+        self, objective: str, template: str, spec: dict | None,
+    ) -> dict | None:
+        """Derive the canonical execution contract for any admission entry."""
+        from flowagent.task_contract import resolve_task_contract
+
+        return resolve_task_contract(template, objective, spec)
+
     def create(
         self,
         objective: str,
@@ -864,11 +943,18 @@ class RunManager:
         effort: str = "",
         source: str = "manual",
         project_id: str = "",
+        run_id: str = "",
     ) -> Run:
+        spec = self.resolve_task_spec(objective, template, spec)
         with self._lock:
             self._seq += 1
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-            run_id = f"run-{stamp}-{uuid.uuid4().hex[:4]}"
+            # A subagent spawn needs the child id *before* creation so its
+            # family grant can be committed first. Callers that do not supply
+            # one keep the historical random id.
+            run_id = str(run_id or "").strip() or f"run-{stamp}-{uuid.uuid4().hex[:4]}"
+            if run_id in self.runs:
+                raise ValueError(f"run id {run_id!r} already exists")
             run = Run(
                 id=run_id,
                 template=template,
@@ -1197,6 +1283,7 @@ class RunManager:
         *,
         resume_limits: dict | None = None,
         extra_rounds: int = 6,
+        resume_request_id: str | None = None,
         recover_unknown: bool = False,
     ) -> None:
         from console_run_driver import RunDriver
@@ -1205,6 +1292,7 @@ class RunManager:
             self, run,
             resume_limits=resume_limits,
             extra_rounds=extra_rounds,
+            resume_request_id=resume_request_id,
             recover_unknown=recover_unknown,
         ).execute()
 

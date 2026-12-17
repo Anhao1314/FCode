@@ -35,7 +35,7 @@
   padding: 10px 14px;
   border: 0;
   border-radius: 14px 14px 4px 14px;
-  background: #efefef;
+  background: var(--surface-selected);
   color: var(--text-1);
   font-size: 15px;
   line-height: 25px;
@@ -70,7 +70,7 @@
 .chat-md code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #F5F5F5;
+  background: var(--inset);
   font-family: var(--font-mono);
   font-size: 16px;
   line-height: 26px;
@@ -80,7 +80,7 @@
   padding: 14px 16px;
   border: 0;
   border-radius: 12px;
-  background: #F5F5F5;
+  background: var(--inset);
   overflow-x: auto; /* 长代码横滚，不撑破阅读列 */
 }
 .chat-code code {
@@ -106,7 +106,7 @@
   padding: 10px 12px;
   border-left: 0;
   border-radius: 8px;
-  background: #F5F5F5;
+  background: var(--inset);
   color: var(--text-2);
   font-size: 14px;
   line-height: 22px;
@@ -151,7 +151,7 @@
   cursor: pointer;
   transition: background-color .3s ease-in-out, color .3s ease-in-out;
 }
-.chat-act:hover { background: #F5F5F5; color: var(--text-1); }
+.chat-act:hover { background: var(--surface-hover); color: var(--text-1); }
 .chat-act.strong { background: transparent; border: 0; color: var(--text-1); }
 
 /* 附件 chips 生效值（原 kimi + workspace 合并）：描边 #F5F5F5 底、等宽省略。 */
@@ -207,6 +207,24 @@
   25% { opacity: .45; }
   50%, 98% { opacity: .15; }
 }
+/* 实时活动行（core/chat-live.js）：连接中 / 等待模型继续 / 正在输出。
+   与 .chat-meta 同一档的安静碎行。点阵的外层必须是 flex：否则点退化成行内元素，
+   宽高失效，整个指示器画不出来。 */
+.chat-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font: 12px/18px var(--font-ui);
+  color: var(--text-2);
+}
+.chat-typing-dots { display: inline-flex; gap: 3px; }
+.chat-activity .chat-typing { margin-top: 0; }
+.chat-output-pulse {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; opacity: .9;
+  animation: chatDot 1.2s linear infinite;
+}
 /* 等待额度：流光文字（背景渐变裁进文字）。 */
 .chat-wait {
   margin-top: 10px;
@@ -228,8 +246,8 @@
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid rgba(220, 38, 38, .22);
-  background: rgba(220, 38, 38, .08);
+  border: 1px solid var(--bad-line);
+  background: var(--bad-soft);
   color: var(--bad-ink);
   font-size: 12px;
   line-height: 18px;
@@ -256,20 +274,14 @@
   min-height: 84px;
   resize: vertical;
   padding: 10px 12px;
-  border: 1px solid rgba(0, 0, 0, .13);
+  border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--raised);
   color: var(--text-1);
   font: 16px/24px var(--font-ui);
   outline: none;
 }
-.chat-edit-input:focus { border-color: rgba(0, 0, 0, .20); }
-
-.side-empty-inline {
-  padding: 6px 10px 10px;
-  color: var(--text-3);
-  font-size: 12px;
-}
+.chat-edit-input:focus { border-color: var(--line-strong); }
 
 .stop-glyph {
   width: 12px;
@@ -284,9 +296,10 @@ html.desktop-app .chat-thread { gap: 28px; }
 
 /* 减少动效（双层）：应用内开关 + 操作系统级，chat 自己的动画一并关掉。 */
 body.reduce-motion .chat-typing i,
-body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
+body.reduce-motion .chat-wait,
+body.reduce-motion .chat-output-pulse { animation: none !important; opacity: .45; }
 @media (prefers-reduced-motion: reduce) {
-  .chat-typing i, .chat-wait { animation: none !important; opacity: .45; }
+  .chat-typing i, .chat-wait, .chat-output-pulse { animation: none !important; opacity: .45; }
 }
 
 @media (max-width: 900px) {
@@ -320,7 +333,7 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
   cursor: pointer;
 }
 .chatcfg-radio .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
-.chatcfg-radio .dot.ok { background: var(--ok, #15803d); }
+.chatcfg-radio .dot.ok { background: var(--ok); }
 .chatcfg-radio.active { border-color: var(--text-1); color: var(--text-1); font-weight: 550; }
 .chatcfg-radio:disabled { opacity: .5; cursor: default; }
 
@@ -329,7 +342,7 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
 .chatcfg-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .chatcfg-card-head b { font-size: 13.5px; }
 .chatcfg-status { font-size: 11.5px; margin-left: auto; }
-.chatcfg-status.ok { color: var(--ok, #15803d); }
+.chatcfg-status.ok { color: var(--ok); }
 .chatcfg-status.bad { color: var(--text-3); max-width: 55%; text-align: right; }
 .chatcfg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px 12px; }
 .chatcfg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -338,7 +351,7 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
 .chatcfg-field input {
   height: 32px; padding: 0 10px;
   border: 1px solid var(--line-strong); border-radius: 8px;
-  background: var(--canvas, #fff); color: var(--text-1);
+  background: var(--canvas); color: var(--text-1);
   font: 12.5px var(--font-ui);
 }
 .chatcfg-field input:focus { outline: none; border-color: var(--accent-line, var(--line-strong)); }
@@ -360,14 +373,6 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
 .chat-row:hover .chat-del, .chat-del.armed { display: inline-flex; }
 .chat-del:hover { background: var(--active); color: var(--bad); }
 .chat-del.armed { color: var(--bad); font-size: 10.5px; }
-.chat-more {
-  display: block; width: 100%;
-  margin: 2px 0 8px; padding: 5px 8px;
-  border: 0; background: none;
-  color: var(--text-3); font-size: 11.5px; text-align: left;
-  cursor: pointer;
-}
-.chat-more:hover { color: var(--text-1); }
 
 /* ---------------------------------------------------------------- AI 形象
    Kimi-style face, made live: a black-grey gradient disc with two white eyes.
@@ -496,10 +501,10 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
   font: 10px/15px var(--font-mono); white-space: pre-wrap;
 }
 
-.chat-tool.awaiting { border-color: rgba(180, 83, 9, .45); }
+.chat-tool.awaiting { border-color: var(--warn-line); }
 .chat-tool.awaiting .chat-tool-dot { background: var(--warn); }
 .chat-tool.awaiting .chat-tool-state { color: var(--warn); font-weight: 550; }
-.chat-tool-approval { border-top: 2px solid var(--warn); background: rgba(180, 83, 9, .06); padding: 8px 10px 10px; }
+.chat-tool-approval { border-top: 2px solid var(--warn); background: var(--warn-soft); padding: 8px 10px 10px; }
 .chat-tool-approval-head { font-size: 12px; font-weight: 550; color: var(--warn); margin-bottom: 6px; }
 .chat-tool-approval-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 
@@ -537,6 +542,10 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
 /* 用户头像（core/ai-avatar.js 的 userAvatarHtml）：墨盘 + 画布人形，
    与 FixAccept 头像同族黑白；气泡右侧，镜像助手侧的 ai-avatar 位置。 */
 .chat-msg-row.user-row { justify-content: flex-end; }
+/* 用户气泡的 max-width 是百分比：行必须铺满列宽，它才有稳定参照。
+   否则行按 shrink-to-fit 定宽（= 气泡 max-content），82% 再按这个宽度解析，
+   十几字的中文就会被折成两行。 */
+.chat-msg-row.user-row { width: 100%; }
 .chat-user-avatar {
   flex: none; width: var(--ai-avatar-size, 28px); height: var(--ai-avatar-size, 28px);
   border-radius: 50%; overflow: hidden;
@@ -546,3 +555,35 @@ body.reduce-motion .chat-wait { animation: none !important; opacity: .45; }
 
 /* 元数据并入操作行后的行内形态:与按钮同一基线上,不继承块级 margin。 */
 .chat-meta.inline { margin-top: 0; margin-right: 6px; }
+
+/* DR-03 model-authored read-only UI components. */
+.chat-md .fui-card { border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: var(--sp-3); margin: 12px 0; background: var(--raised); min-width: 0; overflow-wrap: anywhere; }
+.chat-md .fui-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 10px; }
+.chat-md .fui-title { font: 600 var(--fs-3)/1.5 var(--font-ui); margin: 0; }
+.chat-md .fui-source,.chat-md .fui-note { color: var(--text-3); font-size: var(--fs-1); line-height: 1.55; }
+.chat-md .fui-table-scroll { max-width: 100%; overflow-x: auto; }
+.chat-md .fui-table-scroll:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.chat-md .fui-table { border-collapse: collapse; width: 100%; font-size: var(--fs-2); text-align: left; }
+.chat-md .fui-table th,.chat-md .fui-table td { padding: 8px; border-bottom: 1px solid var(--line-soft); vertical-align: top; min-width: 70px; max-width: 240px; }
+.chat-md .fui-table th { font-weight: 600; background: var(--inset); }
+.chat-md .fui-bars { list-style: none; padding: 0; margin: 8px 0 0; }
+.chat-md .fui-bars li { margin: 8px 0; }
+.chat-md .fui-bar-label,.chat-md .fui-progress-label { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-2); }
+.chat-md .fui-bar-label b,.chat-md .fui-progress-label b { font-variant-numeric: tabular-nums; }
+.chat-md .fui-bar-track { height: 8px; background: var(--inset); border-radius: var(--radius); margin-top: 4px; overflow: hidden; }
+.chat-md .fui-bar-fill { height: 100%; background: var(--accent); border-radius: var(--radius); }
+.chat-md .fui-progress { display: block; width: 100%; height: 8px; accent-color: var(--accent); margin: 8px 0; }
+.chat-md .fui-ref { font-family: var(--font-mono); font-size: var(--fs-1); margin: 8px 0; padding: 8px; background: var(--inset); border-radius: var(--radius); }
+.chat-md .fui-summary { margin: 8px 0 0; }
+.chat-md .fui-pending,.chat-md .fui-fallback { border: 1px dashed var(--line); border-radius: var(--radius); padding: 10px; margin: 8px 0; color: var(--text-3); font-size: var(--fs-1); }
+
+/* DR-04 explicit history reveal; old messages stay in the conversation data. */
+.chat-history-control { display:flex; justify-content:center; margin: 0 auto 20px; }
+.chat-history-control[hidden] { display:none; }
+.chat-history-control .chat-act { min-height:32px; padding:6px 12px; border:1px solid var(--line); border-radius:var(--radius); color:var(--text-2); }
+.chat-history-control .chat-act:focus-visible { outline:var(--focus-ring); outline-offset:2px; }
+
+/* DR-06 bounded presentation notice, never a Runtime terminal state. */
+.chat-render-limit{border:1px solid var(--line);border-radius:var(--radius-card);padding:12px;background:var(--raised);font-size:var(--fs-2);overflow-wrap:anywhere}
+.chat-render-limit p{color:var(--text-3);margin:8px 0;line-height:1.6}
+.chat-render-limit pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font-size:var(--fs-1)}

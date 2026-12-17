@@ -48,6 +48,7 @@ Knobs the presets and generic entries differ on:
 from __future__ import annotations
 
 import hashlib
+import secrets
 import http.client
 import json
 import math
@@ -597,6 +598,7 @@ def _backoff_ms(
 #: must ignore them: a reply whose only "usage" is our own bookkeeping did not
 #: report billable tokens and stays ``usage_missing``.
 _USAGE_ANNOTATION_KEYS = frozenset({
+    "provider_requests",
     "transport_retries",
     "status_retries",
     "retry_wait_ms",
@@ -701,6 +703,7 @@ class CompatClient:
         json_mode: bool = True,
         require_https: bool = True,
         stream: bool = False,
+        request_sink: Any = None,
     ) -> None:
         if not isinstance(api_key, str):
             raise ValueError(f"{label} API key is missing")
@@ -724,6 +727,15 @@ class CompatClient:
         self.reasoning_effort = reasoning_effort or ""
         self.json_mode = json_mode
         self.stream = bool(stream)
+        #: Optional callable(dict) receiving one event per transport attempt.
+        #: The provider never decides what to do with it; the host binds it to
+        #: the resource ledger. No request content ever enters these events.
+        self.request_sink = request_sink
+
+    def _emit_request(self, event: dict[str, Any]) -> None:
+        sink = self.request_sink
+        if sink is not None:
+            sink(event)
 
     def _build_body(
         self,
@@ -829,11 +841,25 @@ class CompatClient:
         transport_retries = 0
         status_retries = 0
         retry_wait_ms = 0
+        provider_requests = 0
         attempts, base_ms = _retry_policy()
         while True:
+            attempt_request_id = f"pr-{secrets.token_hex(8)}"
+            provider_requests += 1
+            self._emit_request({
+                "request_id": attempt_request_id, "phase": "started",
+                "attempt": provider_requests, "provider": self.label,
+                "model": self.model,
+            })
             try:
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     payload = json.loads(response.read().decode("utf-8"))
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "ok",
+                    "http_status": int(getattr(response, "status", 200) or 200),
+                })
                 break
             except urllib.error.HTTPError as error:
                 detail = error.read().decode("utf-8", errors="replace")[:200]
@@ -848,7 +874,19 @@ class CompatClient:
                     retry_wait_ms += wait
                     time.sleep(wait / 1_000)
                     request = self._request(body, stream=False)
+                    self._emit_request({
+                        "request_id": attempt_request_id, "phase": "finished",
+                        "attempt": provider_requests, "provider": self.label,
+                        "model": self.model, "outcome": "http_error",
+                        "http_status": int(error.code), "retry_reason": "status",
+                    })
                     continue
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "http_error",
+                    "http_status": int(error.code),
+                })
                 raise AgentError(code, f"{self.label} HTTP {error.code}: {detail}") from error
             except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
                 # A 0-byte disconnect is the only transport case where the
@@ -865,9 +903,26 @@ class CompatClient:
                     retry_wait_ms += wait
                     time.sleep(wait / 1_000)
                     request = self._request(body, stream=False)
+                    self._emit_request({
+                        "request_id": attempt_request_id, "phase": "finished",
+                        "attempt": provider_requests, "provider": self.label,
+                        "model": self.model, "outcome": "unknown",
+                        "retry_reason": "zero-byte",
+                    })
                     continue
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "unknown",
+                    "retry_reason": "transport",
+                })
                 raise AgentError("MODEL_CALL_FAILED", f"{self.label} transport: {error}") from error
             except ValueError as error:
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "invalid_response",
+                })
                 raise AgentError("MODEL_CALL_FAILED", f"{self.label} returned non-JSON") from error
 
         choices = payload.get("choices") or []
@@ -875,6 +930,7 @@ class CompatClient:
             raise AgentError("MODEL_CALL_FAILED", f"{self.label} returned no choices")
         message = choices[0].get("message") or {}
         usage = dict(payload.get("usage") or {})
+        usage["provider_requests"] = provider_requests
         if transport_retries:
             usage["transport_retries"] = transport_retries
         if status_retries:
@@ -915,8 +971,16 @@ class CompatClient:
         transport_retries = 0
         status_retries = 0
         retry_wait_ms = 0
+        provider_requests = 0
         attempts, base_ms = _retry_policy()
         while True:
+            attempt_request_id = f"pr-{secrets.token_hex(8)}"
+            provider_requests += 1
+            self._emit_request({
+                "request_id": attempt_request_id, "phase": "started",
+                "attempt": provider_requests, "provider": self.label,
+                "model": self.model,
+            })
             deltas = 0
             raw_bytes = 0
             digest = hashlib.sha256()
@@ -958,6 +1022,11 @@ class CompatClient:
                             finish = choice.get("finish_reason")
                             if finish:
                                 finish_reason = str(finish)
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "ok", "http_status": 200,
+                })
                 break
             except urllib.error.HTTPError as error:
                 detail = error.read().decode("utf-8", errors="replace")[:200]
@@ -970,7 +1039,19 @@ class CompatClient:
                     retry_wait_ms += wait
                     time.sleep(wait / 1_000)
                     request = self._request(body, stream=True)
+                    self._emit_request({
+                        "request_id": attempt_request_id, "phase": "finished",
+                        "attempt": provider_requests, "provider": self.label,
+                        "model": self.model, "outcome": "http_error",
+                        "http_status": int(error.code), "retry_reason": "status",
+                    })
                     continue
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "http_error",
+                    "http_status": int(error.code),
+                })
                 raise AgentError(code, f"{self.label} HTTP {error.code}: {detail}") from error
             except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
                 if (
@@ -986,7 +1067,19 @@ class CompatClient:
                     retry_wait_ms += wait
                     time.sleep(wait / 1_000)
                     request = self._request(body, stream=True)
+                    self._emit_request({
+                        "request_id": attempt_request_id, "phase": "finished",
+                        "attempt": provider_requests, "provider": self.label,
+                        "model": self.model, "outcome": "unknown",
+                        "retry_reason": "zero-byte",
+                    })
                     continue
+                self._emit_request({
+                    "request_id": attempt_request_id, "phase": "finished",
+                    "attempt": provider_requests, "provider": self.label,
+                    "model": self.model, "outcome": "unknown",
+                    "retry_reason": "stream-partial" if deltas else "transport",
+                })
                 details: dict[str, Any] = {
                     "stream_partial": deltas > 0,
                     "stream_chunks": deltas,
@@ -1020,6 +1113,7 @@ class CompatClient:
         if completed:
             message["tool_calls"] = completed
         usage.update({
+            "provider_requests": provider_requests,
             "stream": True,
             "stream_chunks": deltas,
             "stream_first_chunk_ms": first_chunk_ms if first_chunk_ms is not None else 0,
@@ -1185,6 +1279,12 @@ def _has_usage(usage: dict[str, Any]) -> bool:
 
 
 def _usage_tokens(usage: dict[str, Any]) -> tuple[int, int, int]:
+    """Token figures for *display*; absent fields become 0 here.
+
+    This deliberately keeps returning zeros so older readers keep working, but
+    it is no longer what decides a bill: ``classify_usage`` answers that, and a
+    ``missing`` verdict never reaches ``price.cost``.
+    """
     prompt = int(usage.get("prompt_tokens") or 0)
     completion = int(usage.get("completion_tokens") or 0)
     total = int(usage.get("total_tokens") or (prompt + completion))
@@ -1340,6 +1440,19 @@ class OpenAICompatProvider:
             return 0
         chars = len(json.dumps(self.native_tool_schemas, ensure_ascii=False))
         return max(1, chars // 4)
+
+    def context_capacity_request(self, context: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+        """Expose the proposal's actual message/tool projection for R2-A.
+
+        No transport or model call. Frozen profiles are excluded by the host.
+        """
+        profile = prompt_profile_for(context)
+        system, user = render_prompt(context)
+        messages = [{"role": "system", "content": system},
+                    {"role": "user", "content": user}]
+        schemas = list(self.native_tool_schemas) if profile.native_tools else []
+        completion = self._completion_budget(context) or self.client.max_completion_tokens
+        return messages, schemas, completion
 
     def reserve(self, context: dict[str, Any]) -> tuple[int, int]:
         system, user = render_prompt(context)
@@ -1725,4 +1838,11 @@ class OpenAICompatProvider:
             latency_ms=latency_ms,
             todo_id=data.get("todo_id"),
             metadata=metadata,
+            # The raw usage block travels with the proposal: only the budget
+            # authority decides what it means. The proposal's own tokens/cost
+            # keep their historical values for existing readers.
+            # Raw facts only. Whether this is complete, partial or missing is
+            # decided once, downstream, by the settlement authority.
+            usage=dict(usage) if _has_usage(usage) else None,
+            usage_missing=not _has_usage(usage),
         )

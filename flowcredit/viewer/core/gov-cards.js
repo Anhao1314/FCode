@@ -1,3 +1,4 @@
+import { integrityState } from "./gov-integrity.js";
 "use strict";
 
 /* G2 治理台发现处置卡：纯渲染层。
@@ -60,7 +61,7 @@ export function findingsCardHtml(dir, findings, opts) {
     <div class="wcard-head"><span class="wcard-icon" data-doodle="shield-check"></span>
       <b class="wcard-title">发现 · ${esc(dir)}</b>
       <button class="wcard-jump" type="button" data-gov-run-by-audit="${esc(dir)}" title="在团队频道定位这次运行">频道 →</button>
-      <button class="wcard-jump" type="button" data-gov-redig="${esc(dir)}" title="修复后重新挖洞:同目标再审计,回归对比看 fixed">重新挖洞 →</button>
+      <button class="wcard-jump" type="button" data-gov-redig="${esc(dir)}" title="修复后重新挖洞:同目标再审计,回归对比区分已验收修复与未再次检出">重新挖洞 →</button>
       <button class="wcard-jump" type="button" data-gov-open-bundle="${esc(dir)}" title="在审计台查看证据、oracle 与签名链">查看证据 →</button></div>
     <div class="wcard-meta">${esc(meta)}</div>
     <div class="gov-finding-list">${list.map(finding => findingRowHtml(dir, finding, opts)).join("")}</div>
@@ -72,15 +73,12 @@ export function findingsCardHtml(dir, findings, opts) {
    kernel 不可用的降级）/ 无会话日志。事件只列最近几条——全量在审计台。 */
 export function chainCardHtml(dir, chain) {
   const events = Array.isArray(chain && chain.events) ? chain.events : [];
-  const intact = !!(chain && chain.chain_intact);
-  const verification = (chain && chain.verification) || "none";
-  const stateClass = intact ? (verification === "link-only" ? "live" : "ok") : "bad";
-  const stateText = !intact ? "链断裂"
-    : verification === "link-only" ? "链完整（仅链接校验）"
-    : verification === "none" ? "无会话日志"
-    : "链完整";
-  const tamper = !intact && chain.tamper
-    ? `<div class="wcard-meta">${esc(String(chain.tamper).slice(0, 160))}</div>` : "";
+  const state=integrityState(chain);
+  const verification=chain?.verification||"none";
+  const stateClass=state.tone==="dim"?"live":state.tone;
+  const stateText=state.text;
+  const tamper=state.tone==="bad"&&chain?.tamper
+    ? '<div class="wcard-meta">'+esc(String(chain.tamper).slice(0,160))+'</div>':"";
   const tail = events.slice(-4).map((event, i) => {
     const seq = events.length - events.slice(-4).length + i + 1;
     const hash = event && event.hash ? String(event.hash).slice(0, 10) : "";

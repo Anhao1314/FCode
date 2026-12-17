@@ -1,5 +1,15 @@
 # Current repository status
 
+## FCode 0.3.12 · 2026-12-17
+
+Start the local workspace with `python3 scripts/start_fcode.py` from `flowcredit/`. The default address is `http://127.0.0.1:8683/`. A new checkout keeps local state under `work/local-state/`.
+
+- [Chat](chat.md) follows streamed output, provider-supplied reasoning and tool events in order. Older records without offsets retain their original text. A write receipt confirms the tool action. Independent verification is a separate step.
+- [Work](work-mode.md) tracks [task context](task-context.md), [delivery](goal-delivery.md) and [recovery](execution-recovery.md). Governance can review the recorded output and evidence.
+- The [evolution lab](evolution.md) uses offline evaluation. This source update does not publish model weights, runtime data or a production deployment.
+
+## Historical baseline
+
 2026-12-09 organization snapshot, reviewed remote baseline `d7fe576b78972bb125006252e9b6423f95788469`. This is not a new runtime evaluation.
 
 - Public brand: FCode (formerly defect-fix-acceptance-agent / FixAccept; old FCode-FlowCredit links are historical).

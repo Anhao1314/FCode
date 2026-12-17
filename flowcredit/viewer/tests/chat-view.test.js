@@ -67,19 +67,34 @@ test("a cancelled answer keeps the partial text and can be regenerated", () => {
   assert.ok(html.includes("data-chat-copy"));
 });
 
-test("a streaming answer shows typing and the rate-limit wait", () => {
-  const html = chatMessageHtml({
+test("a streaming answer shows the live activity and states the rate-limit wait", () => {
+  // 首帧（还没收到任何增量）：正在连接，必须给打字指示。
+  const connecting = chatMessageHtml({
     id: "s1",
+    role: "assistant",
+    text: "",
+    status: "streaming",
+  });
+  assert.ok(connecting.includes("chat-typing"));
+  assert.equal((connecting.match(/<i><\/i>/g) || []).length, 5);
+  assert.ok(connecting.includes('data-live-phase="connecting"'));
+  assert.ok(connecting.includes("正在连接"));
+  assert.ok(connecting.includes('data-streaming="1"'));
+  assert.ok(!connecting.includes("data-chat-regen"));
+
+  // 等额度窗口：如实报秒数，不画成「正在生成」。
+  const quota = chatMessageHtml({
+    id: "s2",
     role: "assistant",
     text: "",
     status: "streaming",
     waiting: 7,
   });
-  assert.ok(html.includes("chat-typing"));
-  assert.equal((html.match(/<i><\/i>/g) || []).length, 5);
-  assert.ok(html.includes('data-streaming="1"'));
-  assert.ok(html.includes("等待 7 秒"));
-  assert.ok(!html.includes("data-chat-regen"));
+  assert.ok(quota.includes('data-live-phase="quota"'));
+  assert.ok(quota.includes("等待 7 秒"));
+  assert.ok(!quota.includes("chat-typing"));
+  assert.ok(quota.includes('data-streaming="1"'));
+  assert.ok(!quota.includes("data-chat-regen"));
 });
 
 test("extraHtml rides inside the answer, above the actions", () => {
@@ -171,4 +186,41 @@ test("编辑态不画头像(编辑框替换整条消息)", () => {
   const html = chatMessageHtml({ id: "m1", role: "user", text: "旧消息" }, "m1");
   assert.doesNotMatch(html, /chat-user-avatar/);
   assert.match(html, /chat-edit-box/);
+});
+
+test("历史消息块里的内部 action 协议不会泄露到回答", () => {
+  const html = chatMessageHtml({
+    id: "a-protocol", role: "assistant", status: "ok", text: "回答正文",
+    blocks: [
+      { type: "text", text: "回答正文\n\n```fcode_action\n{\"goal\":\"内部协议\"}\n```\n\n仍需显示的说明" },
+      { type: "text", text: "```js\nconst visible = true;\n```" },
+      { type: "tool", call_id: "c1", name: "read_file", arguments: "{}", status: "ok" },
+    ],
+  });
+  assert.ok(html.includes("回答正文"));
+  assert.ok(html.includes("仍需显示的说明"));
+  assert.ok(html.includes("const visible = true;"));
+  assert.ok(html.includes("data-chat-code-copy"));
+  assert.equal((html.match(/chat-code-bar/g) || []).length, 1, "协议块不能留下空代码栏");
+  assert.match(html, /<span>js<\/span>/);
+  assert.ok(html.includes("chat-tool"));
+  assert.doesNotMatch(html, /fcode_action|内部协议|<span>代码<\/span>/);
+});
+
+test("流式中未闭合的 action 协议与半截围栏都不会显示", () => {
+  const html = chatMessageHtml({
+    id: "a-stream-protocol", role: "assistant", status: "streaming",
+    text: "开始回答\n```fcode_action\n{\"goal\":\"仍在输出\"}",
+    blocks: [{ type: "text", text: "开始回答\n```fcode_action\n{\"goal\":\"仍在输出\"}" }],
+  });
+  assert.ok(html.includes("开始回答"));
+  assert.doesNotMatch(html, /fcode_action|仍在输出/);
+
+  const partial = chatMessageHtml({
+    id: "a-stream-partial", role: "assistant", status: "streaming",
+    text: "开始回答\n```fcode",
+    blocks: [{ type: "text", text: "开始回答\n```fcode" }],
+  });
+  assert.ok(partial.includes("开始回答"));
+  assert.doesNotMatch(partial, /```fcode|fcode/);
 });

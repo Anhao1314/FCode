@@ -27,6 +27,7 @@ from flowagent.memory.context import (  # noqa: E402
     WorkingMemory,
     _arguments_head,
     raw_summarize,
+    summarize_observation_arguments,
 )
 from flowaudit.memory import make_audit_pin_policy  # noqa: E402
 
@@ -59,14 +60,16 @@ def _build_reference(memory, round_no, budget_snapshot, plan=None):
     for record in memory.records:
         pinned = bool(memory.pin_policy and memory.pin_policy.should_pin(record))
         trust = {"trust": record.source_trust.value} if include_trust else {}
+        arguments, argument_meta = summarize_observation_arguments(
+            record.arguments)
         rows.append({
             "record": record, "pinned": pinned,
             "full": {"round": record.round, "tool": record.tool,
-                     "arguments": record.arguments,
+                     "arguments": arguments, **argument_meta,
                      "result": raw_summarize({"result": record.result})["result"],
                      "result_hash": record.result_hash, **trust},
             "summary_row": {"round": record.round, "tool": record.tool,
-                            "arguments": record.arguments,
+                            "arguments": arguments, **argument_meta,
                             "summary": memory._summarise(record), **trust},
         })
     pinned_full = [row["full"] for row in rows if row["pinned"]]
@@ -93,8 +96,9 @@ def _build_reference(memory, round_no, budget_snapshot, plan=None):
                     keep_from = i + 1
                     break
             folded = non_pinned_summaries[:keep_from]
+            inline_non_pinned = non_pinned_summaries[keep_from:]
             inline = ([row["full"] for row in rows if row["pinned"]]
-                      + non_pinned_summaries[keep_from:])
+                      + inline_non_pinned)
             non_pinned_records = [row["record"] for row in rows if not row["pinned"]]
             index_rows = [
                 {"round": row["round"], "tool": row["tool"],
@@ -105,11 +109,12 @@ def _build_reference(memory, round_no, budget_snapshot, plan=None):
                 pending_compaction = {
                     "from_round": index_rows[0]["round"],
                     "through_round": index_rows[-1]["round"],
-                    "inlined_from_round": inline[-1].get("round", round_no),
+                    "inlined_from_round": (inline_non_pinned[0].get("round")
+                                           if inline_non_pinned else None),
                     "folded_count": len(index_rows),
                     "pinned_count": len(pinned_full),
                     "levels": {"full": len(pinned_full),
-                               "summary": len(inline) - len(pinned_full),
+                               "summary": len(inline_non_pinned),
                                "index": len(index_rows)}}
     return {"observations": inline, "observation_index": index_rows,
             "pending_pin_overflow": pending_pin,

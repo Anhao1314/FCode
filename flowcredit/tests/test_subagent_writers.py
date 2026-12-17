@@ -30,6 +30,24 @@ from console_subagents import (  # noqa: E402
     normalize_spawn_request,
     snapshot_hashes,
 )
+from flowagent.core.contracts import Task  # noqa: E402
+from flowagent.core.store import TaskStore  # noqa: E402
+from flowagent.runtime.budget import BudgetLimits  # noqa: E402
+
+
+def _seed_parent(runs_dir: Path, run_id: str = "run-p") -> None:
+    db = runs_dir / run_id / "task.sqlite"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    store = TaskStore(db)
+    try:
+        store.create(Task(
+            id=f"task-{run_id}", principal="console-operator", objective="parent",
+            binding={"budget_base": BudgetLimits(
+                200, 400, 4_000_000, 1_000_000).to_dict()},
+            allowed_tools=[], model_grant={},
+        ))
+    finally:
+        store.close()
 
 
 def _write(root: Path, rel: str, text: str) -> None:
@@ -64,6 +82,7 @@ def _channel_with_runs(tmp: Path, *, write_mode: bool = False):
     child_ws = runs_dir / "run-c" / "workspace"
     parent_ws.mkdir(parents=True)
     child_ws.mkdir(parents=True)
+    _seed_parent(runs_dir)
     _write(parent_ws, "a.txt", "parent a")
     _write(parent_ws, "b.txt", "same b")
     _write(child_ws, "a.txt", "child a")
@@ -84,7 +103,7 @@ def _channel_with_runs(tmp: Path, *, write_mode: bool = False):
     manager = SimpleNamespace(
         runs_dir=runs_dir,
         runs={"run-c": child},
-        create=lambda **kwargs: SimpleNamespace(id="run-new"),
+        create=lambda **kwargs: SimpleNamespace(id=kwargs["run_id"]),
     )
     return SubagentChannel(manager, parent), parent_ws, child_ws, runs_dir
 
@@ -96,7 +115,7 @@ class SpawnWriteBranchTest(unittest.TestCase):
             channel, parent_ws, _, _ = _channel_with_runs(tmp_path)
             created: list[dict] = []
             channel.manager.create = lambda **kwargs: (
-                created.append(kwargs) or SimpleNamespace(id=f"run-{len(created)}")
+                created.append(kwargs) or SimpleNamespace(id=kwargs["run_id"])
             )
             with mock.patch("console_subagents.wait_for_children",
                             return_value={"timed_out": False, "states": {}}):
@@ -105,13 +124,14 @@ class SpawnWriteBranchTest(unittest.TestCase):
             for kwargs in created:
                 self.assertEqual(kwargs["template"], "general-subagent-writer")
                 self.assertEqual(kwargs["spec"]["workspace_copy_from"], str(parent_ws))
-            # 只读模式不带拷贝源
+            # 只读模式也拿父工作区的副本：研究员以前拿到空目录，看不到任何代码。
+            # 差别只在模板（只读工具集，没有 apply_child_changes 的落地路径）。
             created.clear()
             with mock.patch("console_subagents.wait_for_children",
                             return_value={"timed_out": False, "states": {}}):
                 channel.spawn({"objectives": ["调查"]})
             self.assertEqual(created[0]["template"], "general-subagent")
-            self.assertNotIn("workspace_copy_from", created[0]["spec"])
+            self.assertEqual(created[0]["spec"]["workspace_copy_from"], str(parent_ws))
 
     def test_write_mode_child_cap(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -244,7 +264,25 @@ class AssemblyTest(unittest.TestCase):
             specs = {spec.name: spec for spec in self._world_with(tmp, channel).build_tools()}
             self.assertEqual(specs["apply_child_changes"].effect, "write")
             spawn = specs["spawn_subagents"]
-            self.assertIn("write_access", {p.name for p in spawn.params})
+            params = {p.name for p in spawn.params}
+            self.assertIn("write_access", params)
+            self.assertIn("wait", params, "非阻塞扇出：wait=false 立即返回子运行 id")
+            self.assertIn("subagent_join", specs, "非阻塞扇出要能跨轮收结果")
+
+    def test_writer_scenario_can_run_commands_and_tests(self) -> None:
+        """写子代理改完要能自己跑测试；旧白名单里连 run_command 都没有。"""
+        from flowagent.demo.fixtures import SCENARIOS
+
+        writer = SCENARIOS["general-subagent-writer"]
+        for name in ("run_command", "terminal", "job_control"):
+            self.assertIn(name, writer.allowed_tools, f"写子代理缺少 {name}")
+            self.assertIn(name, writer.grant["allowed_tools"], f"写子代理的 grant 缺少 {name}")
+        self.assertGreaterEqual(writer.grant["max_calls"], 48, "至少要够改完再跑一轮测试")
+        self.assertGreaterEqual(writer.max_rounds, 24)
+        # 只读子代理没有命令工具：调查不等于执行。
+        reader = SCENARIOS["general-subagent"]
+        for name in ("run_command", "terminal", "job_control"):
+            self.assertNotIn(name, reader.allowed_tools)
 
     def test_writer_scenario_cannot_spawn(self) -> None:
         from flowagent.demo.fixtures import SCENARIOS

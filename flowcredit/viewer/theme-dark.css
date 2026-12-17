@@ -1,144 +1,153 @@
 /* FixAccept 夜间模式：末位加载，只在 html[data-theme="dark"] 时生效。
-   色板不是手拍的——从本地 Kimi 桌面端「月之暗面」实测采样映射而来：
-   画布 #121212、卡片 #1f1f1f、侧栏 #181816（微暖黑）、主文本 #f7f7f5、
-   次文本 #b9b9b9、分区靠色差不画线。两层结构：
-   ①全量暗色令牌（app.css :root 是唯一令牌源，本文件是它唯一的主题变体）；
-   ②对历史硬编码品牌墨色（#111/#1a1a1a 实心底 + 白字）与白底的定点覆写。 */
+   暖炭黑 + 赤陶——与浅色是同一套色相关系，只翻明度：
+   画布 #1f1e1b、侧栏 #262521、浮起 #2c2b27、内嵌 #1a1917；赤陶在暗底上
+   用亮一档 #d97757，按钮上压深墨字（实测 5.63:1，白字只有 3.07）。
+
+   本文件只有令牌，不再逐组件翻面：组件规则一律消费 var(--*)，换主题即换色。
+   以前这里有一批「源规则写字面量浅色 → 暗色定点覆写」的补丁，源规则改成令牌后
+   已全部删除；新组件请勿再引入字面色，否则暗色会在这里重新长出补丁。
+   对比度地板由 viewer/tests/contrast.test.js 解析本块实测把守。 */
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
+  /* Kimi 3.2.32 深色实测（同一份 common-*.css 的 .dark 块）。
+     画布 #121212、侧栏 #181817（靠色差分区不画线）、浮起 #1f1f1f、
+     三级面 #292929；KMBlue 提亮到 #1a88ff。 */
   --canvas: #121212;
-  --panel: #1f1f1f;
-  --raised: #242424;
-  --inset: #1a1a1a;
-  --surface-hover: rgba(255, 255, 255, .06);
+  --panel: #181817;
+  --raised: #1f1f1f;
+  --inset: #1f1f1f;
+  --surface-hover: rgba(255, 255, 255, .05);
   --surface-selected: rgba(255, 255, 255, .10);
-  --overlay: rgba(0, 0, 0, .55);
+  /* Kimi Fills 的 hover / active 档（深色实测：F1 悬停 9.75% / 按下 14.5%，
+     F2 悬停 14.5% / 按下 19%，F3 悬停 22.1%）。 */
+  --fill-1-hover: rgba(255, 255, 255, .10);
+  --fill-1-active: rgba(255, 255, 255, .15);
+  --fill-2-hover: rgba(255, 255, 255, .15);
+  --fill-2-active: rgba(255, 255, 255, .19);
+  --fill-3-hover: rgba(255, 255, 255, .22);
+  --overlay: rgba(0, 0, 0, .60);
 
-  --line: rgba(255, 255, 255, .10);
-  --line-soft: rgba(255, 255, 255, .06);
-  --line-strong: rgba(255, 255, 255, .22);
-  --shadow-stage: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .45);
+  --line: rgba(255, 255, 255, .12);
+  --line-soft: rgba(255, 255, 255, .10);
+  --line-strong: rgba(255, 255, 255, .25);
+  --thumb: rgba(255, 255, 255, .18);
+  --thumb-hover: rgba(255, 255, 255, .30);
+  --radius: 8px;
+  --radius-card: 12px;
+  --radius-pill: 100px;
+  --radius-stage: 24px;
+  --radius-menu: 16px;
+  --radius-composer: 24px;
+  --shadow-stage: 0 5px 16px -4px rgba(0, 0, 0, .40);
   --shadow-menu: 0 12px 36px rgba(0, 0, 0, .55);
 
-  --text-1: #f7f7f5;
-  --text-2: #b9b9b9;
-  --text-3: #8e8e8c;
-  --text-4: #858583;
-  --accent: #f7f7f5;
-  --accent-hover: #ffffff;
-  --accent-soft: rgba(255, 255, 255, .08);
-  --accent-line: rgba(255, 255, 255, .28);
+  --text-1: rgba(255, 255, 255, .84);
+  --text-2: rgba(255, 255, 255, .56);
+  --text-3: rgba(255, 255, 255, .42);
+  --text-4: rgba(255, 255, 255, .26);
+  --accent: rgba(255, 255, 255, .84);
+  --accent-hover: #ffffffe7;
+  --accent-bright: #1a88ff;
+  --accent-soft: rgba(255, 255, 255, .10);
+  --accent-line: rgba(255, 255, 255, .25);
   --text-on-accent: #121212;
-  --focus-ring: 2px solid rgba(255, 255, 255, .68);
+  --brand: #1a88ff;
+  --brand-hover: #258eff;
+  --brand-soft: rgba(26, 136, 255, .10);
+  --brand-line: rgba(26, 136, 255, .40);
+  --focus-ring: 2px solid #1a88ff;
 
-  --ok: #4cc38a;
-  --ok-soft: rgba(76, 195, 138, .13);
-  --bad: #e5695e;
-  --bad-soft: rgba(229, 105, 94, .13);
-  --warn: #d9a441;
-  --warn-soft: rgba(217, 164, 65, .13);
+  --ok: #16c456;
+  --ok-soft: rgba(22, 196, 86, .13);
+  --bad: #ff4756;
+  --bad-soft: rgba(255, 71, 86, .13);
+  --warn: #ff9f0a;
+  --warn-soft: rgba(255, 159, 10, .13);
+  --ok-line: rgba(22, 196, 86, .34);
+  --bad-line: rgba(255, 71, 86, .36);
+  --warn-line: rgba(255, 159, 10, .38);
+  --ok-ink: #16c456;
+  --bad-ink: #ff4756;
+  --warn-ink: #ff9f0a;
+  --bubble: #292929;
 
-  /* Kimi 兼容令牌翻面 */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Arial, "PingFang SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --fs-0: 10px;
+  --fs-1: 12px;
+  --fs-2: 14px;
+  --fs-3: 15px;
+  --fs-4: 16px;
+  --fs-5: 20px;
+  --fs-6: 22px;
+  --control-h: 32px;
+  --row-h: 36px;
+  --topbar-h: 44px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  --z-rail: 60;
+  --z-float: 100;
+  --z-menu: 120;
+  --z-modal: 140;
+
+  --t: 150ms;
+  --t-fade: 180ms;
+  --t-slow: 260ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --active: var(--surface-hover);
+
+  --sidebar-w: 240px;
+  --sidebar-rail-w: 56px;
+  --reading-w: 800px;
+  --composer-w: 768px;
+  --work-w: 1180px;
+  --evidence-w: 386px;
+  --motion-fast: var(--t);
+  --motion-page: var(--t-fade);
+  --ease-paper: var(--ease);
+
+  /* 兼容令牌翻面 */
   --k-fill-1: rgba(255, 255, 255, .05);
-  --k-fill-2: rgba(255, 255, 255, .08);
-  --k-label-2: rgba(255, 255, 255, .62);
-  --k-label-3: rgba(255, 255, 255, .46);
-  --k-flavor: #f7f7f5;
-  --k-label-1-hover: rgba(247, 247, 245, .9);
-  --k-fill-1-hover: rgba(255, 255, 255, .07);
-  --k-fill-1-invert: rgba(0, 0, 0, .06);
+  --k-fill-2: rgba(255, 255, 255, .10);
+  --k-label-2: rgba(255, 255, 255, .56);
+  --k-label-3: rgba(255, 255, 255, .42);
+  --k-flavor: #ffffffd6;
+  --k-label-1-hover: #ffffffe7;
+  --k-fill-1-hover: rgba(255, 255, 255, .10);
+  --k-fill-1-invert: rgba(0, 0, 0, .05);
   --k-fill-2-active: rgba(255, 255, 255, .10);
   --k-white: #121212;
+  --moonshot-black: #ffffffd6;
+  --moonshot-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-/* 侧栏有一套 design.css 里作用域限定的 Kimi 亮色令牌（--canvas #fbfaf7 等），
-   夜间在这里给出它的暗面对应体——色值同样来自 Kimi「月之暗面」实测采样。 */
-[data-theme="dark"] .sidebar {
-  --canvas: #181816;
-  --panel: #202020;
-  --raised: #262626;
-  --text-1: rgba(247, 247, 245, .92);
-  --text-2: rgba(247, 247, 245, .62);
-  --text-3: rgba(247, 247, 245, .46);
-  --text-4: rgba(247, 247, 245, .32);
-  --line: rgba(255, 255, 255, .09);
-  --line-strong: rgba(255, 255, 255, .14);
-  --active: rgba(255, 255, 255, .05);
-}
-[data-theme="dark"] .sidebar .side-new {
-  border-color: rgba(255, 255, 255, .14);
-  background: #232321;
-}
-[data-theme="dark"] .sidebar .side-new:hover {
-  background: #2b2b29;
-  border-color: rgba(255, 255, 255, .22);
-}
-[data-theme="dark"] .sidebar .side-flavor {
-  background: rgba(88, 131, 255, .14);
-  color: #7aa7ff;
-}
-[data-theme="dark"] .sidebar .side-list:hover { scrollbar-color: rgba(255, 255, 255, .14) transparent; }
+/* 暗面用反白徽标（brand/logo-dark.svg）；浅色下这条规则不命中。 */
+[data-theme="dark"] .brand-mark,
+[data-theme="dark"] .stage-logo { content: url("brand/logo-dark.svg?v=2"); }
 
-/* 选区翻面：亮主题是墨底白字，夜间反过来。 */
-::selection { background: #f7f7f5; color: #121212; }
-::selection:window-inactive { background: rgba(247, 247, 245, .35); }
+/* 选区翻面。必须带主题作用域：这条规则在最后一个样式表里，不带作用域会
+   压过浅色的墨底选区，浅色下选中文字变成纸底浅字、肉眼不可见。 */
+[data-theme="dark"] ::selection { background: var(--brand-soft); color: inherit; }
+[data-theme="dark"] ::selection:window-inactive { background: var(--surface-selected); }
 
-/* ---- 品牌墨色组件翻面：#111/#1a1a1a 实心底 + 白字 → 亮墨底 + 暗字 ---- */
-[data-theme="dark"] .apv-choice:first-child,
-[data-theme="dark"] .apv-choice.primary,
-[data-theme="dark"] .run-card-mode.active,
-[data-theme="dark"] .run-card .a-btn.primary,
-[data-theme="dark"] .a-btn.primary,
-[data-theme="dark"] .a-btn.strong,
-[data-theme="dark"] button.primary,
-[data-theme="dark"] .btn.primary {
-  background: #f7f7f5;
-  color: #121212;
-  border-color: #f7f7f5;
+/* Governance workspace palette; Work inherits root unchanged. */
+html[data-theme="dark"] body[data-zone="gov"] {
+ --canvas:#121212; --panel:#181817; --raised:#1f1f1f; --inset:#1f1f1f;
+ --surface-hover:rgba(255,255,255,.05); --surface-selected:rgba(255,255,255,.10);
+ --line:rgba(255,255,255,.12); --line-soft:rgba(255,255,255,.10); --line-strong:rgba(255,255,255,.25);
+ --text-1:rgba(255,255,255,.84); --text-2:rgba(255,255,255,.56); --text-3:rgba(255,255,255,.42); --text-4:rgba(255,255,255,.26);
+ --accent:rgba(255,255,255,.84); --accent-hover:#ffffffe7; --accent-bright:#1a88ff;
+ --accent-soft:rgba(255,255,255,.10); --accent-line:rgba(255,255,255,.25);
+ --text-on-accent:#121212; --focus-ring:2px solid #1a88ff;
+ --brand:#1a88ff; --brand-hover:#258eff; --brand-soft:rgba(26,136,255,.10); --brand-line:rgba(26,136,255,.40);
+ --shadow-stage:0 5px 16px -4px rgba(0,0,0,.40);
+ --ok-ink:#16c456; --bad-ink:#ff4756; --warn-ink:#ff9f0a; --bubble:#292929;
 }
-[data-theme="dark"] html.desktop-app .side-new,
-[data-theme="dark"] .side-new {
-  border: .5px solid rgba(255, 255, 255, .14);
-  background: #262626;
-  color: var(--text-1);
-}
-
-/* 主按钮悬停保持可读 */
-[data-theme="dark"] .a-btn.primary:hover,
-[data-theme="dark"] .run-card .a-btn.primary:hover,
-[data-theme="dark"] .apv-choice.primary:hover {
-  background: #ffffff;
-  color: #121212;
-}
-
-/* 发光/状态点在暗底上用亮墨 */
-[data-theme="dark"] .fdot.live,
-[data-theme="dark"] .session .sdot.live { background: var(--accent); }
-
-/* ---- 字面量浅色残留（chat/thread 组件层的定稿值）---- */
-/* 用户气泡：#efefef 实底 → 抬升灰（Kimi 暗面气泡同层）。
-   Work 线程是 .th-user-text；Chat 对话是 .chat-bubble（chat.css:33 定稿）。 */
-[data-theme="dark"] .th-user-text,
-[data-theme="dark"] .task-thread .th-user-text,
-[data-theme="dark"] .chat-bubble {
-  background: #262626;
-}
-/* 内联代码与代码块：#F5F5F5 → 抬升面 + 弱描边 */
-[data-theme="dark"] .chat-md code {
-  background: #262626;
-  color: var(--text-1);
-}
-[data-theme="dark"] .chat-code {
-  background: #1a1a1a;
-  border: 1px solid var(--line-soft);
-}
-[data-theme="dark"] .chat-code code { background: none; }
-/* 思考块 / 动作按钮 / 附件 chips 的 #F5F5F5 井 */
-[data-theme="dark"] .chat-reasoning,
-[data-theme="dark"] .chat-act:hover,
-[data-theme="dark"] .chat-act {
-  background: #1e1e1e;
-}
-[data-theme="dark"] .chat-reasoning summary { color: var(--text-2); }

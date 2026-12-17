@@ -60,13 +60,17 @@ class _AlwaysBadProvider(_GuidanceProvider):
 
 
 class _CommandRefusedProvider(_GuidanceProvider):
-    """First call is a legal command the host refuses (module execution)."""
+    """First call is a legal command the host refuses (a module outside the allowlist).
+
+    ``-m`` itself is no longer refused — allowlisted modules run — so the
+    refusal this test hands back is a module the policy does not trust.
+    """
 
     def propose(self, context):
         self.calls += 1
         if self.calls == 1:
             return _proposal("run_command", {
-                "command": "python3", "args": ["-m", "pytest"],
+                "command": "python3", "args": ["-m", "http.server"],
                 "timeout_seconds": 30,
             })
         if self.calls == 2:

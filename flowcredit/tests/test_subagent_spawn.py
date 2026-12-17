@@ -18,8 +18,29 @@ from console_subagents import (  # noqa: E402
     wait_for_children,
 )
 from flowagent.demo.fixtures import SCENARIOS  # noqa: E402
+from flowagent.core.contracts import Task  # noqa: E402
+from flowagent.core.store import TaskStore  # noqa: E402
+from flowagent.runtime.budget import BudgetLimits  # noqa: E402
 from flowagent.tools.general.tools import build_general_tools  # noqa: E402
 from flowagent.tools.general.sandbox import WorkspaceSandbox  # noqa: E402
+
+
+def seed_parent_budget(runs_dir: Path, run_id: str = "run-parent",
+                       limits: BudgetLimits | None = None) -> None:
+    """Give the fake parent the durable envelope a real run always has."""
+    db = runs_dir / run_id / "task.sqlite"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    store = TaskStore(db)
+    try:
+        store.create(Task(
+            id=f"task-{run_id}", principal="console-operator",
+            objective="parent", allowed_tools=[], model_grant={},
+            binding={"budget_base": (
+                limits or BudgetLimits(200, 400, 4_000_000, 1_000_000)
+            ).to_dict()},
+        ))
+    finally:
+        store.close()
 
 
 class NormalizeSpawnTest(unittest.TestCase):
@@ -154,6 +175,8 @@ class ScenarioAndRegistryTest(unittest.TestCase):
             def read(self, run_id, path):
                 return {"path": path, "content": "x", "sha256": "h",
                         "bytes": 1, "child_run_id": run_id}
+            def join(self, *, wait_seconds=0.0):
+                return {"children": [], "all_finished": True}
             def apply_changes(self, run_id, paths=None):
                 return {"applied": [], "conflicts": [], "unchanged": [],
                         "refused": [], "deleted_reported": [],
@@ -202,9 +225,9 @@ class ScenarioAndRegistryTest(unittest.TestCase):
             spec.handler({"objectives": [" a ", "", "b"]})
             spec.handler({"objectives": ["c"], "write_access": True})
             self.assertEqual(seen, [
-                {"objectives": ["a", "b"], "budget": None, "write_access": False},
-                {"objectives": ["c"], "budget": None, "write_access": True},
-            ], "通道收到了规整后的目标列表，write_access 一并转发")
+                {"objectives": ["a", "b"], "budget": None, "write_access": False, "wait": True},
+                {"objectives": ["c"], "budget": None, "write_access": True, "wait": True},
+            ], "通道收到了规整后的目标列表，write_access 与 wait 一并转发")
             from flowagent.core.contracts import AgentError
             with self.assertRaises(AgentError):
                 spec.handler({"objectives": ["", ""]})
@@ -220,6 +243,7 @@ class ScenarioAndRegistryTest(unittest.TestCase):
         research = SCENARIOS["general-research"]
         self.assertIn("spawn_subagents", research.allowed_tools)
         self.assertIn("spawn_subagents", research.grant["allowed_tools"])
+        self.assertIn("spawn_subagents", research.approval_tools)
         # 子代理场景本身不含 spawn——深度硬限在权限层的第二道防线
         self.assertNotIn("spawn_subagents", SCENARIOS["general-subagent"].allowed_tools)
 
@@ -264,9 +288,11 @@ class SubagentChannelTest(unittest.TestCase):
             runs = {}
             def __init__(self):
                 self.runs_dir = self_run_dir
-            def create(self, *, objective, template, approval, spec, model_key, effort, source):
+                seed_parent_budget(self_run_dir)
+            def create(self, *, objective, template, approval, spec, model_key,
+                       effort, source, run_id=""):
                 counter["n"] += 1
-                rid = f"run-child-{counter['n']:03d}"
+                rid = run_id or f"run-child-{counter['n']:03d}"
                 run = FakeRun(rid, spec, source=source, approval=approval)
                 self.runs[rid] = run
                 return run
@@ -310,7 +336,54 @@ class SubagentChannelTest(unittest.TestCase):
         channel = self._channel(mgr, parent)
         with self.assertRaises(ValueError) as ctx:
             channel.spawn({"objectives": ["x"], "budget": {"maxCalls": 999}})
-        self.assertIn("24", str(ctx.exception))
+        self.assertIn("48", str(ctx.exception))
+
+    def test_non_blocking_spawn_returns_child_ids_and_join_waits(self) -> None:
+        mgr, parent = self._fake_manager()
+        channel = self._channel(mgr, parent)
+        result = channel.spawn({"objectives": ["调查 A", "调查 B"], "wait": False})
+        self.assertFalse(result["waiting"], "wait=false 不能阻塞")
+        self.assertEqual(len(result["children"]), 2)
+        self.assertTrue(all(c["status"] == "running" for c in result["children"]))
+        kids = [r for r in mgr.runs.values() if r.id != "run-parent"]
+        self.assertEqual(len(kids), 2)
+
+        # 还在跑：join 在零等待下如实汇报 running，不停止任何子运行。
+        joined = channel.join(wait_seconds=0)
+        self.assertFalse(joined["all_finished"])
+        self.assertEqual({c["status"] for c in joined["children"]}, {"running"})
+        self.assertTrue(all(not r.finished for r in kids), "join 不能停子运行")
+
+        # 完成后 join 拿到终态与摘要。
+        for kid in kids:
+            kid.finished = True
+            kid.status = "succeeded"
+            kid.trace_path = ""
+        joined = channel.join(wait_seconds=0)
+        self.assertTrue(joined["all_finished"])
+        self.assertEqual({c["status"] for c in joined["children"]}, {"succeeded"})
+
+    def test_join_without_children_is_honest(self) -> None:
+        mgr, parent = self._fake_manager()
+        channel = self._channel(mgr, parent)
+        self.assertEqual(channel.join(), {"children": [], "all_finished": True, "waiting": False})
+
+    def test_every_child_gets_a_workspace_copy(self) -> None:
+        """只读研究员以前拿到空工作区——看不到父代理的代码。"""
+        mgr, parent = self._fake_manager()
+        channel = self._channel(mgr, parent)
+        parent_workspace = str(self.runs_dir / "run-parent" / "workspace")
+        orig_create = mgr.create
+        def create_with_finish(**kwargs):
+            run = orig_create(**kwargs)
+            run.finished = True
+            run.status = "succeeded"
+            return run
+        mgr.create = create_with_finish
+        channel.spawn({"objectives": ["只读调查"], "wait": False})
+        reader = [r for r in mgr.runs.values() if r.id != "run-parent"][0]
+        self.assertEqual(reader.template, "general-subagent")
+        self.assertEqual(reader.spec["workspace_copy_from"], parent_workspace)
 
     def test_depth_guard_in_channel(self) -> None:
         mgr, parent = self._fake_manager(parent_spec={"parent_run_id": "run-grandpa"})

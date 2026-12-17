@@ -13,6 +13,26 @@ def _run(handler, run_id: str):
     return run
 
 
+def _subagent_budget_locked(handler, run) -> bool:
+    """A child's envelope is its parent's grant; operator top-ups are refused.
+
+    Allowing a child to raise its own limits (or an operator to raise them
+    without charging the parent) would create resources with no source. The
+    operator can extend the parent and spawn a new child instead.
+    """
+    spec = getattr(run, "spec", None) or {}
+    if not isinstance(spec, dict) or not spec.get("parent_run_id"):
+        return False
+    handler._json({
+        "error": (
+            "subagent budgets are fixed by the parent's family grant; "
+            "extend the parent budget or spawn a new child instead"
+        ),
+        "code": "SUBAGENT_BUDGET_LOCKED",
+    }, 409)
+    return True
+
+
 def _live_control(handler, run):
     if run.finished:
         handler._json({"error": "run has finished"}, 409)
@@ -36,8 +56,11 @@ def post_run_create(handler):
         return handler._json({"error": f"unknown template {template!r}"}, 400)
     if not objective:
         objective = scenario.objective
-    if len(objective) > 600:
-        return handler._json({"error": "objective too long"}, 400)
+    from flowagent.intake import GENERAL_OBJECTIVE_LIMIT, GENERAL_TEMPLATE
+
+    limit = GENERAL_OBJECTIVE_LIMIT if template == GENERAL_TEMPLATE else 600
+    if len(objective) > limit:
+        return handler._json({"error": f"objective too long (max {limit})"}, 400)
     approval = str(body.get("approval") or "consequential")
     if approval not in ("off", "consequential", "all"):
         return handler._json({"error": "approval must be off, consequential or all"}, 400)
@@ -51,6 +74,7 @@ def post_run_create(handler):
         project_id = str(spec.get("project_id") or "").strip()
     try:
         spec = mgr.resolve_project_spec(spec, project_id, scenario)
+        spec = mgr.resolve_task_spec(objective, template, spec)
     except ValueError as exc:
         return handler._json({"error": str(exc)}, 400)
     if spec is not None:
@@ -124,7 +148,24 @@ def post_run_stop(handler, run_id: str):
     if run is None:
         return None
     run.stop_requested = True
-    return handler._json({"stop": True, "id": run.id})
+    # A stop request is not a refund: the children's grants stay charged.
+    # Propagate the request so a child cannot keep starting new work after
+    # the parent was cancelled; whether it actually stopped is a separate
+    # fact visible in its own state.
+    children_requested = 0
+    for child in getattr(handler.manager, "runs", {}).values():
+        spec = getattr(child, "spec", None) or {}
+        if not isinstance(spec, dict) or spec.get("parent_run_id") != run.id:
+            continue
+        if getattr(child, "finished", False):
+            continue
+        with child.lock:
+            child.stop_requested = True
+        children_requested += 1
+    return handler._json({
+        "stop": True, "id": run.id,
+        "children_requested_stop": children_requested,
+    })
 
 
 def post_run_decision(handler, run_id: str):
@@ -263,6 +304,8 @@ def post_run_budget(handler, run_id: str):
     run = _run(handler, run_id)
     if run is None:
         return None
+    if _subagent_budget_locked(handler, run):
+        return None
     control = _live_control(handler, run)
     if control is None:
         return None
@@ -300,6 +343,8 @@ def post_run_budget(handler, run_id: str):
 def post_run_resume(handler, run_id: str):
     run = _run(handler, run_id)
     if run is None:
+        return None
+    if _subagent_budget_locked(handler, run):
         return None
     body = handler._read_body()
     try:
@@ -352,6 +397,8 @@ def post_run_recover(handler, run_id: str):
     """
     run = _run(handler, run_id)
     if run is None:
+        return None
+    if _subagent_budget_locked(handler, run):
         return None
     body = handler._read_body() or {}
     defaults = RECOVER_DEFAULT_LIMITS

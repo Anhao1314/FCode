@@ -140,6 +140,7 @@ class RunCommandPolicyTests(unittest.TestCase):
     def test_python_inline_code_is_refused(self) -> None:
         self._denied("python3", ["-c", "print(1)"], "COMMAND_INLINE_REFUSED")
         self._denied("node", ["-e", "console.log(1)"], "COMMAND_INLINE_REFUSED")
+        # -m 本身不再一律拒绝：白名单模块可以跑，白名单外仍然是确定的拒绝。
         self._denied("python3", ["-m", "http.server"], "COMMAND_INLINE_REFUSED")
 
     def test_python_script_must_live_in_the_workspace(self) -> None:
@@ -165,7 +166,8 @@ class RunCommandPolicyTests(unittest.TestCase):
         self.assertIn("alpha|beta", argv)
 
     def test_git_network_and_rewrite_subcommands_are_refused(self) -> None:
-        self._denied("git", ["push", "origin", "main"], "COMMAND_GIT_SUBCOMMAND_REFUSED")
+        # 网络类 git 有自己的拒绝码：模型据此学到"发布由操作员的交付面板发起"。
+        self._denied("git", ["push", "origin", "main"], "COMMAND_GIT_NETWORK_REFUSED")
         self._denied("git", ["reset", "--hard"], "COMMAND_GIT_SUBCOMMAND_REFUSED")
         self._denied("git", ["-C", "/tmp", "status"], "COMMAND_GIT_FLAG_REFUSED")
 
@@ -233,7 +235,7 @@ class RunCommandExecutionTests(unittest.TestCase):
     def test_timeout_parameter_bounds(self) -> None:
         self.sandbox.write("noop.py", "pass\n")
         with self.assertRaises(AgentError) as ctx:
-            self.runner.run("python3", ["noop.py"], timeout_seconds=121)
+            self.runner.run("python3", ["noop.py"], timeout_seconds=901)
         self.assertEqual(ctx.exception.code, "COMMAND_TIMEOUT_INVALID")
 
     @unittest.skipUnless(HAVE_GIT, "git is required")
@@ -274,8 +276,9 @@ class RunCommandToolContractTests(unittest.TestCase):
     def test_gate_validates_run_command_arguments(self) -> None:
         spec = self.registry.get("run_command")
         validate_arguments(spec, {"command": "python3", "args": ["x.py"], "timeout_seconds": 30})
+        validate_arguments(spec, {"command": "python3", "args": ["x.py"], "timeout_seconds": 900})
         with self.assertRaises(AgentError):
-            validate_arguments(spec, {"command": "python3", "args": ["x.py"], "timeout_seconds": 300})
+            validate_arguments(spec, {"command": "python3", "args": ["x.py"], "timeout_seconds": 901})
         with self.assertRaises(AgentError):
             validate_arguments(spec, {"command": "python3", "args": ["ok", 5]})
 

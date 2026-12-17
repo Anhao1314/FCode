@@ -14,6 +14,7 @@ frame names, times and SHA-256 values for human inspection.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -48,6 +49,20 @@ class MotionProbe:
         self.out_dir = Path(out_dir).resolve()
         self.node = node or shutil.which("node") or "node"
         self.timeout_seconds = timeout_seconds
+        #: The host's final gate samples different wall-clock offsets; callers
+        #: read this rather than importing a viewer constant into the kernel.
+        self.host_verify_times_ms = tuple(HOST_VERIFY_TIMES_MS)
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while True:
+                chunk = handle.read(64 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def probe(
         self,
@@ -69,6 +84,12 @@ class MotionProbe:
             return {"ok": False, "error": f"html path is outside the workspace: {html}"}
         if not target.is_file():
             return {"ok": False, "error": f"html file not found: {html}"}
+        try:
+            before_sha = self._sha256(target)
+        except OSError as error:
+            return {"ok": False, "error": f"cannot hash html artifact: {error}"}
+        # `relative` is the canonical path this probe reports as verified.
+        relative_path = target.relative_to(self.root).as_posix()
 
         script = Path(__file__).with_name("motion_frames.js")
         if not script.is_file():
@@ -98,6 +119,14 @@ class MotionProbe:
         except (OSError, subprocess.SubprocessError) as error:
             return {"ok": False, "error": f"frame probe failed: {error}"}
         try:
+            after_sha = self._sha256(target)
+        except OSError as error:
+            return {
+                "ok": False, "error": f"cannot re-hash html artifact: {error}",
+                "artifact_changed": True, "html_path": relative_path,
+                "html_sha256": before_sha,
+            }
+        try:
             payload = json.loads(completed.stdout.strip() or "{}")
             if not isinstance(payload, dict):
                 payload = {"ok": False, "error": "frame probe returned a non-object"}
@@ -106,13 +135,41 @@ class MotionProbe:
                 "ok": False,
                 "error": (completed.stderr or completed.stdout or "frame probe returned no JSON")[-800:],
             }
+        payload["html_path"] = relative_path
+        reported_sha = str(payload.get("html_sha256") or "")
         if not payload.get("ok"):
             payload["ok"] = False
+            payload["html_sha256"] = before_sha
             payload.setdefault(
                 "error",
                 (completed.stderr or "frame probe failed")[-800:],
             )
             return payload
+        if reported_sha and reported_sha != before_sha:
+            payload.update({
+                "ok": False,
+                "artifact_changed": True,
+                "probe_html_sha256": reported_sha,
+                "html_sha256": before_sha,
+                "error": (
+                    "artifact changed before the probe loaded it: "
+                    f"loaded {reported_sha[:12]} but expected {before_sha[:12]}"
+                ),
+            })
+            return payload
+        if after_sha != before_sha:
+            payload.update({
+                "ok": False,
+                "artifact_changed": True,
+                "html_sha256": before_sha,
+                "actual_html_sha256": after_sha,
+                "error": (
+                    "artifact changed while the probe ran: "
+                    f"before {before_sha[:12]}, after {after_sha[:12]}"
+                ),
+            })
+            return payload
+        payload["html_sha256"] = before_sha
         payload["contact"] = self._contact_sheet(payload.get("frames") or [])
         return payload
 

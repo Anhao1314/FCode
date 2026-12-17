@@ -178,13 +178,31 @@ test("toggleSection:折叠状态写 fa.sections 并投影 body[data-hide] 与 ar
   doc.querySelectorAll = sel => (sel === "[data-section-toggle]" ? [toggleBtn] : []);
 
   sidebar.toggleSection(toggleBtn);
-  assert.equal(doc.body.dataset.hide, "chats");
+  assert.equal(doc.body.dataset.hide, "tasks chats");
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
-  assert.equal(JSON.parse(storage.getItem("fa.sections")).join(","), "chats");
+  assert.equal(JSON.parse(storage.getItem("fa.sections")).join(","), "tasks,chats");
 
   sidebar.toggleSection(toggleBtn);
-  assert.equal(doc.body.dataset.hide, "");
+  assert.equal(doc.body.dataset.hide, "tasks");
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+});
+
+test("hiddenSections:运行记录默认收起，显式切换后才尊重存储值", () => {
+  const { sidebar, storage } = harness();
+  // 没有任何偏好时：运行记录（tasks）默认收起，其余段不受影响
+  assert.deepEqual(sidebar.hiddenSections(), ["tasks"]);
+
+  // 用户显式展开过一次 → 之后按存储值走
+  const btn = makeEl({ dataset: { sectionToggle: "tasks" } });
+  sidebar.toggleSection(btn);
+  assert.equal(storage.getItem("fa.sections.tasksTouched"), "1");
+  assert.deepEqual(JSON.parse(storage.getItem("fa.sections")), []);
+  assert.deepEqual(sidebar.hiddenSections(), []);
+
+  // 再次折叠 → 存储里带 tasks，默认不再叠加
+  sidebar.toggleSection(btn);
+  assert.deepEqual(JSON.parse(storage.getItem("fa.sections")), ["tasks"]);
+  assert.deepEqual(sidebar.hiddenSections(), ["tasks"]);
 });
 
 test("renderPinned:只渲染对话置顶,空置顶不生成内容", () => {
@@ -225,7 +243,7 @@ test("renderRuns:项目运行嵌在项目下，平坦列表只留未归属", () 
   ];
   sidebar.renderRuns();
   assert.doesNotMatch(tasks.innerHTML, /r1/, "项目运行不再重复进平坦列表");
-  assert.match(tasks.innerHTML, /任务/);
+  assert.match(tasks.innerHTML, /运行记录/);
 
   state.runs = [
     { id: "r2", status: "succeeded", created: now, template: "general", rounds: 1,
@@ -241,11 +259,11 @@ test("renderRuns:项目运行嵌在项目下，平坦列表只留未归属", () 
     rounds: 1, objective: "全部", pinned: false, projectId: "" }];
   sidebar.renderRuns();
   assert.match(tasks.innerHTML, /r3/);
-  assert.match(tasks.innerHTML, /任务/);
+  assert.match(tasks.innerHTML, /运行记录/);
 
   state.runs = [];
   sidebar.renderRuns();
-  assert.match(tasks.innerHTML, /任务会出现在这里/);
+  assert.match(tasks.innerHTML, /运行会出现在这里/);
 });
 
 test("createProject/assignRunProject:侧栏表单与服务端动作", () => {

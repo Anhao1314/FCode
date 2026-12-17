@@ -100,6 +100,11 @@ def build_recall_tool(records_provider: Callable[[], list[dict[str, Any]]]) -> T
                     "round": record.get("round"),
                     "tool": record.get("tool"),
                     "arguments": record.get("arguments") or {},
+                    **({
+                        "arguments_truncated": True,
+                        "arguments_chars": record.get("arguments_chars"),
+                        "arguments_sha256": record.get("arguments_sha256"),
+                    } if record.get("arguments_truncated") else {}),
                     "summary": record.get("summary") or {},
                     "result_hash": record.get("result_hash") or "",
                 }

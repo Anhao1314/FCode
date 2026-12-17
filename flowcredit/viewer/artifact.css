@@ -1,0 +1,14 @@
+.artifact-open-btn{font:inherit;font-size:12px;color:var(--accent);background:var(--raised);border:1px solid var(--line);padding:5px 10px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.aw-code-block{margin:8px 0 14px}.aw-code-block>.artifact-open-btn{margin-top:5px}
+.artifact-workspace{box-sizing:border-box;inset:0 0 0 auto;margin:0;max-width:100vw;max-height:100vh;width:min(850px,100vw);height:100dvh;border:0;border-left:1px solid var(--line);background:var(--canvas);color:var(--text-1);padding:0;box-shadow:-16px 0 60px #0003}
+.artifact-workspace[open]{display:flex;flex-direction:column}.artifact-workspace::backdrop{background:#201b1680}
+.aw-head{padding:22px 24px 15px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:1px solid var(--line)}
+.aw-head h2{margin:5px 0;font-size:22px;overflow-wrap:anywhere}.aw-head small,.aw-head p,.aw-status,.artifact-workspace footer{color:var(--text-3);font-size:12px}.aw-head p{margin:0;line-height:1.5}
+.aw-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 24px;border-bottom:1px solid var(--line)}
+.artifact-workspace button,.artifact-workspace select{font:inherit;font-size:13px;background:var(--raised);color:var(--text-1);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.artifact-workspace button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.artifact-workspace button:disabled{opacity:.45}.artifact-workspace button:focus-visible,.artifact-workspace select:focus-visible,.artifact-open-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.aw-status{padding:8px 24px;min-height:18px}.aw-body{flex:1;min-height:0;padding:0 24px 16px;display:flex;flex-direction:column}
+#aw-source,#aw-frame{box-sizing:border-box;width:100%;flex:1;min-height:0;border:1px solid var(--line);border-radius:12px;background:var(--raised);color:var(--text-1)}
+#aw-source{resize:none;padding:16px;font:13px/1.65 ui-monospace,monospace;tab-size:2}#aw-frame{background:var(--raised)}
+.artifact-workspace [hidden]{display:none!important}.artifact-workspace footer{padding:12px 24px 20px;border-top:1px solid var(--line);line-height:1.5}
+@media(max-width:500px){.aw-head,.aw-toolbar,.aw-status,.artifact-workspace footer{padding-left:12px;padding-right:12px}.aw-body{padding-left:12px;padding-right:12px}.aw-head h2{font-size:18px}}

@@ -45,6 +45,11 @@ from ..rea import (
     scan_code_quality,
     version as rea_version,
 )
+from ..rea.quality_tools import (
+    merge_external_facts,
+    neutralize_external_facts,
+    scan_external_quality,
+)
 
 __all__ = ["ReaTargetSnapshot", "detect_kind", "prepare"]
 
@@ -319,12 +324,14 @@ def _neutralise(facts: dict[str, Any]) -> dict[str, Any]:
                     "constant_conflicts", "duplicate_functions",
                     "placeholder_stubs", "ai_residue",
                     "import_cycles", "complex_functions",
+                    "god_functions", "silent_catches",
                     "secrets_in_source", "unpinned_dependencies"):
             vibe[key] = []
         for issue in vibe.get("issue_files") or []:
             if isinstance(issue, dict) and isinstance(issue.get("issues"), dict):
                 for sub in ("god_functions", "silent_catches"):
                     issue["issues"][sub] = []
+    neutralize_external_facts(host)
     for sidecar in host.get("sidecars") or []:
         if not isinstance(sidecar, dict):
             continue
@@ -354,6 +361,7 @@ def prepare(
     binary: str | None = None,
     timeout: int = 300,
     evidence_dir: str | Path | None = None,
+    quality_tools: bool = False,
 ) -> ReaTargetSnapshot:
     """Pin an artifact target, collect REA facts and write the snapshot."""
     root = Path(target).expanduser().resolve()
@@ -380,6 +388,9 @@ def prepare(
     if kind == _APP:
         host["sidecars"] = scan_sidecars(root)
         host["vibe_scan"] = scan_code_quality(root)
+        if quality_tools:
+            external = scan_external_quality(root)
+            host.update(merge_external_facts(host["vibe_scan"], external))
     if kind == _APP and declared_features is not None:
         host["declared_features"] = sorted(set(
             _DECLARED_ALIASES.get(item.strip().lower(), item.strip())

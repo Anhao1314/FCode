@@ -9,7 +9,8 @@
    渲染保持"证据优先"：工具名与参数直接可见，结果放在展开体里；
    status 是唯一的状态来源；标签只翻译状态，不补写服务端未确认的结果。 */
 
-import { esc, safeUrl } from "./format.js";
+import { esc } from "./format.js";
+import { displayText } from "./render-budget.js";
 
 const STATE_LABEL = {
   running: "运行中",
@@ -33,8 +34,9 @@ function parseArguments(text) {
 export function toolArgsSummary(name, argumentsText) {
   const args = parseArguments(argumentsText);
   if (!args) return String(argumentsText || "").slice(0, 60);
-  if (name === "read_file" && typeof args.path === "string") return args.path;
+  if (typeof args.path === "string") return displayText(args.path, 300);
   if (name === "ls_workspace") return "工作区文件";
+  if (typeof args.command === "string") return displayText([args.command, ...(Array.isArray(args.args) ? args.args : [])].join(" "), 180);
   const first = Object.entries(args)[0];
   if (!first) return "";
   const [key, value] = first;
@@ -44,7 +46,7 @@ export function toolArgsSummary(name, argumentsText) {
 
 function resultText(block) {
   if (block.error) {
-    return `ERROR ${block.error.code || "TOOL_FAILED"}\n${block.error.message || ""}`;
+    return displayText(`ERROR ${block.error.code || "TOOL_FAILED"}\n${block.error.message || ""}`, 4000);
   }
   if (block.result === undefined) return "";
   const text = JSON.stringify(block.result, null, 2);
@@ -56,7 +58,7 @@ const AWAITING_LABEL = { consequential: "关键审批", all: "逐步审批" };
 function previewLines(preview) {
   const lines = [];
   if (typeof preview.diff === "string" && preview.diff) {
-    lines.push(`<pre class="chat-tool-result">${esc(preview.diff)}</pre>`);
+    lines.push(`<pre class="chat-tool-result">${esc(displayText(preview.diff, 24000))}</pre>`);
     if (preview.additions !== undefined) {
       lines.push(`<div class="chat-tool-meta">+${esc(String(preview.additions))} / −${esc(String(preview.removals ?? 0))}${preview.created ? " · 新建文件" : ""}${preview.truncated ? " · diff 已截断" : ""}</div>`);
     }
@@ -79,24 +81,45 @@ function previewLines(preview) {
   }
   if (preview.note) lines.push(`<div class="chat-tool-meta">${esc(preview.note)}</div>`);
   if (preview.path) lines.push(`<div class="chat-tool-meta">路径 ${esc(preview.path)}${preview.content_chars !== undefined ? ` · ${esc(String(preview.content_chars))} 字符` : ""}</div>`);
-  if (preview.arguments) lines.push(`<pre class="chat-tool-result">${esc(JSON.stringify(preview.arguments, null, 2))}</pre>`);
+  if (preview.arguments) lines.push(`<pre class="chat-tool-result">${esc(displayText(JSON.stringify(preview.arguments, null, 2), 24000))}</pre>`);
   if (preview.preview_error) lines.push(`<div class="chat-tool-meta">预览失败：${esc(preview.preview_error)}</div>`);
   return lines;
+}
+
+const COMPUTER_FRAME_ROUTE = /^\/api\/runs\/[A-Za-z0-9][A-Za-z0-9._-]*\/computer-frame$/;
+
+function localShot(url) {
+  if (typeof url !== "string" || url.length > 2048 || !url.startsWith("/api/")) return "";
+  try {
+    const parsed = new URL(url, "http://local.invalid");
+    const path = parsed.searchParams.get("path");
+    const run = parsed.searchParams.get("run");
+    const browserRoute = parsed.pathname === "/api/browser/artifact";
+    const routeOk = browserRoute || COMPUTER_FRAME_ROUTE.test(parsed.pathname);
+    const keys = [...parsed.searchParams.keys()];
+    const runOk = !run || (browserRoute && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(run)
+      && run !== "." && run !== ".." && !run.includes(".."));
+    const keysOk = keys.length === (run ? 2 : 1)
+      && keys.includes("path") && (!run || keys.includes("run"));
+    return parsed.origin === "http://local.invalid" && routeOk
+      && path && /\.png$/i.test(path) && !path.startsWith("/") && !path.includes("..") && !path.includes("\\")
+      && keysOk && runOk && !parsed.hash ? url : "";
+  } catch { return ""; }
 }
 
 function browserHtml(block) {
   const result = block.result || {};
   const pair = ["before", "after"]
     .map((key, index) => ({ key, shot: result[key], label: index === 0 ? "操作前" : "操作后" }))
-    .filter(item => item.shot && item.shot.url);
-  const shots = pair.length ? pair : (result.screenshot && result.screenshot.url
+    .filter(item => item.shot && localShot(item.shot.url));
+  const shots = pair.length ? pair : (result.screenshot && localShot(result.screenshot.url)
     ? [{ key: "screenshot", shot: result.screenshot, label: "页面" }]
     : []);
   if (!shots.length) return "";
   const shotKind = String(block.name || "").startsWith("computer_") ? "电脑截图" : "浏览器截图";
   const figures = shots.map(item => `<figure class="chat-browser-figure">
-    <a class="chat-browser-shot" href="${esc(safeUrl(item.shot.url))}" target="_blank" rel="noreferrer">
-      <img src="${esc(safeUrl(item.shot.url))}" alt="${shotKind} · ${esc(item.label)}" loading="lazy">
+    <a class="chat-browser-shot" href="${esc(localShot(item.shot.url))}" target="_blank" rel="noreferrer">
+      <img src="${esc(localShot(item.shot.url))}" alt="${shotKind} · ${esc(item.label)}" loading="lazy">
     </a>
     <figcaption>${esc(item.label)}</figcaption>
   </figure>`).join("");
@@ -109,7 +132,7 @@ function browserHtml(block) {
         ? `截图变化 ${diff.ratio === null || diff.ratio === undefined ? "（已变化）" : (diff.ratio * 100).toFixed(2) + "%"}`
         : "截图无变化";
   const domDiff = result.dom_diff
-    ? `<details class="chat-browser-diff"><summary>DOM 文本变化</summary><pre>${esc(result.dom_diff)}</pre></details>`
+    ? `<details class="chat-browser-diff"><summary>DOM 文本变化</summary><pre>${esc(displayText(result.dom_diff, 12000))}</pre></details>`
     : "";
   const context = result.url
     ? `${result.title || ""}${result.title ? " · " : ""}${result.url}`
@@ -139,30 +162,60 @@ function approvalHtml(block) {
   </div>`;
 }
 
+const verb = {
+  read_file: "读取", ls_workspace: "列出", search: "搜索", search_workspace: "搜索",
+  write_file: "写入", edit_file: "编辑", run_command: "执行", terminal: "执行",
+  repo_map: "分析目录", browser_act: "浏览器操作", fetch_url: "访问",
+};
+
+function resultLine(block) {
+  const r = block.result || {};
+  if (block.error) return displayText(block.error.message || block.error.code, 160);
+  if (block.status !== "ok") return "";
+  if (r.exit_code != null) {
+    const line = String(r.stderr || r.stdout || "").trim().split("\n").at(-1);
+    return displayText(line, 140);
+  }
+  if (r.changed === false) return "没有变化";
+  if (Number.isSafeInteger(r.additions) && Number.isSafeInteger(r.removals)) return `+${r.additions}  −${r.removals}`;
+  if (Array.isArray(r.entries)) return `${r.entries.length} 项${r.truncated ? " · 已截断" : ""}`;
+  if (Number.isSafeInteger(r.bytes)) return `${r.bytes.toLocaleString("en-US")} B${r.truncated ? " · 已截断" : ""}`;
+  return r.truncated ? "已截断" : "";
+}
+
 export function toolCardHtml(block) {
   const status = block.status || "running";
-  const label = STATE_LABEL[status] || "状态未知";
+  const exit = block.result?.exit_code;
+  const label = status === "ok" && Number.isInteger(exit) ? `退出码 ${exit}` : (Object.hasOwn(STATE_LABEL, status) ? STATE_LABEL[status] : "状态未知");
+  const note = resultLine(block);
+  const inline = note && status === "ok" && exit == null;
+  const rawArgs = displayText(block.arguments || "{}", 4000);
+  const commandFailed = status === "ok" && Number.isInteger(exit) && exit !== 0;
   const args = toolArgsSummary(block.name, block.arguments);
   const body = resultText(block);
   const meta = [
-    block.result_hash ? `hash ${esc(String(block.result_hash).slice(0, 12))}…` : "",
-    block.trust || "",
+    block.result_hash ? `hash ${String(block.result_hash).slice(0, 12)}…` : "",
+    displayText(block.trust, 200),
   ].filter(Boolean).join(" · ");
   const approval = status === "awaiting" ? approvalHtml(block) : "";
-  return `<div class="chat-tool ${esc(status)}" data-tool-call="${esc(block.call_id || "")}">
-    <div class="chat-tool-head">
-      <span class="chat-tool-dot" aria-hidden="true"></span>
-      <span class="chat-tool-name">${esc(block.name || "tool")}</span>
-      <span class="chat-tool-args">${esc(args)}</span>
-      <span class="chat-tool-state">${esc(label)}</span>
-    </div>
+  return `<div class="chat-tool ${esc(status)}" data-tool-call="${esc(block.call_id || "")}" data-state="${esc(status)}" role="group" aria-label="${esc(block.name || "tool")} · ${esc(label)}"${status === "running" ? ' aria-busy="true"' : ""}>
+    <details class="chat-tool-detail" data-activity-key="tool:${esc(block.call_id || "")}"${commandFailed ? ' data-command-failed="1"' : ""}>
+      <summary class="chat-tool-head">
+        <span class="chat-tool-dot" aria-hidden="true"></span>
+        <span class="chat-tool-name">${esc(Object.hasOwn(verb, block.name) ? verb[block.name] : block.name || "工具")}</span>
+        <bdi class="chat-tool-args">${esc(args)}</bdi>
+        ${inline ? `<span class="fc-tool-metric">${esc(note)}</span>` : ""}
+        <span class="chat-tool-state">${esc(label)}</span>
+      </summary>
+      <div class="fc-tool-body"><div class="chat-tool-meta">${esc(block.name || "tool")}${Number.isInteger(block.round) ? " · 第 " + block.round + " 轮" : ""}</div>
+        <pre class="chat-tool-result">${esc(rawArgs)}</pre>
+        ${body ? `<pre class="chat-tool-result">${esc(body)}</pre>` : ""}
+        ${meta ? `<div class="chat-tool-meta">${esc(meta)}</div>` : ""}
+      </div>
+    </details>
+    ${note && !inline ? `<div class="fc-tool-note">${esc(note)}</div>` : ""}
     ${approval}
     ${browserHtml(block)}
-    ${body || meta ? `<details class="chat-tool-detail">
-      <summary>参数与结果</summary>
-      ${body ? `<pre class="chat-tool-result">${esc(body)}</pre>` : ""}
-      ${meta ? `<div class="chat-tool-meta">${esc(meta)}</div>` : ""}
-    </details>` : ""}
   </div>`;
 }
 

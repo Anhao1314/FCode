@@ -68,7 +68,7 @@ def _ctask(
     tools = [
         "ls_workspace", "repo_map", "search_codebase", "read_file", "read_file_raw",
         "grep_workspace", "find_files", "write_file", "edit_file", "run_command",
-        "terminal", "report_blocked",
+        "terminal", "job_control", "report_blocked",
     ]
     # Work's runtime treats a write as the delivery obligation. Every coding
     # task therefore ends with a tiny report write after its repair/verify

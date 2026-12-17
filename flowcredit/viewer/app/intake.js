@@ -267,11 +267,11 @@ export function createIntake(deps) {
         ? `<div class="intake-thought"><span>理解</span>${esc(message.thought)}</div>` : "";
       const choices = last && !intake.thinking && intake.choices.length
         ? intakeChoicesHtml(intake.choices) : "";
-      return `<div class="intake-msg agent"><span class="who">FixAccept</span>
+      return `<div class="intake-msg agent"><span class="who">FCode</span>
         <p class="intake-reply">${esc(message.text)}</p>${thought}${choices}</div>`;
     }).join("");
     const thinking = intake.thinking
-      ? `<div class="intake-msg agent intake-thinking"><span class="who">FixAccept</span><p class="intake-reply">正在理解你的任务…</p></div>`
+      ? `<div class="intake-msg agent intake-thinking"><span class="who">FCode</span><p class="intake-reply">正在理解你的任务…</p></div>`
       : "";
     d.renderMain(`<div class="intake">
       <div class="intake-head">
@@ -337,7 +337,7 @@ export function createIntake(deps) {
     document.getElementById("tb-chips").innerHTML = intake.direct
       ? ""
       : (intake.origin
-        ? `<span class="chip">需求确认</span><span class="chip">含对话上下文 · ${intake.origin.messages.length} 条</span>`
+        ? `<span class="chip">需求确认</span><span class="chip">含截至所选消息的对话 · 不含附件正文</span>`
         : '<span class="chip">需求确认</span>');
     const ta = document.getElementById("composer-ta");
     ta.value = "";
@@ -377,7 +377,7 @@ export function createIntake(deps) {
       d.select(intake.returnKey, intake.returnLabel);
     } else if (restore) {
       d.renderMain(d.stageEmptyHtml(), { mode: "empty" });
-      document.getElementById("tb-title").textContent = "FixAccept";
+      document.getElementById("tb-title").textContent = "FCode";
       document.getElementById("tb-chips").innerHTML = "";
     }
   }

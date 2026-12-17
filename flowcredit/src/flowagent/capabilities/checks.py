@@ -214,6 +214,24 @@ class CheckRegistry:
         the stage check and the tool observation the same fact, not two samples.
         """
         merged = dict(verdict)
+        bound = merged.get("artifact") if isinstance(merged.get("artifact"), dict) else {}
+        bound_path = str(bound.get("path") or merged.get("path") or "")
+        bound_sha = str(bound.get("sha256") or merged.get("sha256") or "")
+        if bound_path and bound_path != context.artifact.path:
+            return CheckResult(
+                name="motion_check", passed=False, status="unverified", score=0,
+                issues=(f"motion_check observed a different artifact: {bound_path}",),
+                artifact_sha256=context.artifact.sha256,
+            )
+        if bound_sha and bound_sha != context.artifact.sha256:
+            return CheckResult(
+                name="motion_check", passed=False, status="unverified", score=0,
+                issues=(
+                    "motion_check observation is stale for this artifact hash: "
+                    f"observed {bound_sha[:12]} current {context.artifact.sha256[:12]}",
+                ),
+                artifact_sha256=context.artifact.sha256,
+            )
         if "status" not in merged or "coverage" not in merged:
             merged = merge_quality(analyze_motion(str(context.artifact.content)), merged)
         return self.record_motion(context, merged)

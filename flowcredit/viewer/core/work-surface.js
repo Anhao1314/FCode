@@ -1,7 +1,5 @@
 "use strict";
 
-import { esc } from "./format.js";
-
 export function bindWorkspaceNavigation({ openPalette, setMobileNavigation }) {
   document.getElementById("side-search")?.addEventListener("click", openPalette);
   document.getElementById("workspace-menu")?.addEventListener("click", () => setMobileNavigation(true));

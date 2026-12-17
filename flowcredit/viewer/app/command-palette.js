@@ -8,6 +8,7 @@
  */
 
 import { esc } from "../core/format.js";
+import { COMMANDS, commandDraft } from "../core/gov-composer.js";
 
 export function createCommandPalette(deps) {
   const d = deps;
@@ -32,6 +33,28 @@ export function createCommandPalette(deps) {
     if (!ta) return;
     if (ta.disabled) { d.toast("有运行中的任务，先停止再派新任务"); return; }
     ta.focus();
+  }
+
+  /* 治理区：⌘K 只列治理命令与治理面跳转。Work 的运行动作在零模型治理面没有
+     语境（不派任务、不重试运行、不签发报告），列出来只会误导。
+     命令只把草稿填进 composer，不直接执行——目标 / 审计 ID 必须由操作员补齐后
+     按 Enter，发起审计仍然是操作员的显式动作。 */
+  function govPaletteActions() {
+    const actions = COMMANDS.map(c => ({
+      ic: "/",
+      label: `${c.title} ${c.cmd}`,
+      hint: c.hint,
+      run: () => d.fillGovComposer(commandDraft(c)),
+    }));
+    actions.push({ ic: "＋", label: "治理台新会话", hint: "清空对话流，运行与审计记录保留", run: () => d.newGovDialog() });
+    actions.push({ ic: "⇥", label: "打开审计台", run: () => d.showGovSurface("audit") });
+    actions.push({ ic: "⇥", label: "打开团队", run: () => d.showGovSurface("team") });
+    actions.push({ ic: "⇥", label: "打开进化台", run: () => d.showGovSurface("evolution") });
+    return actions;
+  }
+
+  function isGovZone() {
+    return document.body?.dataset?.zone === "gov";
   }
 
   function paletteActions() {
@@ -65,9 +88,12 @@ export function createCommandPalette(deps) {
     const query = (document.getElementById("palette-input").value || "").trim().toLowerCase();
     const out = [];
     const push = (group, item) => out.push({ group, ...item });
-    for (const item of paletteActions()) {
+    const gov = isGovZone();
+    for (const item of gov ? govPaletteActions() : paletteActions()) {
       if (!query || item.label.toLowerCase().includes(query)) push("动作", item);
     }
+    // 治理区不列 Work 运行：那是另一个分区的历史，侧栏在治理区也不显示它。
+    if (gov) return out;
     const runs = d.getRunHistory()
       .slice()
       .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))

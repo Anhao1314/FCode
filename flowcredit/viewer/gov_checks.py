@@ -18,8 +18,8 @@ from typing import Any, Callable
 __all__ = ["GOV_CHECKS", "GOV_CHECK_DEFAULTS", "run_gov_checks"]
 
 GOV_CHECK_DEFAULTS = {
-    "auditor": ("bundle.exists", "chain.intact"),
-    "verifier": ("bundle.exists", "chain.intact"),
+    "auditor": ("bundle.exists", "chain.intact", "coverage.complete", "evidence.oracle"),
+    "verifier": ("bundle.exists", "chain.intact", "coverage.complete", "evidence.oracle"),
     "analyst": ("triage.recorded",),
 }
 
@@ -52,6 +52,80 @@ def _check_chain_intact(ctx: dict[str, Any]) -> tuple[bool, str]:
     return intact, detail
 
 
+def _bundle_for(ctx: dict[str, Any]) -> dict | None:
+    audit_id = _audit_id_of(ctx)
+    if not audit_id:
+        return None
+    bundle = ctx["audit"].bundle(audit_id)
+    if isinstance(bundle, tuple):
+        return None
+    return bundle
+
+
+def _check_coverage_complete(ctx: dict[str, Any]) -> tuple[bool, str]:
+    """A bundle with partial/error coverage cannot count as a complete scan."""
+    bundle = _bundle_for(ctx)
+    if bundle is None:
+        return False, "bundle unavailable"
+    coverage = bundle.get("coverage")
+    if not isinstance(coverage, dict):
+        return True, "legacy bundle has no coverage ledger; treated as an explicit limitation"
+    rules = coverage.get("rules") or []
+    bad = [item for item in rules if isinstance(item, dict)
+           and str(item.get("status") or "") in ("partial", "error")]
+    if bad:
+        names = ", ".join(str(item.get("rule_id") or "?") for item in bad[:5])
+        return False, f"{len(bad)} rule(s) were partial/error: {names}"
+    # ``not_supported`` means the procedure ran but no detector exists for that
+    # rule. It is a *process* completeness fact, not detection coverage; say so
+    # in the detail instead of implying the tree was fully examined.
+    unsupported = [
+        str(item.get("rule_id") or "?") for item in rules
+        if isinstance(item, dict) and str(item.get("status") or "") == "not_supported"
+    ]
+    detail = f"coverage complete ({len(rules)} rules)"
+    if unsupported:
+        detail += (
+            f"; {len(unsupported)} rule(s) have no detector and were not applied "
+            f"({', '.join(unsupported[:5])})"
+        )
+    return True, detail
+
+
+def _check_evidence_oracle(ctx: dict[str, Any]) -> tuple[bool, str]:
+    """Findings must be backed by replay evidence, not bundle existence alone."""
+    bundle = _bundle_for(ctx)
+    if bundle is None:
+        return False, "bundle unavailable"
+    findings = [item for item in (bundle.get("findings") or []) if isinstance(item, dict)]
+    if not findings:
+        return True, "bundle has no findings; nothing to re-check"
+    evidence = getattr(ctx["audit"], "evidence", None)
+    if not callable(evidence):
+        return False, "audit service cannot serve PoC evidence"
+    audit_id = str(bundle.get("audit_id") or "")
+    for finding in findings:
+        refs = finding.get("poc_refs") or []
+        if not refs:
+            return False, f"finding {finding.get('finding_id')} has no PoC evidence"
+        verified = False
+        for ref in refs:
+            record = evidence(audit_id, str(ref))
+            if isinstance(record, tuple):
+                continue
+            replay = record.get("replay") or {}
+            control = record.get("negative_control") or {}
+            capability = record.get("capability_manifest") or {}
+            if (replay.get("outcome") == "finding"
+                    and control.get("result") == "as_expected"
+                    and capability.get("host_verdict") == "within_declaration"):
+                verified = True
+                break
+        if not verified:
+            return False, f"finding {finding.get('finding_id')} has no oracle-verified evidence"
+    return True, f"{len(findings)} finding(s) have oracle-verified evidence"
+
+
 def _check_triage_recorded(ctx: dict[str, Any]) -> tuple[bool, str]:
     run = ctx.get("run") or {}
     # 两种真实形状：bot_runs 行是字符串 triage_json；GovBotService._row
@@ -74,6 +148,8 @@ def _check_triage_recorded(ctx: dict[str, Any]) -> tuple[bool, str]:
 GOV_CHECKS: dict[str, tuple[Callable[[dict[str, Any]], tuple[bool, str]], str]] = {
     "bundle.exists": (_check_bundle_exists, "step 产出的 audit_id 能加载 bundle"),
     "chain.intact": (_check_chain_intact, "audit 签名链完整"),
+    "coverage.complete": (_check_coverage_complete, "规则覆盖没有 partial/error"),
+    "evidence.oracle": (_check_evidence_oracle, "每个 finding 都有 oracle 复核的 PoC 证据"),
     "triage.recorded": (_check_triage_recorded, "分析产物已落 bot_runs"),
 }
 

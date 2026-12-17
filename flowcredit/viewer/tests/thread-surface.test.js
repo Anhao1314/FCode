@@ -156,11 +156,13 @@ test("liveStateOf:running/finished/pending/deciding/answering/error 从会话读
   });
   assert.deepEqual(state, {
     running: true, finished: false, pending: { id: "p1" }, deciding: { id: "p1" },
-    answering: true, error: "boom", terminal: {},
+    answering: true, error: "boom", stopRequested: false, terminal: {},
   });
   const done = surface.liveStateOf({ running: true, trace: { terminal } });
   assert.equal(done.finished, true, "trace 有终态即视为结束");
   assert.deepEqual(surface.liveStateOf(null).running, false);
+  // 停止请求是会话上的事实：线程靠它区分「已请求停止」和「已停止」。
+  assert.equal(surface.liveStateOf({ running: true, stopRequested: true }).stopRequested, true);
 });
 
 test("threadCtx:审批文案按档位与 preview 形态路由", () => {
@@ -327,4 +329,21 @@ test("carryDisclosure preserves an explicitly toggled plan across patches", () =
   terminal.open = false;
   surface.carryDisclosure(automatic, terminal);
   assert.equal(terminal.open, false, "default running disclosure does not force a terminal plan open");
+});
+
+
+test("failed traces of every kind route existing artifacts to the incomplete card", () => {
+  const { surface } = makeSurface({
+    projectWork: {
+      projectArtifactStateHtml: trace => trace.terminal?.status === "failed"
+        ? `<section data-artifact-state="unverified">${trace.task?.id || ""}</section>` : "",
+    },
+  });
+  const failed = { task: { id: "task-run-33" }, terminal: { status: "failed" } };
+  const options = surface.threadOptions(failed, null);
+  const html = options.statusArtifactHtml(failed);
+  assert.match(html, /data-artifact-state="unverified"/);
+  assert.match(html, /task-run-33/);
+  assert.equal(options.statusArtifactHtml({ terminal: { status: "succeeded" } }), "");
+  assert.equal(options.answerDeliveryHtml({ terminal: { status: "failed", result: { path: "x" } } }), "");
 });

@@ -8,12 +8,13 @@
 | key | version | system prompt | 消费者 | frozen | 关键契约 |
 | --- | --- | --- | --- | --- | --- |
 | `finance` | `fcode.prompt/v10` | `providers/prompt.py::SYSTEM_PROMPT` | `FINANCE_DOMAIN` | **是**（SFT 金色哈希） | 单动作 JSON；数字只能来自观测；`report_blocked` 说明原因 |
-| `general` | `fcode.prompt/general-v13` | `providers/prompt.py::GENERAL_SYSTEM_PROMPT` | `GENERAL_DOMAIN` | 否 | 单动作 JSON；additions 逐项校验、部分接受；恢复/证据规则分开；先 `search_codebase` 再 grep |
-| `general-fast` | `fcode.prompt/general-fast-v6` | `providers/prompt.py::GENERAL_FAST_SYSTEM_PROMPT` | `spec.fast` 的 JSON 链路 | 否 | 一轮 1–4 动作；读可批量；写/terminal 单独；plan-first；路径纪律；检索优先 |
-| `general-fast-native` | `fcode.prompt/general-fast-native-v6` | `providers/prompt.py::GENERAL_FAST_NATIVE_SYSTEM_PROMPT` | `spec.fast` 的默认原生 tools 链路 | 否 | 原生 tool calling；`submit_plan`；批量/写规则同上；检索优先 |
-| `motion-render` | `fcode.prompt/motion-render-v13` | `providers/prompt.py::MOTION_SYSTEM_PROMPT` | 单文件 HTML/SVG/CSS 动效任务（intake 自动识别） | 否 | 原生 tool calling；6 工具；`max_steps=4`；宿主预置 SECTION 骨架，`index.html` 只允许 edit_file 锚点填充（每次 ≤3000 字符）；明确禁止未列出的 grep/terminal；verify + motion_check（轮速/相位、髋锚点/腿长、脚-踏板/支撑面、关键帧名、coverage、required_fixes） |
-| `capability-motion` | `fcode.prompt/capability-motion-v6` | `providers/prompt.py::CAPABILITY_MOTION_SYSTEM_PROMPT` | Work `motion.render` capability 的 Harness adapter | 否 | 原生 tool calling；每轮恰好一个阶段内动作；无 plan/submit_plan/additions；只依据 bounded stage packet + constraints（raw prompt/scene descriptor/verifier contract）+ repair ticket；单次 edit ≤3000 字符；delivery 验证失败允许有界修复；stage budget 只是护栏，质量/no-progress 决定停止；delivery RESULT_MISSING 触发一次 write result 修复；最终 host probe 与声明验证独立验收 |
-| `chat` | 无独立 profile（inline） | `chat.py::CHAT_SYSTEM_PROMPT` | `ChatService` | 否 | 只读工具直接执行；写/网络逐次审批；完整任务用执行提案转委托 |
+| `general` | `fcode.prompt/general-v17` | `providers/prompt.py::GENERAL_SYSTEM_PROMPT` | `GENERAL_DOMAIN` | 否 | 单动作 JSON；additions 逐项校验、部分接受；恢复/证据规则分开；evidence 可选且须真实 64 位 sha256；`goal_status` / `goal_feedback` 缺口规则；先 `search_codebase` 再 grep |
+| `general-fast` | `fcode.prompt/general-fast-v9` | `providers/prompt.py::GENERAL_FAST_SYSTEM_PROMPT` | `spec.fast` 的 JSON 链路 | 否 | 一轮 1–4 动作；读可批量；写/terminal 单独；plan-first；路径纪律；检索优先；evidence 可选规则；goal_status 缺口规则 |
+| `general-fast-native` | `fcode.prompt/general-fast-native-v9` | `providers/prompt.py::GENERAL_FAST_NATIVE_SYSTEM_PROMPT` | `spec.fast` 的默认原生 tools 链路 | 否 | 原生 tool calling；`submit_plan`；批量/写规则同上；检索优先；evidence 可选规则；goal_status 缺口规则 |
+| `motion-render` | `fcode.prompt/motion-render-v14` | `providers/prompt.py::MOTION_SYSTEM_PROMPT` | 单文件 HTML/SVG/CSS 动效任务（intake 自动识别） | 否 | 原生 tool calling；6 工具；`max_steps=4`；宿主预置 SECTION 骨架，`index.html` 只允许 edit_file 锚点填充（每次 ≤3000 字符）；明确禁止未列出的 grep/terminal；verify + motion_check（轮速/相位、髋锚点/腿长、脚-踏板/支撑面、关键帧名、coverage、required_fixes） |
+| `motion-canvas` | `fcode.prompt/motion-canvas-v1` | `providers/prompt.py::MOTION_CANVAS_SYSTEM_PROMPT` | 单文件 HTML + Canvas/SVG 动效任务（所有入口统一契约） | 否 | 原生 tool calling；6 工具；`max_steps=4`；允许 Canvas 2D/requestAnimationFrame/SVG/CSS；不预置骨架；motion_check 按实现类型验证（Canvas 渲染帧非空且有变化）；写 `report.md` 收尾 |
+| `capability-motion` | `fcode.prompt/capability-motion-v7` | `providers/prompt.py::CAPABILITY_MOTION_SYSTEM_PROMPT` | Work `motion.render` capability 的 Harness adapter | 否 | 原生 tool calling；每轮恰好一个阶段内动作；无 plan/submit_plan/additions；只依据 bounded stage packet + constraints（raw prompt/scene descriptor/verifier contract）+ repair ticket；单次 edit ≤3000 字符；delivery 验证失败允许有界修复；stage budget 只是护栏，质量/no-progress 决定停止；delivery RESULT_MISSING 触发一次 write result 修复；最终 host probe 与声明验证独立验收 |
+| `chat` | 无独立 profile（inline） | `chat.py::CHAT_SYSTEM_PROMPT` | `ChatService` | 否 | 只读工具直接执行；写/网络逐次审批；完整任务用执行提案转委托；结构化结果用只读 `fcode-ui` v1（table/bar/progress/evidence，无 HTML/JS） |
 | `audit-analyst` | 无独立 profile（inline） | `flowaudit/analyst.py` 的 objective | `flowaudit.analyst` | 否 | 只依据审计 bundle 给跟进计划；不编造未给出的信息 |
 
 ## 版本与冻结纪律
@@ -27,6 +28,12 @@
 
 ## Changelog
 
+- **2026-12-17 · Convergence 01 热修 · evidence 可选契约**：真实 DeepSeek 运行第 2 轮因模型多输出了畸形 `evidence[0].sha256` 而被 `EVIDENCE_INVALID` 终止；三个通用 profile 的证据规则明确：`evidence` 仅在 observations 中存在真实来源且拿到完整 64 位小写 sha256 时才可携带，拿不到或刚写入未读取时必须省略整个字段、禁止占位符或猜测；同时 Harness 将 `EVIDENCE_INVALID` 纳入一次有界提案重试并带回具体修正提示。`general-v16→v17`（4369 / `84ee08ca…`）、`general-fast-v8→v9`（5015 / `387c44c6…`）、`general-fast-native-v8→v9`（5073 / `6ac70c7d…`）；finance v10 冻结字节未动。
+- **2026-12-16 · Project Convergence 01 · goal_status 缺口规则**：三个通用 profile 的证据规则新增第 3 条——`context.goal_status` 是宿主从用户原始要求推导的必交成果与当前缺口；`goal_status.satisfied=false` 或 `goal_feedback` 非空时不得把脚本、网页、报告等中间产物当作最终结果，必须继续产出缺失的 required 交付物并用真实工具验证；确实无法完成时用 `report_blocked` 说明缺口。`general-v15→v16`（4161 / `be31d879…`）、`general-fast-v7→v8`（4807 / `e25fc0fb…`）、`general-fast-native-v7→v8`（4865 / `041caaf9…`）；chat inline prompt 增加原目标交付物保真与 `open` 模式（2310 / `a104ceeb…`）；finance v10 冻结字节未动。
+- **2026-12-15 · motion-canvas-v1**：新增 Canvas/SVG 动效 profile（1308 / `5657f3df…`）。Chat 确认、Work intake、直接 API 与定时触发统一走同一契约解析；Canvas 不再被静态 CSS 关键帧规则误判，改由渲染帧探针验证非空/变化；不要求隐藏声明节点，不降低 SVG/CSS 的既有严格验收。
+- **2026-12-10 · FCode 主品牌**：模型身份行统一为 FCode；FixAccept 仅保留为“缺陷修复与独立验收”能力及历史仓库/配置/内部兼容标识。`general-v14→v15`（3807 / `71c966f3…`）、`general-fast-v6→v7`（4453 / `25b944d2…`）、`general-fast-native-v6→v7`（4511 / `26eb1eed…`）、`motion-render-v13→v14`（3287 / `2af7f3f6…`）、`capability-motion-v6→v7`（2647 / `7762372f…`）；chat inline prompt 同步为 2031 / `f2ae400a…`。finance v10 冻结字节未动。
+- **2026-12-09 · chat（inline，无独立版本）**：声明只读 `fcode-ui` v1 围栏协议（table/bar/progress/evidence）；渲染器已有主机，但此前未向真实模型声明，等于死 UI。新文本明确字段、大小边界、禁止 HTML/JS、不可冒充 Runtime 状态/证据链，并保留 `fcode_action` 的「不需要执行时不要输出」。字节快照同步为 2035 / `bc4433fe…`。
+- **2026-12-05 · general-v14**：域指令里的命令说明改为与策略一致——`python -m unittest / pytest` 等白名单模块可用（此前策略拒绝一切 `-m`）、git 只做本地操作不做 push、terminal 的 cd/export 跨调用保留且写入限于工作区、长命令用 `terminal(run_in_background=true)` + `job_control`。system prompt 字节未变（3811 / `df04bf21…`，域指令走 user context），版本随行为变更 bump。两个 fast profile 文本未动、未 bump。
 - **2026-11-30 · 品牌改名**：项目更名 FixAccept（缺陷修复验收 Agent 系统）。general-v13 / fast-v6 / fast-native-v6 / motion-render-v13 / capability-motion-v6 的模型身份行 FCode→FixAccept（每 profile 1 处）；finance v10 冻结字节未动（SFT 金色哈希）。仓库更名 defect-fix-acceptance-agent。
 - **2026-11-18 · capability-motion-v5**：delivery 若 `RESULT_MISSING`，runtime 注入一次有界 `write_result` repair ticket，prompt 明确要求立即写 `FCODE_RESULT.md`；避免高质量 artifact 因缺结果文件而失败。
 - **2026-11-17 · capability-motion-v4**：stage budget 从终态条件改为护栏；runtime 用综合质量排序选择 best revision，连续 3 个有效编辑没有超过 best candidate 才 `QUALITY_STALLED`；模型不再因阶段 calls/tokens 用完而提前停。

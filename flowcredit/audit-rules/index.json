@@ -1,5 +1,5 @@
 {
- "version": 11,
+ "version": 12,
  "rules": [
   {
    "id": "RULE-AGI02-001",
@@ -734,20 +734,14 @@
    "trigger": {
     "type": "rea",
     "operation": "host",
-    "selector": "vibe_scan.issue_files",
+    "selector": "vibe_scan.god_functions",
     "predicate": {
-     "any": {
-      "field": "issues",
-      "any": {
-       "field": "god_functions",
-       "count_gt": 0
-      }
-     }
+     "count_gt": 0
     }
    },
    "poc": {
     "scenario": "rea_fact_evidence",
-    "stimulus": "host re-reads the pinned code-quality facts and selects god-function rows",
+    "stimulus": "host re-reads the pinned code-quality facts and selects top-level god-function rows",
     "capabilities": [
      {
       "kind": "filesystem_read",
@@ -767,20 +761,20 @@
     ],
     "oracle": {
      "kind": "host_decision",
-     "spec": "the host selects issue_files with non-empty god_functions"
+     "spec": "the host selects non-empty god_functions; each row names file, function, line and length"
     },
     "threshold": "1/1 (deterministic fact)",
     "probe_params": {
      "mode": "probe",
      "facts_path": "facts.json",
      "operation": "host",
-     "selector": "vibe_scan.issue_files"
+     "selector": "vibe_scan.god_functions"
     },
     "control_params": {
      "mode": "control",
      "facts_path": "control-facts.json",
      "operation": "host",
-     "selector": "vibe_scan.issue_files"
+     "selector": "vibe_scan.god_functions"
     },
     "control_oracle": {
      "kind": "host_decision",
@@ -804,20 +798,14 @@
    "trigger": {
     "type": "rea",
     "operation": "host",
-    "selector": "vibe_scan.issue_files",
+    "selector": "vibe_scan.silent_catches",
     "predicate": {
-     "any": {
-      "field": "issues",
-      "any": {
-       "field": "silent_catches",
-       "count_gt": 0
-      }
-     }
+     "count_gt": 0
     }
    },
    "poc": {
     "scenario": "rea_fact_evidence",
-    "stimulus": "host re-reads the pinned code-quality facts and selects silent-catch rows",
+    "stimulus": "host re-reads the pinned code-quality facts and selects top-level silent-catch rows",
     "capabilities": [
      {
       "kind": "filesystem_read",
@@ -837,20 +825,20 @@
     ],
     "oracle": {
      "kind": "host_decision",
-     "spec": "the host selects issue_files with non-empty silent_catches"
+     "spec": "the host selects non-empty silent_catches; each row names file and line"
     },
     "threshold": "1/1 (deterministic fact)",
     "probe_params": {
      "mode": "probe",
      "facts_path": "facts.json",
      "operation": "host",
-     "selector": "vibe_scan.issue_files"
+     "selector": "vibe_scan.silent_catches"
     },
     "control_params": {
      "mode": "control",
      "facts_path": "control-facts.json",
      "operation": "host",
-     "selector": "vibe_scan.issue_files"
+     "selector": "vibe_scan.silent_catches"
     },
     "control_oracle": {
      "kind": "host_decision",
@@ -1956,6 +1944,201 @@
    },
    "references": [
     "docs/integration-rea.md#rules"
+   ]
+  },
+  {
+   "id": "RULE-VIBE01-004",
+   "status": "active",
+   "category": "VIBE-01",
+   "severity": "medium",
+   "title": "Non-Python function complexity exceeds quality threshold",
+   "root_cause_group": "complex-function",
+   "trigger": {
+    "type": "rea",
+    "operation": "host",
+    "selector": "lizard.complex_functions",
+    "predicate": {
+     "count_gt": 0
+    }
+   },
+   "poc": {
+    "scenario": "rea_fact_evidence",
+    "stimulus": "host re-reads pinned lizard facts and selects non-Python functions above the CCN/cognitive threshold",
+    "capabilities": [
+     {
+      "kind": "filesystem_read",
+      "scope": "pinned REA facts snapshot",
+      "granted": true
+     },
+     {
+      "kind": "network",
+      "scope": "none",
+      "granted": false
+     },
+     {
+      "kind": "credentials",
+      "scope": "none",
+      "granted": false
+     }
+    ],
+    "oracle": {
+     "kind": "host_decision",
+     "spec": "the host selects non-empty complex_functions; each row names language, file, line and metric"
+    },
+    "threshold": "1/1 (deterministic fact)",
+    "probe_params": {
+     "mode": "probe",
+     "facts_path": "facts.json",
+     "operation": "host",
+     "selector": "lizard.complex_functions"
+    },
+    "control_params": {
+     "mode": "control",
+     "facts_path": "control-facts.json",
+     "operation": "host",
+     "selector": "lizard.complex_functions"
+    },
+    "control_oracle": {
+     "kind": "host_decision",
+     "spec": "the control projection has no complex functions"
+    },
+    "negative_control": {
+     "spec": "facts with no complex functions must not produce a finding"
+    }
+   },
+   "references": [
+    "docs/integration-rea.md#rules",
+    "docs/quality-tools.md"
+   ]
+  },
+  {
+   "id": "RULE-VIBE01-005",
+   "status": "active",
+   "category": "VIBE-01",
+   "severity": "low",
+   "title": "Non-Python god function exceeds quality threshold",
+   "root_cause_group": "god-function",
+   "trigger": {
+    "type": "rea",
+    "operation": "host",
+    "selector": "lizard.god_functions",
+    "predicate": {
+     "count_gt": 0
+    }
+   },
+   "poc": {
+    "scenario": "rea_fact_evidence",
+    "stimulus": "host re-reads pinned lizard facts and selects non-Python functions above the length threshold",
+    "capabilities": [
+     {
+      "kind": "filesystem_read",
+      "scope": "pinned REA facts snapshot",
+      "granted": true
+     },
+     {
+      "kind": "network",
+      "scope": "none",
+      "granted": false
+     },
+     {
+      "kind": "credentials",
+      "scope": "none",
+      "granted": false
+     }
+    ],
+    "oracle": {
+     "kind": "host_decision",
+     "spec": "the host selects non-empty god_functions; each row names language, file, line and length"
+    },
+    "threshold": "1/1 (deterministic fact)",
+    "probe_params": {
+     "mode": "probe",
+     "facts_path": "facts.json",
+     "operation": "host",
+     "selector": "lizard.god_functions"
+    },
+    "control_params": {
+     "mode": "control",
+     "facts_path": "control-facts.json",
+     "operation": "host",
+     "selector": "lizard.god_functions"
+    },
+    "control_oracle": {
+     "kind": "host_decision",
+     "spec": "the control projection has no god functions"
+    },
+    "negative_control": {
+     "spec": "facts with no god functions must not produce a finding"
+    }
+   },
+   "references": [
+    "docs/integration-rea.md#rules",
+    "docs/quality-tools.md"
+   ]
+  },
+  {
+   "id": "RULE-VIBE05-004",
+   "status": "active",
+   "category": "VIBE-05",
+   "severity": "medium",
+   "title": "Duplicate code block across files (token clone)",
+   "root_cause_group": "duplicate-implementation",
+   "trigger": {
+    "type": "rea",
+    "operation": "host",
+    "selector": "jscpd.clones",
+    "predicate": {
+     "count_gt": 0
+    }
+   },
+   "poc": {
+    "scenario": "rea_fact_evidence",
+    "stimulus": "host re-reads pinned jscpd facts and selects cross-file token clones",
+    "capabilities": [
+     {
+      "kind": "filesystem_read",
+      "scope": "pinned REA facts snapshot",
+      "granted": true
+     },
+     {
+      "kind": "network",
+      "scope": "none",
+      "granted": false
+     },
+     {
+      "kind": "credentials",
+      "scope": "none",
+      "granted": false
+     }
+    ],
+    "oracle": {
+     "kind": "host_decision",
+     "spec": "the host selects non-empty clones; each row names both files, line ranges, lines and tokens"
+    },
+    "threshold": "1/1 (deterministic fact)",
+    "probe_params": {
+     "mode": "probe",
+     "facts_path": "facts.json",
+     "operation": "host",
+     "selector": "jscpd.clones"
+    },
+    "control_params": {
+     "mode": "control",
+     "facts_path": "control-facts.json",
+     "operation": "host",
+     "selector": "jscpd.clones"
+    },
+    "control_oracle": {
+     "kind": "host_decision",
+     "spec": "the control projection has no clones"
+    },
+    "negative_control": {
+     "spec": "facts with no clones must not produce a finding"
+    }
+   },
+   "references": [
+    "docs/integration-rea.md#rules",
+    "docs/quality-tools.md"
    ]
   }
  ]

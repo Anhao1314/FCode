@@ -224,6 +224,7 @@ def run_coding_task(
     max_rounds: int | None = None,
     provider_name: str = "scripted-reference",
     model: str | None = None,
+    prompt_profile: str | None = None,
 ) -> dict[str, Any]:
     """Run one coding task through the production Work runtime.
 
@@ -268,6 +269,7 @@ def run_coding_task(
             ),
             plan_extension=live,
             use_domain_planner=live,
+            prompt_profile=prompt_profile,
         )
         store = stack.store
         binding = {
@@ -416,6 +418,7 @@ def run_coding_suite(
     model: str | None = None,
     budget_override: dict[str, int] | None = None,
     max_rounds: int | None = None,
+    prompt_profile: str | None = None,
 ) -> dict[str, Any]:
     """Run the W0 coding benchmark and emit summary artifacts.
 
@@ -444,6 +447,7 @@ def run_coding_suite(
                 max_rounds=max_rounds,
                 provider_name=provider_name,
                 model=model,
+                prompt_profile=prompt_profile,
             ))
     metrics = compute_general_metrics(rows)
     metrics["coding"] = {

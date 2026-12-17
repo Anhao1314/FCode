@@ -4,20 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>FixAccept · 本机 Agent 工作区</title>
-<link rel="icon" type="image/svg+xml" href="brand/favicon.svg">
-<script src="boot.js?v=2"></script><link rel="stylesheet" href="app.css?v=82">
-    <link rel="stylesheet" href="design.css?v=98">
-<link rel="stylesheet" href="desktop.css?v=9">
-<link rel="stylesheet" href="chat.css?v=11">
-    <link rel="stylesheet" href="thread.css?v=43">
-    <link rel="stylesheet" href="codex.css?v=4">
+<title>FCode · 智能体工作台</title>
+<link rel="icon" type="image/svg+xml" href="brand/favicon.svg?v=2">
+<script src="boot.js?v=2"></script><link rel="stylesheet" href="app.css?v=88">
+    <link rel="stylesheet" href="design.css?v=104">
+<link rel="stylesheet" href="desktop.css?v=12">
+    <link rel="stylesheet" href="chat.css?v=17">
+    <link rel="stylesheet" href="thread.css?v=46">
+    <link rel="stylesheet" href="codex.css?v=11">
     <link rel="stylesheet" href="catalog.css?v=1">
-    <link rel="stylesheet" href="governance.css?v=1">
+    <link rel="stylesheet" href="evolution.css?v=4">
+    <link rel="stylesheet" href="governance.css?v=5">
     <link rel="stylesheet" href="settings.css?v=1">
-    <link rel="stylesheet" href="audit.css?v=1">
-    <link rel="stylesheet" href="avatar.css?v=2">
-    <link rel="stylesheet" href="theme-dark.css?v=5">
+    <link rel="stylesheet" href="audit.css?v=4">
+    <link rel="stylesheet" href="avatar.css?v=4">
+<link rel="stylesheet" href="artifact.css?v=2">
+    <link rel="stylesheet" href="governance-code.css?v=8">
+    <link rel="stylesheet" href="kimi-align.css?v=9">
+    <link rel="stylesheet" href="gov-kimi.css?v=7">
+    <link rel="stylesheet" href="kimi-components.css?v=4">
+    <link rel="stylesheet" href="product-layout.css?v=4">
+    <link rel="stylesheet" href="conversation.css?v=1">
+    <link rel="stylesheet" href="theme-dark.css?v=9">
 </head>
 <body>
 <div class="shell app rail-hidden" id="app">
@@ -29,7 +37,7 @@
         <svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
         <span class="side-tip" role="tooltip"><span class="side-tip-label">折叠侧栏</span><kbd class="side-tip-key">⌘B</kbd></span>
       </button>
-      <img class="brand-mark" src="brand/logo.svg" alt="FixAccept" width="32" height="32">
+      <img class="brand-mark" src="brand/logo.svg?v=2" alt="" width="32" height="32"><span class="shell-brand-name">FCode</span>
       <span class="side-flavor" id="side-flavor" aria-hidden="true">WORK</span>
       <span class="grow"></span>
     </div>
@@ -63,21 +71,27 @@
     </button>
 
     <!-- 统一侧栏（适配重建，2026-11）：只有一套列表。
-         结构：区切换器 → 置顶 → 项目 → 任务 → 对话。
-         Work 的主导航是“项目/任务”，对话历史放在最后，避免几十条
-         “写 hello.txt”把任务区推到折叠线以下。
+         结构：区切换器 → 置顶 → 项目 → 对话 → 运行记录（底部、默认收起）。
+         聊天历史区只放聊天：置顶对话 / 项目 / 对话。运行记录不再是聊天历史的
+         一节——它有自己的分组（.side-runs，分隔线以上是聊天，以下是运行），
+         默认折叠，避免审计类运行读起来像治理台内容混进了聊天历史。
          pane-work 幽灵面板已删除——工作模式收敛退役后它不可达。
          折叠区只包"行"（.side-block-inner = Kimi 的 .sidebar-reveal-content），
          段标题留在外面——第一版把标题一起包了进去，折叠后标题被裁掉，
          [data-section-toggle] 点不到，该段再也展不开（浏览器验收抓到的真 bug）。
-         #chat-pinned / #chat-projects 的 inner 由 side-nav.js 自带（它一次生成标题+行）。 -->
+         #chat-pinned / #chat-projects 的 inner 由 side-nav.js 自带（它一次生成标题+行）。
+         #chat-tasks 的行区用 .run-rows 而不是 .side-block-inner：后者给子节点加
+         overflow:hidden，会裁掉行内「更多」浮层（见 desktop.css 运行记录折叠节）。 -->
     <div class="side-list" id="pane-chat">
       <div class="side-scroll-top-mask"></div>
       <div id="chat-pinned"></div>
       <div id="chat-projects"></div>
-      <div id="chat-tasks"></div>
       <div id="chat-chats"></div>
       <div class="side-block-inner"><nav class="nav" id="chat-nav"></nav></div>
+      <!-- 运行记录：与聊天历史分开，收在侧栏底部，默认折叠。 -->
+      <div class="side-runs">
+        <div id="chat-tasks"></div>
+      </div>
       <!-- 治理区历史（Kimi 式分区历史）：审计记录按日期分组。Work 区
            显示对话/任务段，Governance 区显示审计历史——两套互斥显隐
            （body[data-zone]）。行点击深链 #/audit/<dir>。
@@ -104,7 +118,7 @@
         <button class="foot-item" id="foot-github" role="menuitem">
           <span data-doodle="code"></span><span>在 GitHub 查看</span>
         </button>
-        <div class="foot-meta">FixAccept · 本机运行 · 数据不出设备</div>
+        <div class="foot-meta">FCode · 本机运行 · 外部模型按配置调用</div>
       </div>
     </div>
 
@@ -130,11 +144,11 @@
       <button class="icon-btn settings-mobile" id="settings-mobile" type="button" title="设置" aria-label="设置">
         <span data-doodle="gear"></span>
       </button>
-      <button class="icon-btn" id="theme-toggle" type="button" title="切换夜间模式" aria-label="切换夜间模式">
+      <button class="icon-btn" id="theme-toggle" type="button" aria-pressed="false" title="切换夜间模式" aria-label="切换夜间模式">
         <svg class="i" id="theme-icon-moon" viewBox="0 0 24 24"><path d="M20 12.5A8 8 0 1 1 11.5 4a6.5 6.5 0 0 0 8.5 8.5z"/></svg>
         <svg class="i" id="theme-icon-sun" viewBox="0 0 24 24" hidden><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7"/></svg>
       </button>
-      <button class="icon-btn" id="rail-toggle" title="事件面板" aria-label="事件面板" aria-controls="task-rail" aria-expanded="false">
+      <button class="icon-btn" id="rail-toggle" type="button" title="事件面板" aria-label="事件面板" aria-controls="task-rail" aria-expanded="false">
         <svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
       </button>
     </header>
@@ -149,8 +163,8 @@
         <main class="main">
           <div class="main-inner" id="main">
             <section class="stage-empty" aria-label="空状态">
-              <img class="stage-logo" src="brand/logo.svg" alt="FixAccept" width="56" height="56">
-              <div class="stage-mark">FixAccept</div>
+              <img class="stage-logo" src="brand/logo.svg?v=2" alt="FCode" width="56" height="56">
+              <div class="stage-mark">FCode</div>
               <p class="stage-note">还没有运行记录</p>
             </section>
           </div>
@@ -170,7 +184,12 @@
               <div class="project-composer" id="project-composer" hidden></div>
               <textarea class="composer-ta" id="composer-ta" rows="1" aria-label="输入消息或任务描述"
                 placeholder="给 agent 派一个任务：例如整理本仓库的审计发现并生成一份摘要报告…"></textarea>
+              <div id="gov-command-menu" class="gov-command-menu" role="listbox" aria-label="治理命令" hidden></div>
               <div class="composer-bar">
+                <div id="gov-composer-tools" class="gov-composer-tools" hidden>
+                  <button type="button" id="gov-command-toggle" class="c-btn" aria-controls="gov-command-menu" aria-expanded="false"><span class="gov-slash-icon">/</span> 命令 <span aria-hidden="true">⌄</span></button>
+                  <span id="gov-composer-hint" class="gov-composer-hint" role="status"></span>
+                </div>
                 <button class="c-icon" id="composer-open" title="添加内容" aria-expanded="false">
                   <svg class="i plus-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>
                   <svg class="i close-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
@@ -204,10 +223,11 @@
                       transform="rotate(-90 10 10)"/>
                   </svg>
                 </span>
-                <button class="c-btn" id="model-btn" title="选择模型与思考强度">
+                <button class="c-btn" id="model-btn" type="button" aria-expanded="false" aria-controls="work-model-menu" title="选择模型与思考强度">
                   <span id="model-label">—</span>
                   <svg class="i" viewBox="0 0 24 24" style="width:12px;height:12px"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
+                <span class="gov-composer-mode" title="模型可对话与提案；发起审计仍需你确认">提案需确认</span>
                 <button class="send" id="send" title="发送任务" aria-label="发送任务" disabled>
                   <span data-doodle="arrow-up"></span>
                 </button>
@@ -227,7 +247,7 @@
             <span class="rail-count" id="rail-count"></span>
             <button class="rail-close" data-rail-close type="button" title="关闭任务详情" aria-label="关闭任务详情">×</button>
           </div>
-          <div class="seg" id="rail-tabs">
+          <div class="seg" id="rail-tabs" role="group" aria-label="任务详情视图">
             <button data-tab="summary">概要</button>
             <button data-tab="events">活动<span class="tab-count" data-count="events"></span></button>
             <button data-tab="tools">工具<span class="tab-count" data-count="tools"></span></button>
@@ -384,8 +404,11 @@
                 <button class="set-action inline" id="settings-reverify" type="button">重新验证</button>
               </div>
               <div class="set-row">
-                <span class="set-row-text"><b>数据目录</b><small>运行记录、案例簿与事实簿的落点</small></span>
-                <span class="set-value dim" id="settings-repo">—</span>
+                <span class="set-row-text"><b>FCode 版本</b><small id="settings-build">运行版本未核实</small></span>
+                <span class="set-value" id="settings-version">—</span>
+              </div>
+              <div class="set-row">
+                <span class="set-row-text"><b>运行记录目录</b><small id="settings-repo">—</small></span>
               </div>
               <div class="set-row">
                 <span class="set-row-text"><b>许可</b><small>内核零第三方运行时依赖</small></span>
@@ -394,9 +417,9 @@
             </div>
             <div class="set-actions">
               <button class="set-action" id="settings-diag" type="button">复制运行诊断</button>
-              <a class="set-action" href="https://github.com/Anhao1314/FixAccept" target="_blank" rel="noreferrer">在 GitHub 查看</a>
+              <a class="set-action" href="https://github.com/Anhao1314/FCode" target="_blank" rel="noreferrer">在 GitHub 查看</a>
             </div>
-            <p class="set-note">FixAccept · local runtime。设置页不会上传任何数据；诊断信息只复制到剪贴板。</p>
+            <p class="set-note">FCode · local runtime。模型请求可能发送至已配置的外部服务；运行诊断复制到剪贴板。</p>
           </section>
         </div>
       </div>
@@ -418,7 +441,7 @@
     <input class="palette-input" id="palette-input" placeholder="输入命令，或搜索运行与场景…" autocomplete="off" spellcheck="false"
       role="combobox" aria-autocomplete="list" aria-controls="palette-list" aria-expanded="false">
     <div class="palette-list" id="palette-list" role="listbox" aria-label="命令与运行"></div>
-    <div class="palette-foot"><span>↑↓ 选择</span><span>↵ 执行</span><span>esc 关闭</span><div class="grow"></div><span>⌘K 面板 · ⌘, 设置 · ⌘. 停止 · 审批 ⌘↵ 允许 / ⌘⌫ 拒绝</span></div>
+    <div class="palette-foot"><span>↑↓ 选择</span><span>↵ 执行</span><span>esc 关闭</span><div class="grow"></div><span>⌘K 面板 · ⌘, 设置</span><span class="palette-foot-work"> · ⌘. 停止 · 审批 ⌘↵ 允许 / ⌘⌫ 拒绝</span></div>
   </div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
@@ -433,13 +456,13 @@
       <button class="a-btn strong" id="report-download" title="下载自包含 HTML（可离线打开、转发、独立验证）">下载报告</button>
       <button class="icon-btn" id="report-close" title="关闭 (Esc)">×</button>
     </div>
-    <iframe class="report-frame" id="report-frame" title="报告预览"></iframe>
+    <iframe class="report-frame" id="report-frame" sandbox="" title="报告预览"></iframe>
   </div>
 </div>
 
 <script src="report.js?v=58"></script>
 <script src="icons-doodle.js?v=54"></script>
   <script src="brand/seal-icons.js"></script>
-  <script src="app.js?v=190" type="module"></script>
+  <script src="app.js?v=230" type="module"></script>
 </body>
 </html>

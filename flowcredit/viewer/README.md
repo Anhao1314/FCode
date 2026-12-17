@@ -112,6 +112,16 @@ open 'http://127.0.0.1:8642/?desktop=1'
 - 写操作仍只发生在 CLI（`python audit.py audit ...`）或 `/audit <target>`
   斜杠命令，前端不提供“提升 finding”的按钮。
 
+## 进化台
+
+治理区侧栏的「进化」是 M1 Evolution Lab：候选 Genome 只改提示、技能与路由，
+权限、预算、收据链、隐藏测试与 verifier 不可变。页面从 `/api/evolution` 读取同一份
+HMAC 签名账本，展示基线、候选的 goal/hidden/cost/safety、硬门禁明细与补丁。
+
+「运行一代」跑确定性 Arena，候选默认**待晋级**；操作员点「晋级为 active」后才写入
+实验室 active，点「回滚」恢复上一代。M1 不把 active 注入 Work 生产运行，也不调用
+外部模型；详细边界与复现命令见 [进化实验室](../docs/evolution.md)。
+
 ## 委托运行
 
 - **添加内容**：`+` 第一层统一为「资料与来源 / 项目 / 工具 / 更多设置」，
@@ -192,6 +202,10 @@ open 'http://127.0.0.1:8642/?desktop=1'
 | GET | `/api/audit/evidence/{audit_id}/{poc_id}` | 单条 PoC Evidence |
 | GET | `/api/audit/rea/{audit_id}/{filename}` | bundle 引用过的 REA Evidence/facts（allow-list） |
 | GET | `/api/audit/jobs/{job_id}` | CLI 审计作业状态（内存态） |
+| GET | `/api/evolution` | 进化台 active Genome、receipts 与账本状态 |
+| POST | `/api/evolution/demo` | 跑离线 Arena；候选待操作员晋级 |
+| POST | `/api/evolution/promote` | `{"receipt_id": ...}` 人工晋级 |
+| POST | `/api/evolution/rollback` | 回滚到上一代 |
 
 实现要点：运行在服务进程内的线程中驱动真实 runtime；观察者线程每 ~120ms 从 SQLite
 WAL 只读连接取已提交事件，重建快照推给浏览器。静态文件一律 `Cache-Control: no-cache`，

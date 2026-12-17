@@ -20,9 +20,7 @@
    这里只放“生成 HTML 的纯函数”，状态机与事件接线仍在 app.js。 */
 
 import { esc, num } from "./format.js";
-import { aggregateTargets, targetLabel } from "./gov-workbench.js";
-import { aiAvatarHtml } from "./ai-avatar.js";
-import { botStatusLabel } from "./gov-bots.js";
+import { aggregateTargets } from "./gov-workbench.js";
 
 /* 侧栏导航已清空:治理台不再作为侧栏条目——两区对话面由区切换器直达
    （Work → 新对话,Governance → 治理台）。此处只留两区定义与切换器渲染。 */
@@ -222,7 +220,7 @@ export function chatRowsHtml(threads, options) {
     ? '<button class="side-more" type="button" data-chat-more>显示全部 · 还有 ' + rest + " 条</button>"
     : "";
   if (!list.length) {
-    return '<div class="section-empty">还没有对话——在上面输入框里说第一句</div>' + more;
+    return '<div class="section-empty">对话会出现在这里</div>' + more;
   }
   const pinnedOf = opts.pinnedOf || function () { return false; };
   const items = list.map(function (thread) {
@@ -274,12 +272,6 @@ export function quickStartHtml(state) {
     + "</div>";
 }
 
-/* 侧栏版本：header 的 flavor 徽章只在工作侧栏出现（Kimi Work 的 sidebar-flavor-badge）；
-   对话侧栏（网页版）header 只有 logo 与折叠钮。 */
-export function panelHeadHtml(count, label) {
-  return "<span>" + esc(label) + '</span><span class="side-count">' + num(count || 0) + "</span>";
-}
-
 /* 治理区历史（Kimi 式分区历史）：审计记录按日期分组（今天/昨天/更早）。
    数据源 = /api/audit/bundles 的服务端事实；行点击深链 #/audit/<dir>
    进审计台详情面。Work 区看到的是对话/任务历史，Governance 区看到的是
@@ -326,17 +318,11 @@ export function govHistorySectionHtml(bundles) {
   const total = rows.length;
   const inner = total
     ? '<div class="side-block-inner"><nav class="nav" data-gov-hist-nav>' + body + "</nav></div>"
-    : '<div class="section-empty">还没有治理记录——在团队派活，或开始一次审计。</div>';
+    : '<div class="section-empty">治理记录会出现在这里</div>';
   return sectionHeadHtml("审计记录", { key: "govhist" }, total) + inner;
 }
 
 /* 对话分组标题（kimi.com 的 history 段）。 */
 export function chatSectionHtml(count) {
   return sectionHeadHtml("对话", { key: "chats" }, count);
-}
-
-/* 任务分组标题（Kimi Work 的 Tasks 段）：标题可折叠；任务从主区 composer 发起。 */
-export function taskSectionHtml(count) {
-  return sectionHeadHtml("任务", { key: "tasks" }, count || 0)
-    .replace('class="side-count"', 'class="side-count" data-task-count');
 }

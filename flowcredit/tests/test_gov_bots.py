@@ -209,12 +209,15 @@ class GovBotServiceTest(unittest.TestCase):
         self.assertEqual(len(snapshot["bots"][0]["routines"]), 1)
 
     def test_routine_fires_due_run_with_trigger(self):
-        now = datetime.now()
+        # A fixed wall-clock time keeps this deterministic across midnight:
+        # "now - 1 minute" at 00:00 is 23:59, and tomorrow at 00:00 is then
+        # *before* today's due time.
+        now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
         due = (now - timedelta(minutes=1)).strftime("%H:%M")
         routine = self.service.create_routine("auditor", {
             "target": "fixtures/demo-target", "frequency": "每天", "time": due,
         })
-        fired = self.service.fire_due(now + timedelta(days=1))
+        fired = self.service.fire_due(now)
         self.assertEqual(len(fired), 1)
         run = wait_run(self.service, fired[0]["run_id"])
         self.assertEqual(run["trigger"], "routine")
@@ -224,7 +227,7 @@ class GovBotServiceTest(unittest.TestCase):
         self.assertEqual(updated["last_status"], "done")
 
     def test_paused_routine_does_not_fire_and_can_be_deleted(self):
-        now = datetime.now()
+        now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
         due = (now - timedelta(minutes=1)).strftime("%H:%M")
         routine = self.service.create_routine("auditor", {
             "target": "fixtures/demo-target", "frequency": "每天", "time": due,

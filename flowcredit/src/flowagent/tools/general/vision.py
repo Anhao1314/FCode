@@ -12,12 +12,14 @@ budget reservation.
 from __future__ import annotations
 
 import math
+import secrets
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from ...core.contracts import AgentError
+from ...runtime.budget import classify_usage
 from ...providers.vision import (
     MAX_QUESTIONS,
     VisionClient,
@@ -254,37 +256,97 @@ class VisionRuntime:
             self.settings, len(data), width, height, prompt_chars,
         )
         budget = self.budget_factory() if self.budget_factory is not None else None
+        model_call_id = f"mc-{secrets.token_hex(8)}"
+        provider_request_id = f"pr-{secrets.token_hex(8)}"
+        vision_model = str(getattr(self.settings, "model", "") or "")
+        # The real vision client wraps a CompatClient whose transport retries.
+        # Bind that transport's own attempt sink so every HTTP attempt is
+        # recorded — not one synthetic pair around the whole call. Clients
+        # without an inner transport (test doubles) fall back to one pair.
+        inner = getattr(self.client, "client", None)
+        transport_bound = False
+        if budget is not None and inner is not None and hasattr(inner, "request_sink"):
+            _attempts = {"n": 0}
+
+            def _attempt_sink(event: dict, _budget=budget, _call=model_call_id) -> None:
+                # Same retry rule as Work and Chat: a second attempt preflights
+                # its own reservation before dispatch, and a refusal aborts it.
+                if event.get("phase") == "started":
+                    _attempts["n"] += 1
+                    if _attempts["n"] > 1:
+                        _budget.reserve_provider_request(
+                            request_id=event["request_id"], model_call_id=_call,
+                            tokens=reserve_tokens, cost_microusd=reserve_cost,
+                            source="vision-retry",
+                        )
+                _budget.record_provider_request(model_call_id=_call, **event)
+
+            inner.request_sink = _attempt_sink
+            transport_bound = True
+        if budget is not None and not transport_bound:
+            budget.record_provider_request(
+                request_id=provider_request_id, phase="started",
+                model_call_id=model_call_id, provider="vision",
+                model=vision_model,
+            )
         if budget is not None:
-            budget.charge_call(tokens=reserve_tokens, cost_microusd=reserve_cost)
+            # Charge before dispatch (unchanged); the attempt evidence comes
+            # from the transport when it can report itself.
+            budget.charge_call(
+                tokens=reserve_tokens, cost_microusd=reserve_cost,
+                model_call_id=model_call_id, source="vision-model",
+            )
         started = time.perf_counter()
-        result = self.client.inspect(
-            data,
-            media_type,
-            questions=cleaned,
-            kind=kind,
-            choices=cleaned_choices,
-            detail=str(arguments.get("detail") or "") or None,
-        )
+        try:
+            result = self.client.inspect(
+                data,
+                media_type,
+                questions=cleaned,
+                kind=kind,
+                choices=cleaned_choices,
+                detail=str(arguments.get("detail") or "") or None,
+            )
+        except Exception as error:  # noqa: BLE001 — record the boundary, then re-raise
+            if budget is not None and not transport_bound:
+                budget.record_provider_request(
+                    request_id=provider_request_id, phase="finished",
+                    model_call_id=model_call_id, provider="vision",
+                    model=vision_model, outcome="unknown",
+                    retry_reason=type(error).__name__[:40],
+                )
+            raise
+        if budget is not None and not transport_bound:
+            budget.record_provider_request(
+                request_id=provider_request_id, phase="finished",
+                model_call_id=model_call_id, provider="vision",
+                model=vision_model, outcome="ok",
+            )
         latency_ms = int((time.perf_counter() - started) * 1000)
         usage = dict(result.get("usage") or {})
-        usage_reported = bool(
-            usage.get("total_tokens") or usage.get("prompt_tokens") or usage.get("completion_tokens")
-        )
-        actual_tokens = int(usage.get("total_tokens") or (
-            int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
-        ) or reserve_tokens)
-        actual_cost = int(usage.get("cost_microusd") or 0) if usage_reported else reserve_cost
+        # Same rule as Work and Chat: the local reserve is never presented as a
+        # measurement. A reply without usage keeps its reservation; a partial
+        # block keeps only what it actually reported.
+        facts = classify_usage(usage or None)
+        settlement = None
         if budget is not None:
-            budget.settle_call(
+            settlement = budget.settle_usage(
+                facts,
                 reserved_tokens=reserve_tokens,
                 reserved_cost_microusd=reserve_cost,
-                actual_tokens=actual_tokens,
-                actual_cost_microusd=actual_cost,
+                model_call_id=model_call_id, source="vision-model",
             )
         usage.update({
             "reserved_tokens": reserve_tokens,
             "reserved_cost_microusd": reserve_cost,
-            "usage_reported": usage_reported,
+            "usage_status": facts.status,
+            "usage_source": facts.source,
+            "usage_reported": facts.known,
+            "known_tokens": facts.tokens,
+            "known_cost_microusd": facts.cost_microusd,
+            **({k: v for k, v in {
+                "retained_tokens": settlement.retained_tokens,
+                "retained_cost_microusd": settlement.retained_cost_microusd,
+            }.items()} if settlement is not None else {}),
         })
         image = {
             "path": str(evidence.relative_to((self.run_root / "vision").resolve())),

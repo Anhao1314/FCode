@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import socket
 import time
 from http.client import HTTPConnection, HTTPSConnection
@@ -79,7 +80,8 @@ class _MockProvider:
         self.model = model
 
     def stream(self, messages: list[dict[str, Any]],
-               tools: list[dict[str, Any]] | None = None) -> Iterator[dict[str, Any]]:
+               tools: list[dict[str, Any]] | None = None,
+               call_id: str = "") -> Iterator[dict[str, Any]]:
         if tools and messages and messages[-1].get("role") == "user":
             scripted_tools = (os.environ.get("FCODE_CHAT_MOCK_TOOLS") or "").strip()
             if scripted_tools:
@@ -149,9 +151,34 @@ class _RemoteProvider:
         self.config = config
         self.name = config.key
         self.model = config.model
+        #: Optional callable(dict) receiving transport-attempt boundaries.
+        #: Wired by the answer stream to the resource ledger; None keeps the
+        #: provider usable in tests and in the connection probe.
+        self.request_sink = None
+
+    def _emit(self, event: dict[str, Any]) -> None:
+        sink = self.request_sink
+        if sink is not None:
+            sink(event)
+
+    def _request_payload(self, messages: list[dict[str, Any]],
+                         tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+        payload = {
+            "model": self.config.model,
+            "messages": messages,
+            "stream": True,
+            self.config.completion_field: self.config.max_completion_tokens,
+        }
+        if tools:
+            payload["tools"] = tools
+        if self.config.supports_effort and self.config.reasoning_effort:
+            payload["reasoning_effort"] = self.config.reasoning_effort
+        return payload
 
     def stream(self, messages: list[dict[str, Any]],
-               tools: list[dict[str, Any]] | None = None) -> Iterator[dict[str, Any]]:
+               tools: list[dict[str, Any]] | None = None,
+               call_id: str = "") -> Iterator[dict[str, Any]]:
+        call_id = call_id or getattr(self, "model_call_id", "")
         parsed = urlsplit(self.config.base_url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise AgentError("CHAT_CONFIG_INVALID", f"invalid base URL {self.config.base_url!r}")
@@ -172,19 +199,20 @@ class _RemoteProvider:
         }
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
-        payload = {
-            "model": self.config.model,
-            "messages": messages,
-            "stream": True,
-            self.config.completion_field: self.config.max_completion_tokens,
-        }
-        if tools:
-            payload["tools"] = tools
+        payload = self._request_payload(messages, tools)
+        request_id = f"pr-{secrets.token_hex(8)}"
+        meta = {"provider": self.config.key, "model": self.config.model,
+                "attempt": 1}
+        self._emit({"request_id": request_id, "phase": "started",
+                    **meta})
         try:
             connection.request("POST", path, body=json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers=headers)
             response = connection.getresponse()
             if response.status != 200:
                 body = response.read(2_000).decode("utf-8", errors="replace")
+                self._emit({"request_id": request_id, "phase": "finished",
+                            "outcome": "http_error",
+                            "http_status": int(response.status), **meta})
                 raise AgentError(
                     "CHAT_PROVIDER_ERROR",
                     f"{self.config.key} HTTP {response.status}: {body[:300]}",
@@ -229,6 +257,10 @@ class _RemoteProvider:
                             slot["name"] = function["name"]
                         if isinstance(function.get("arguments"), str):
                             slot["arguments"] += function["arguments"]
+                            if len(slot["arguments"]) > 200_000:
+                                raise ValueError(
+                                    "streamed tool call arguments exceeded the 200000-char cap"
+                                )
                 finish = choice.get("finish_reason")
                 if finish:
                     yield {"finish_reason": str(finish)}
@@ -239,11 +271,20 @@ class _RemoteProvider:
             ]
             if completed:
                 yield {"tool_calls": completed}
+            self._emit({"request_id": request_id, "phase": "finished",
+                        "outcome": "ok",
+                        "http_status": 200, **meta})
         except (socket.timeout, TimeoutError) as error:
+            self._emit({"request_id": request_id, "phase": "finished",
+                        "outcome": "unknown",
+                        "retry_reason": "timeout", **meta})
             raise AgentError("CHAT_TIMEOUT", f"{self.config.key} stream timed out: {error}")
         except AgentError:
             raise
         except OSError as error:
+            self._emit({"request_id": request_id, "phase": "finished",
+                        "outcome": "unknown",
+                        "retry_reason": "transport", **meta})
             raise AgentError("CHAT_STREAM_FAILED", f"{self.config.key} stream failed: {error}")
         finally:
             try:

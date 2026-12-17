@@ -87,7 +87,13 @@ export function createSettings(deps) {
       ? (store.check.ok ? `链验证通过 · ${store.check.events} events` : `链断裂 · ${store.check.reason}`)
       : "当前没有加载运行");
     const health = d.getHealth();
-    setText("settings-repo", health && health.repo ? `${health.repo}/flowcredit/viewer/runs` : "—");
+    const identity = health?.identity;
+    const build = identity?.build;
+    setText("settings-version", build?.version || "—");
+    setText("settings-build", health?.live && identity?.status === "ok" && build?.id
+      ? `启动构建 ${build.id.slice(0, 12)}`
+      : "运行版本未核实");
+    setText("settings-repo", identity?.stateRoot?.runs || "—");
   }
 
   function renderSettings() {

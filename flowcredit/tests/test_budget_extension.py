@@ -201,7 +201,7 @@ class BudgetTokenAndApplyTests(unittest.TestCase):
     def test_off_tier_is_recorded_as_configured_policy_not_operator(self) -> None:
         driver = _driver()
         driver.run.approval = "off"
-        result = grant(BudgetChannel(driver), reason="自动档", extra_calls=1)
+        result = grant(BudgetChannel(driver), reason="自动档", extra_calls=2)
         self.assertEqual(result["decision_source"], "configured_policy_auto")
 
     def test_tool_schema_exposes_tokens(self) -> None:

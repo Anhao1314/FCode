@@ -264,6 +264,75 @@ class RuntimeLoopTests(unittest.TestCase):
         self.assertIn("GOOD1", content)
         self.assertNotIn("GOOD2", content)
 
+    def test_a_draft_pass_does_not_outrank_structure_progress(self) -> None:
+        """A scene-only draft must not become the best candidate forever.
+
+        ``draft`` passes as soon as the scene is non-empty and its check score
+        is 100. Carrying that score into ``structure`` makes every later edit
+        look like no progress (even when it fixes hooks and raises the static
+        score), stalls the run after three edits, and restores the scene-only
+        bytes on failure. Best-candidate selection is per stage.
+        """
+
+        def seed_present(context: CheckContext, registry: CheckRegistry) -> CheckResult:
+            ok = "SEED" in context.artifact.content
+            return CheckResult(
+                name="seed.present", passed=ok, status="pass" if ok else "fail",
+                score=100 if ok else 0,
+                issues=() if ok else ("seed missing",),
+                artifact_sha256=context.artifact.sha256,
+            )
+
+        def score_gate(context: CheckContext, registry: CheckRegistry) -> CheckResult:
+            content = context.artifact.content
+            score = 80 if "S3" in content else 60 if "S2" in content else 40 if "S1" in content else 0
+            return CheckResult(
+                name="score.gate", passed=False, status="fail", score=score,
+                issues=("not done",),
+                required_fixes=({"code": "NOT_DONE", "message": "keep going"},),
+                artifact_sha256=context.artifact.sha256,
+            )
+
+        manifest = CapabilityManifest(
+            kind="test.stages", when="unit tests", input_schema={}, output_schema={},
+            stages=(
+                StageSpec("draft", ("edit_file",), ("seed.present",),
+                          BudgetSpec(calls=4, tokens=10_000)),
+                StageSpec("structure", ("edit_file",), ("score.gate",),
+                          BudgetSpec(calls=4, tokens=10_000)),
+            ),
+            checks=(CheckSpec("seed.present"), CheckSpec("score.gate")),
+            artifact_path="index.html", result_path="RESULT.md",
+        )
+        actions = [
+            Action("edit_file", {"old_text": "ONE", "new_text": "SEED"}),
+            Action("edit_file", {"old_text": "SEED", "new_text": "SEED S1"}),
+            Action("edit_file", {"old_text": "SEED S1", "new_text": "SEED S1 S2"}),
+            Action("edit_file", {"old_text": "SEED S1 S2", "new_text": "SEED S1 S2 S3"}),
+        ]
+        runtime = CapabilityRuntime(
+            manifest=manifest,
+            store=self.stack.store,
+            checks=CheckRegistry()
+            .register("seed.present", seed_present)
+            .register("score.gate", score_gate),
+            proposer=Scripted(*actions),
+            gate=ActionGate(),
+            child_run_id="cap-test-stage-best",
+        )
+        result = runtime.run("keep improving")
+        self.assertEqual(result.status, "failed")
+        # The proposer is exhausted after the fourth edit; that is an artifact
+        # failure, not a quality stall after the third.
+        self.assertEqual(result.reason, "ARTIFACT_CHECK_FAILED")
+        # Four applied edits plus the exhausted proposer call.
+        self.assertEqual(result.to_dict()["budget"]["calls_used"], 5)
+        # Failure must publish the latest structure verdict, not the draft pass.
+        self.assertEqual(result.quality["status"], "fail")
+        self.assertEqual(result.quality["score"], 80)
+        content = self.stack.store.snapshot().content
+        self.assertIn("S3", content)
+
     def test_two_rounds_without_artifact_delta_stop_the_runtime(self) -> None:
         manifest = one_stage_manifest(calls=10)
         no_op = Action("edit_file", {"old_text": "ONE", "new_text": "ONE"})

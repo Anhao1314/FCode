@@ -89,7 +89,7 @@ function controlledStream() {
   return control;
 }
 
-function harness() {
+function harness(startIntake = () => {}) {
   fakeDocument();
   globalThis.requestAnimationFrame = callback => callback();
   const chat = {
@@ -181,8 +181,7 @@ function harness() {
     parseSseFrame,
     renderMarkdown: text => String(text),
     copyText: async () => true,
-    startIntake() {},
-    threadOrigin: () => ({}),
+    startIntake,
     adoptDefaultChatModel() {},
     loadChatModels() {},
     getHealth: () => ({ live: true }),
@@ -1095,4 +1094,18 @@ test("追加下一页后剩余数按服务端累计行数重算，本地占位�
   live.control.send({ type: "done", message: { id: "live-m", text: "done" } });
   live.control.close();
   await live.running;
+});
+
+test("转为任务只提交用户选择的消息引用，不发送对话副本", () => {
+  const calls = [];
+  const h = harness((...args) => calls.push(args));
+  const text = "文".repeat(2000) + "保留末尾";
+  h.chat.current = { id: "chat-1", messages: [
+    { id: "u", role: "user", text }, { id: "a", role: "assistant", text: "private" },
+  ] };
+  h.ui.delegateChatMessage("a");
+  h.ui.delegateChatMessage("u");
+  assert.deepEqual(calls, [[text, { origin: {
+    version: "fcode.chat-origin/v2", threadId: "chat-1", messageId: "u",
+  } }]]);
 });

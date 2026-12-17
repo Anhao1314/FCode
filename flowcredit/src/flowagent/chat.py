@@ -38,6 +38,7 @@ from .chat_config import (
     CHAT_CONFIG_VERSION,
     CHAT_PROVIDER_KEYS,
     CONFIGURABLE_PROVIDERS,
+    KIMI_CHAT_EFFORT_MODELS,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS,
     MAX_ATTACHMENTS_BYTES,
@@ -61,8 +62,20 @@ from .chat_provider import (  # noqa: F401 - re-exported transport
 from .core.contracts import AgentError, Task
 from .core.receipts import ReceiptStore
 from .core.store import TaskStore, utc_now
+from .core.task_context import chat_history, replay_tool_groups
 from .pacing import pace_key, reserve_slot
-from .runtime.budget import Budget, BudgetLimits
+from .chat_recovery import (
+    CHAT_RECONCILED,
+    call_identity,
+    find_unfinished,
+    is_duplicate,
+    reconcile_record,
+    recovery_events,
+    validate_evidence,
+)
+from .runtime.budget import (Budget, BudgetLimits, find_budget_request,
+                             unfinished_requests, plan_adjustment,
+                             replay_limits)
 
 
 from .chat_protocol import (  # noqa: F401 - re-exported protocol helpers
@@ -108,7 +121,7 @@ _WORKSPACE_LIST_SKIP_DIRS = {
 
 
 CHAT_SYSTEM_PROMPT = (
-    "你是 FixAccept 里的对话助手。用中文、清楚、简洁地回答。"
+    "你是 FCode 里的对话助手。用中文、清楚、简洁地回答。"
     "问候、寒暄、探活这类消息直接回答，不调用任何工具；"
     "工具只在回答当前问题确实需要工作区事实时才用，一次够用就不重复调用。"
     "你可以调用只读工具查看工作区（ls_workspace 列目录、search_codebase 按语义"
@@ -122,13 +135,103 @@ CHAT_SYSTEM_PROMPT = (
     '{"goal": "把任务写成一句明确的目标（5–600 字）", "mode": "script", '
     '"sources": [], "reason": "为什么需要执行（可选）"}\n'
     "```\n"
-    "mode 只能是 script（在工作区写文件并运行）或 research（抓取公开来源）；"
-    "research 必须在 sources 里给 1–5 个真实的 http(s) URL。"
+    "goal 必须保留用户原始目标要求的最终交付物、格式与关键约束，不能把视频、图片、报告等目标改成实现脚本、网页或中间产物；"
+    "mode 只能是 script（在工作区写文件并运行）、open（由模型按目标自主规划步骤，适合创作、生成、分析等非固定脚本任务）"
+    "或 research（抓取公开来源）；research 必须在 sources 里给 1–5 个真实的 http(s) URL。"
     "提案只是确认卡，用户点“开始执行”后才会创建受治理的委托运行。"
-    "不需要执行时不要输出这个块。不知道就直说，不要编造。"
+    "需要展示结构化数据时，可以在回答中附一个 ```fcode-ui 代码块，内容必须是"
+    "版本 1 的 JSON：{\"version\":1,\"type\":\"table|bar|progress|evidence\",\"title\":\"...\"}。"
+    "table 需 columns（1–6 个字符串）与 rows（≤30 行）；bar 需 items（≤20 个 "
+    "{label,value}）和可选 unit；progress 需 value、max（0≤value≤max）和可选 unit；"
+    "evidence 需 reference、summary。只允许这些字段，不执行 HTML/JS，也不代表 Runtime "
+    "状态或证据链；字符串保持简短，不符合协议的块会按普通文本显示。"
+    "不需要执行时不要输出 fcode_action 块；没有结构化数据时也不要输出 fcode-ui 块。"
+    "不知道就直说，不要编造。"
 )
 
 DEFAULT_CHAT_LIMITS = BudgetLimits(60, 0, 300_000, 200_000)
+
+#: Chain event that freezes the limits of a thread created before
+#: REFORM-01B-3 — those have no ``budget_base`` in their task binding.
+CHAT_BUDGET_BASELINE = "chat_budget_baseline"
+
+#: Ledger dimension -> Task/HTTP field name.
+_BUDGET_FIELDS = {
+    "calls": "max_calls",
+    "reads": "max_reads",
+    "cost_microusd": "max_cost_microusd",
+    "tokens": "max_tokens",
+}
+
+
+def _unknown_occupation(store: TaskStore, scope: str) -> dict[str, Any]:
+    """Open transport attempts and the amount each may already have cost.
+
+    A request with a ``reserve_request`` row has an explicit reservation (the
+    pre-dispatch retry preflight). A first attempt has none: its coverage is
+    the model call's ``charge_call``, which still stands only while that call
+    has no settlement. Anything else is reported amount-unknown — never
+    guessed, and never subtracted from what the counters say.
+    """
+    reservations: dict[str, int] = {}
+    costs: dict[str, int] = {}
+    charges: dict[str, tuple[int, int]] = {}
+    settled: set[str] = set()
+    events = store.verified_budget_events(scope)
+    for event in events:
+        kind = event["kind"]
+        deltas = event.get("deltas") or {}
+        if kind == "reserve_request":
+            request_id = str(event.get("provider_request_id") or "")
+            reservations[request_id] = int(deltas.get("tokens") or 0)
+            costs[request_id] = int(deltas.get("cost") or 0)
+        elif kind == "charge_call":
+            charges[str(event.get("model_call_id") or "")] = (
+                int(deltas.get("tokens") or 0), int(deltas.get("cost") or 0),
+            )
+        elif kind in ("settle_call", "settle_usage"):
+            settled.add(str(event.get("model_call_id") or ""))
+    requests: list[dict[str, Any]] = []
+    known_tokens = 0
+    known_cost = 0
+    claimed_charges: set[str] = set()
+    for request in unfinished_requests(events):
+        request_id = request["request_id"]
+        if request_id in reservations:
+            amount = {"tokens": reservations[request_id],
+                      "cost_microusd": costs[request_id]}
+            covered_by = "reserve_request"
+        else:
+            model_call_id = str(request.get("model_call_id") or "")
+            charge = (
+                charges.get(model_call_id)
+                if model_call_id not in settled and model_call_id not in claimed_charges
+                else None
+            )
+            if charge is None:
+                amount = None
+                covered_by = "unknown"
+            else:
+                # One charge_call covers one logical call. If several attempts
+                # of that call are open, only the first can point at it; the
+                # rest are amount-unknown rather than double-counted.
+                claimed_charges.add(model_call_id)
+                amount = {"tokens": charge[0], "cost_microusd": charge[1]}
+                covered_by = "charge_call"
+        if amount is None:
+            requests.append({**request, "covered_by": covered_by, "reserved": None})
+            continue
+        known_tokens += int(amount["tokens"])
+        known_cost += int(amount["cost_microusd"])
+        requests.append({**request, "covered_by": covered_by, "reserved": amount})
+    return {
+        "requests": requests,
+        "known_floor_tokens": known_tokens,
+        "known_floor_cost_microusd": known_cost,
+        # True only when every open attempt's occupation is quantified; the
+        # floor totals must not be read as the full unknown exposure otherwise.
+        "complete": all(item["reserved"] is not None for item in requests),
+    }
 
 
 def merge_action(
@@ -154,7 +257,7 @@ def merge_action(
     if mode is not None:
         key = str(mode).strip().lower()
         if key not in ACTION_MODES:
-            raise ValueError("mode must be script or research")
+            raise ValueError("mode must be script, open or research")
         merged["mode"] = key
     if sources is not None:
         clean: list[str] = []
@@ -171,6 +274,8 @@ def merge_action(
             merged.pop("sources", None)
     if not str(merged.get("goal") or "").strip():
         raise ValueError("the proposal carries no goal")
+    if len(str(merged["goal"]).strip()) > 600:
+        raise ValueError("goal must be at most 600 characters")
     merged.setdefault("mode", "script")
     return merged
 
@@ -312,6 +417,247 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                 "FCODE_CHAT_MAX_COST_MICROUSD", DEFAULT_CHAT_LIMITS.max_cost_microusd
             ),
             max_tokens=_env_int("FCODE_CHAT_MAX_TOKENS", DEFAULT_CHAT_LIMITS.max_tokens),
+        )
+
+    @staticmethod
+    def _limits_from_mapping(raw: Any, *, where: str) -> BudgetLimits:
+        if not isinstance(raw, dict):
+            raise AgentError("CHAT_BUDGET_BASE_INVALID", f"{where}: limits must be an object")
+        values: dict[str, int] = {}
+        for field in ("max_calls", "max_reads", "max_cost_microusd", "max_tokens"):
+            value = raw.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise AgentError(
+                    "CHAT_BUDGET_BASE_INVALID",
+                    f"{where}: {field} must be a non-negative integer",
+                )
+            values[field] = value
+        return BudgetLimits(**values)
+
+    def _baseline_for(self, task: Task, events: list[dict[str, Any]]) -> tuple[BudgetLimits, str]:
+        """Project a base from the same verified history used for extensions."""
+        stored = (task.binding or {}).get("budget_base")
+        if stored is not None:
+            return self._limits_from_mapping(stored, where="binding.budget_base"), "binding"
+        for event in events:
+            if event["type"] == CHAT_BUDGET_BASELINE:
+                detail = event["payload"].get("detail") or {}
+                return (self._limits_from_mapping(detail.get("limits"), where="chat_budget_baseline.limits"),
+                        "legacy-migration")
+        return self.limits(), "legacy-unfrozen"
+
+    @staticmethod
+    def _migration(base: BudgetLimits) -> dict[str, Any]:
+        return {
+            "limits": base.to_dict(),
+            "source": "legacy-migration",
+            "note": (
+                "original limits unknown: this thread predates persisted "
+                "baselines; environment defaults captured at first use"
+            ),
+            "captured_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    def _budget_history(self, thread_id: str) -> tuple[BudgetLimits, str, list[dict[str, Any]]]:
+        """Freeze a missing legacy base exactly once, never upgrading a read."""
+        task, events = self._load_history(thread_id)
+        base, source = self._baseline_for(task, events)
+        if source == "legacy-unfrozen":
+            # Another process can win between reads. Recheck after BEGIN IMMEDIATE.
+            with self.store.transaction():
+                task, events = self._load_history(thread_id)
+                base, source = self._baseline_for(task, events)
+                if source == "legacy-unfrozen":
+                    source = "legacy-migration"
+                    self.store.save(task, task.sequence, CHAT_BUDGET_BASELINE, self._migration(base))
+                    # Migration supplies the base and has no extension delta.
+        return base, source, events
+
+    def effective_limits(self, thread: Task | str) -> BudgetLimits:
+        """Derive caps from persisted history even for a stale caller object."""
+        base, _, events = self._budget_history(thread if isinstance(thread, str) else thread.id)
+        effective, _ = replay_limits(base, events, allow_legacy_resume=False)
+        return effective
+
+    def budget_report(self, thread_id: str, *, freeze: bool = False) -> dict[str, Any]:
+        """Budget state for one thread, separating confirmed use from unknowns.
+
+        ``budget`` keeps the established snapshot shape (used/remaining/limits).
+        ``unknown_occupation`` lists transport attempts that were dispatched but
+        never answered, with the amount each one may already have cost. Those
+        amounts are floors, not confirmed spend: the provider never reported.
+        """
+        if freeze:
+            self._budget_history(thread_id)
+        with self.store.read_snapshot():
+            return self._budget_report(*self._load_history(thread_id))
+
+    def _budget_report(self, task: Task, events: list[dict[str, Any]]) -> dict[str, Any]:
+        base, source = self._baseline_for(task, events)
+        effective, diagnostics = replay_limits(base, events, allow_legacy_resume=False)
+        scope = f"chat:{task.id}"
+        return {
+            "budget": Budget(self.store, scope, effective).snapshot(),
+            "baseline": base.to_dict(),
+            "baseline_source": source,
+            "limits": effective.to_dict(),
+            "chain_diagnostics": diagnostics,
+            "unknown_occupation": _unknown_occupation(self.store, scope),
+        }
+
+    @staticmethod
+    def _extension_duplicate(
+        detail: dict[str, Any], *, total: dict[str, int] | None,
+        delta: dict[str, int] | None,
+    ) -> dict[str, Any] | None:
+        """Return the stored record when a replay asks for the same grant."""
+        before = dict(detail.get("before") or {})
+        after = dict(detail.get("after") or {})
+        requested = dict(detail.get("requested") or {})
+        wanted: dict[str, int] = {}
+        for dimension, field in _BUDGET_FIELDS.items():
+            current = int(before.get(field) or 0)
+            if total is not None:
+                wanted[field] = int(total.get(dimension, current))
+            elif delta is not None:
+                wanted[field] = current + int(delta.get(dimension, 0))
+            else:
+                wanted[field] = current
+        stored_after = {field: int(after.get(field) or 0) for field in _BUDGET_FIELDS.values()}
+        stored_asked = {
+            field: int(before.get(field) or 0) + int(requested.get(dimension) or 0)
+            for dimension, field in _BUDGET_FIELDS.items()
+        }
+        if wanted == stored_after or wanted == stored_asked:
+            return dict(detail)
+        return None
+
+    def adjust_budget(
+        self,
+        thread_id: str,
+        *,
+        reason: str,
+        request_id: str = "",
+        total: dict[str, Any] | None = None,
+        delta: dict[str, Any] | None = None,
+        operator: str = "console-operator",
+        auth: str = "unknown",
+    ) -> dict[str, Any]:
+        """Extend one thread's caps through the same bounded rule Work uses.
+
+        ``plan_adjustment`` caps a single grant at half the immutable base per
+        dimension and cumulative grants at the base again (2x). The request id
+        makes a retried operator action idempotent; the same id with different
+        limits is a conflict, never a second grant. Chat has no model-facing
+        extension tool: only this operator entry can widen a thread.
+        """
+        clean_reason = str(reason or "").strip()
+        if not clean_reason:
+            raise AgentError(
+                "CHAT_BUDGET_REASON_REQUIRED",
+                "a budget extension requires a reason",
+            )
+        if total is None and delta is None:
+            raise AgentError("BUDGET_EXTENSION_INVALID", "pass total or delta")
+        if total is not None and delta is not None:
+            raise AgentError("BUDGET_EXTENSION_INVALID", "pass total or delta, not both")
+        if total is not None:
+            total = {key: value for key, value in dict(total).items()
+                     if key in _BUDGET_FIELDS and value is not None}
+            if not total:
+                raise AgentError("BUDGET_EXTENSION_INVALID", "no budget dimension was named")
+        if delta is not None:
+            delta = {key: value for key, value in dict(delta).items()
+                     if key in _BUDGET_FIELDS and value is not None}
+            if not delta:
+                raise AgentError("BUDGET_EXTENSION_INVALID", "no budget dimension was named")
+        for name, amounts in (("total", total), ("delta", delta)):
+            for key, value in dict(amounts or {}).items():
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise AgentError(
+                        "BUDGET_EXTENSION_INVALID",
+                        f"{name}.{key} must be a non-negative integer",
+                    )
+        base, baseline_source, _ = self._budget_history(thread_id)
+        scope = f"chat:{thread_id}"
+        granted_id = str(request_id or "").strip()
+        for _ in range(4):
+            fresh, events = self._load_history(thread_id)
+            current, _diagnostics = replay_limits(
+                base, events, allow_legacy_resume=False,
+            )
+            if not granted_id:
+                granted_id = f"operator-chat-{secrets.token_hex(6)}"
+            existing = find_budget_request(events, granted_id)
+            if existing is not None:
+                duplicate = self._extension_duplicate(
+                    existing, total=total, delta=delta,
+                )
+                if duplicate is None:
+                    raise AgentError(
+                        "CHAT_BUDGET_CONFLICT",
+                        f"requestId {granted_id!r} was already used with other limits",
+                    )
+                return {
+                    "thread_id": thread_id,
+                    "request_id": granted_id,
+                    "duplicate": True,
+                    "baseline_source": baseline_source,
+                    **duplicate,
+                    "state": self.budget_report(thread_id),
+                }
+            adjustment = plan_adjustment(base, current, total=total, delta=delta)
+            if adjustment.exhausted:
+                raise AgentError(
+                    "CHAT_BUDGET_CAP_REACHED",
+                    "no extension headroom remains within the 2x base cap",
+                )
+            used = Budget(self.store, scope, adjustment.after).snapshot()
+            if (
+                used["calls_used"] > adjustment.after.max_calls
+                or used["reads_used"] > adjustment.after.max_reads
+                or used["cost_used_microusd"] > adjustment.after.max_cost_microusd
+                or used["tokens_used"] > adjustment.after.max_tokens
+            ):
+                raise AgentError(
+                    "CHAT_BUDGET_BELOW_USAGE",
+                    "new limits are below current usage",
+                )
+            # The CAS token comes from the same read as the adjustment plan.
+            try:
+                self._append(fresh, "budget_adjusted", {
+                    "policy_version": 2,
+                    "request_id": granted_id,
+                    "by": operator,
+                    "decision_source": "operator",
+                    "auth": auth,
+                    "reason": clean_reason[:600],
+                    "before": adjustment.before.to_dict(),
+                    "after": adjustment.after.to_dict(),
+                    "requested": adjustment.requested,
+                    "granted": adjustment.granted,
+                    "capped": adjustment.capped,
+                })
+            except AgentError as error:
+                if error.code != "SEQUENCE_CONFLICT":
+                    raise
+                continue
+            return {
+                "thread_id": thread_id,
+                "request_id": granted_id,
+                "duplicate": False,
+                "baseline_source": baseline_source,
+                "reason": clean_reason[:600],
+                "before": adjustment.before.to_dict(),
+                "after": adjustment.after.to_dict(),
+                "requested": adjustment.requested,
+                "granted": adjustment.granted,
+                "capped": adjustment.capped,
+                "state": self.budget_report(thread_id),
+            }
+        raise AgentError(
+            "CHAT_BUDGET_CONFLICT",
+            "budget extension raced with another writer; retry with the same requestId",
         )
 
     def _config_mtime_ns_on_disk(self) -> int | None:
@@ -467,7 +813,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         return info
 
     def chat_models(self) -> list[dict[str, Any]]:
-        """The exact provider catalog used by Work, governance and schedules."""
+        """Use the shared provider catalog with Chat transport capabilities."""
         self._refresh_config()
         from .providers.catalog import (
             merged_env,
@@ -489,6 +835,8 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         models: list[dict[str, Any]] = []
         for entry in entries:
             item = dict(entry, remote=entry["key"] != "mock")
+            if item["key"] == "kimi":
+                item["supportsEffort"] = item["model"] in KIMI_CHAT_EFFORT_MODELS
             if not item["available"]:
                 try:
                     resolve_chat_provider(item["key"], self._overrides_for(item["key"]))
@@ -791,10 +1139,174 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             self._config_mtime_ns = self._config_mtime_ns_on_disk()
         return self.config_snapshot()
 
+    # ---------------------------------------------------------- tool recovery
+
+    def open_tool_calls(self, thread_id: str | None = None) -> list[dict[str, Any]]:
+        """Dispatched tool calls with no durable result — Chat's half of the
+        shared recovery rule. Reads the chain; dispatches nothing."""
+        return self.recovery_status(thread_id)["open"]
+
+    def recovery_status(self, thread_id: str | None = None) -> dict[str, Any]:
+        """Classify interrupted and unresolved calls from one history per thread."""
+        thread_ids = [thread_id] if thread_id else self.store.ids("chat-")
+        awaiting: list[dict[str, Any]] = []
+        found: list[dict[str, Any]] = []
+        for tid in thread_ids:
+            _, events = self._load_history(tid)
+            for call in find_unfinished(events):
+                detail = dict(call.get("detail") or {})
+                found.append({
+                    "thread_id": tid,
+                    "call_id": str(detail.get("call_id") or ""),
+                    "tool": str(detail.get("name") or ""),
+                    "round": detail.get("round"),
+                    "arguments": detail.get("arguments"),
+                    "started_sequence": call.get("sequence"),
+                    "started_at": call.get("at") or "",
+                })
+            unknown = {}
+            resolved: set[str] = set()
+            for event in events:
+                detail = dict((event.get("payload") or {}).get("detail") or {})
+                key = call_identity(detail, event)
+                if event["type"] == "chat_tool_unknown" and key:
+                    unknown[key] = {"thread_id": tid, "call_id": key,
+                                    "tool": str(detail.get("name") or ""),
+                                    "round": detail.get("round"),
+                                    "recovered": bool(detail.get("recovered"))}
+                elif event["type"] == CHAT_RECONCILED and key:
+                    side_effect = str(detail.get("side_effect") or "")
+                    if side_effect in ("observed", "not_observed"):
+                        resolved.add(key)
+            awaiting.extend(item for key, item in unknown.items() if key not in resolved)
+        return {"open": found, "awaiting_operator": awaiting}
+
+    def recover_open_tool_calls(self) -> dict[str, Any]:
+        """Close every interrupted call as unknown — on startup, read-only safe.
+
+        Idempotent: once a call has its terminal result it is no longer open, so
+        a second pass writes nothing. Cross-process races surface as
+        ``SEQUENCE_CONFLICT``; the pass reloads and recomputes instead of
+        writing a duplicate.
+        """
+        recovered: list[dict[str, Any]] = []
+        scanned = 0
+        for thread_id in self.store.ids("chat-"):
+            scanned += 1
+            # A failure here is not swallowed: a recovery pass that cannot
+            # write must say so, not report "nothing to recover".
+            recovered.extend(self._recover_thread(thread_id))
+        return {"threads": scanned, "recovered": recovered}
+
+    def _recover_thread(self, thread_id: str) -> list[dict[str, Any]]:
+        for attempt in range(3):
+            try:
+                return self._recover_thread_once(thread_id)
+            except AgentError as error:
+                if error.code != "SEQUENCE_CONFLICT" or attempt == 2:
+                    raise
+        return []
+
+    def _recover_thread_once(self, thread_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            task, events = self._load_history(thread_id)
+            calls = find_unfinished(events)
+            recovered: list[dict[str, Any]] = []
+            for call in calls:
+                detail = dict(call.get("detail") or {})
+                call_id = str(detail.get("call_id") or "")
+                # One transaction for the trio: a crash between the unknown
+                # event and its terminal result would leave a half-closed call
+                # that a retry could close twice.
+                task = self.store.save_many(
+                    task,
+                    recovery_events(call, thread_id=thread_id,
+                                    assistant_id=f"a-recovered-{call_id}"),
+                )
+                recovered.append({
+                    "thread_id": thread_id, "call_id": call_id,
+                    "tool": str(detail.get("name") or ""),
+                    "round": detail.get("round"),
+                })
+            return recovered
+
+    def reconcile_tool_call(
+        self, thread_id: str, call_id: str, *,
+        side_effect: str, evidence: dict[str, Any], operator: str,
+        auth: str = "",
+    ) -> dict[str, Any]:
+        """Record an operator's finding about one unknown call.
+
+        Appends one ``chat_recovery_reconciled`` event; never dispatches, never
+        rewrites the original unknown event. A second identical request returns
+        the first record (``duplicate: True``) instead of writing again.
+        """
+        call = str(call_id or "").strip()
+        if not call:
+            raise AgentError("CHAT_CALL_INVALID", "callId is required")
+        who = str(operator or "").strip() or "console-operator"
+        clean = validate_evidence(side_effect, evidence)
+        with self._lock:
+            for attempt in range(3):
+                task, events = self._load_history(thread_id)
+                start = next((event for event in events
+                              if event["type"] == "chat_tool_started"
+                              and call_identity((event.get("payload") or {}).get("detail") or {}, event) == call),
+                             None)
+                if start is None:
+                    raise AgentError("CHAT_CALL_NOT_FOUND",
+                                     f"no tool call {call!r} on this thread")
+                existing = next(
+                    (dict((event.get("payload") or {}).get("detail") or {})
+                     for event in events
+                     if event["type"] == CHAT_RECONCILED
+                     and call_identity((event.get("payload") or {}).get("detail") or {}, event) == call),
+                    None,
+                )
+                if existing is not None:
+                    if is_duplicate(existing, side_effect, clean):
+                        return {**existing, "duplicate": True}
+                    # A different finding for the same call: the first record
+                    # stands. Refuse loudly instead of silently overwriting it.
+                    raise AgentError(
+                        "CHAT_RECONCILIATION_CONFLICT",
+                        "this call already has a reconciliation with a different "
+                        "side_effect or evidence; history is not rewritten",
+                        details={"call_id": call,
+                                 "recorded_side_effect": existing.get("side_effect")},
+                    )
+                # A reconciliation may arrive before the restart pass (a live
+                # server whose turn thread died). Close the open call with the
+                # same unknown events first, atomically, so the chain never says
+                # "reconciled but unfinished".
+                open_calls = {str((item.get("detail") or {}).get("call_id") or ""): item
+                              for item in find_unfinished(events)}
+                try:
+                    if call in open_calls:
+                        task = self.store.save_many(
+                            task,
+                            recovery_events(open_calls[call], thread_id=thread_id,
+                                            assistant_id=f"a-recovered-{call}"),
+                        )
+                    record = reconcile_record(
+                        dict((start.get("payload") or {}).get("detail") or {}),
+                        thread_id=thread_id, side_effect=side_effect,
+                        evidence=clean, operator=who, auth=auth,
+                    )
+                    self._append(task, CHAT_RECONCILED, record)
+                    return {**record, "duplicate": False}
+                except AgentError as error:
+                    if error.code != "SEQUENCE_CONFLICT" or attempt == 2:
+                        raise
+                    # Another writer advanced the chain: reload, then re-check
+                    # for an existing reconciliation before writing ours.
+                    continue
+        raise AgentError("CHAT_RECONCILIATION_CONFLICT", "reconciliation could not be recorded")
+
     def _thread_exists(self, thread_id: str) -> bool:
-        row = self.store._conn.execute(
+        row = self.store._fetch_one(
             "SELECT 1 FROM task WHERE id=?", (thread_id,)
-        ).fetchone()
+        )
         return row is not None
 
     def _create_thread(self, title: str) -> Task:
@@ -804,17 +1316,23 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             id=thread_id,
             principal="console-operator",
             objective=(title or "新对话")[:80],
-            binding={"kind": "chat"},
+            # The envelope is frozen at creation, exactly like a Work run's
+            # budget_base. Environment variables only decide a *new* thread's
+            # starting caps; they cannot move an existing thread's ceiling.
+            binding={"kind": "chat", "budget_base": self.limits().to_dict()},
             allowed_tools=[],
             model_grant={},
         )
         return self.store.create(task)
 
     def _load_task(self, thread_id: str) -> Task:
+        return self._load_history(thread_id)[0]
+
+    def _load_history(self, thread_id: str) -> tuple[Task, list[dict[str, Any]]]:
         if not thread_id.startswith("chat-"):
             raise AgentError("CHAT_THREAD_NOT_FOUND", f"no chat thread {thread_id!r}")
         try:
-            return self.store.load(thread_id)
+            return self.store.load_with_events(thread_id)
         except AgentError as error:
             if error.code == "TASK_NOT_FOUND":
                 raise AgentError("CHAT_THREAD_NOT_FOUND", f"no chat thread {thread_id!r}")
@@ -877,6 +1395,16 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
 
     def _append(self, task: Task, event: str, detail: dict[str, Any]) -> Task:
         with self._lock:
+            # Resolve legacy limits in the same CAS batch as the initiating
+            # turn. Later accounting must not advance the stream's sequence.
+            if (event in ("chat_user", "chat_edit", "chat_regenerate")
+                    and (task.binding or {}).get("budget_base") is None):
+                fresh, events = self._load_history(task.id)
+                base, source = self._baseline_for(fresh, events)
+                if source == "legacy-unfrozen":
+                    return self.store.save_many(task, [
+                        (CHAT_BUDGET_BASELINE, self._migration(base)), (event, detail),
+                    ])
             return self.store.save(task, task.sequence, event, detail)
 
     @staticmethod
@@ -885,11 +1413,22 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         return (compact[:30] + "…") if len(compact) > 30 else (compact or "新对话")
 
     def _replay(self, thread_id: str) -> list[dict[str, Any]]:
+        # Previewing the system prompt before a thread exists has no history.
+        try:
+            _, events = self._load_history(thread_id)
+        except AgentError as error:
+            if error.code != "CHAT_THREAD_NOT_FOUND":
+                raise
+            return []
+        return self._messages_from(events)
+
+    @staticmethod
+    def _messages_from(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Project the append-only events onto the active message branch."""
         messages: list[dict[str, Any]] = []
         superseded: set[str] = set()
         by_id: dict[str, dict[str, Any]] = {}
-        for event in self.store.events(thread_id):
+        for event in events:
             detail = (event.get("payload") or {}).get("detail") or {}
             kind = event["type"]
             seq = int(event["sequence"])
@@ -1043,14 +1582,14 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
     def list_threads(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 200))
         offset = max(0, int(offset))
-        rows = self.store._conn.execute(
+        rows = self.store._fetch_all(
             "SELECT t.id, t.body, t.updated_at FROM task t"
             " WHERE t.id LIKE 'chat-%' AND NOT EXISTS ("
             "   SELECT 1 FROM chat_thread_meta m"
             "   WHERE m.thread_id = t.id AND m.archived = 1)"
             " ORDER BY t.updated_at DESC LIMIT ? OFFSET ?",
             (limit, offset),
-        ).fetchall()
+        )
         threads = []
         for row in rows:
             try:
@@ -1065,12 +1604,12 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         return threads
 
     def thread_count(self) -> int:
-        row = self.store._conn.execute(
+        row = self.store._fetch_one(
             "SELECT COUNT(*) AS n FROM task t"
             " WHERE t.id LIKE 'chat-%' AND NOT EXISTS ("
             "   SELECT 1 FROM chat_thread_meta m"
             "   WHERE m.thread_id = t.id AND m.archived = 1)",
-        ).fetchone()
+        )
         return int(row["n"] or 0)
 
     def archive_thread(self, thread_id: str) -> dict[str, Any]:
@@ -1133,8 +1672,8 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         silently re-anchored — one proposal, one run.
         """
         with self._lock:
-            thread = self._load_task(thread_id)
-            messages = self._replay(thread_id)
+            thread, events = self._load_history(thread_id)
+            messages = self._messages_from(events)
             message = next((item for item in messages if item["id"] == message_id), None)
             if message is None or message.get("role") != "assistant":
                 raise AgentError("CHAT_MESSAGE_INVALID", "run anchor needs an assistant message")
@@ -1159,10 +1698,10 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         return {"thread_id": thread_id, "message_id": message_id, "run_id": run_id}
 
     def get_thread(self, thread_id: str) -> dict[str, Any]:
-        task = self._load_task(thread_id)
-        events = self.store.events(thread_id)
-        messages = self._replay(thread_id)
-        budget = Budget(self.store, f"chat:{thread_id}", self.limits()).snapshot()
+        with self.store.read_snapshot():
+            task, events = self._load_history(thread_id)
+            lifecycle = self._budget_report(task, events)
+        messages = self._messages_from(events)
         return {
             "id": thread_id,
             "title": task.objective or "新对话",
@@ -1170,7 +1709,13 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             "updated_at": events[-1]["at"] if events else "",
             "model": task.binding.get("model", ""),
             "messages": [self._public_message(message) for message in messages],
-            "budget": budget,
+            "budget": lifecycle["budget"],
+            # Baseline, effective limits, and the unknown (dispatched but
+            # unanswered) occupation — a reader must not fuse the last into
+            # confirmed spend.
+            "budget_lifecycle": {
+                key: value for key, value in lifecycle.items() if key != "budget"
+            },
             "events": len(events),
             "chain_head": events[-1]["hash"] if events else "",
         }
@@ -1189,7 +1734,16 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             )
         from .tools.general.sandbox import WorkspaceSandbox
 
-        result = WorkspaceSandbox(self._workspace_root).read(path)
+        sandbox = WorkspaceSandbox(self._workspace_root)
+        try:
+            result = sandbox.read(path, max_bytes=MAX_ATTACHMENT_BYTES)
+        except AgentError as error:
+            if error.code == "SANDBOX_FILE_TOO_LARGE":
+                raise AgentError(
+                    "CHAT_ATTACHMENT_INVALID",
+                    f"{Path(path).name} is larger than {MAX_ATTACHMENT_BYTES // 1024} KiB",
+                ) from None
+            raise
         relative = str(result["path"])
         name = Path(relative).name
         parts = [part.lower() for part in Path(relative).parts]
@@ -1358,12 +1912,20 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             pass
 
     def _prompt_messages(self, thread_id: str) -> list[dict[str, Any]]:
-        active = self._replay(thread_id)[-MAX_HISTORY_MESSAGES:]
+        messages, _, _ = self._project_prompt(thread_id)
+        return messages
+
+    def _prepare_answer_context(self, thread_id: str) -> tuple[list[dict[str, Any]], dict | None]:
+        return self._prompt_messages(thread_id), None
+
+    def _project_prompt(self, thread_id: str) -> tuple[list[dict[str, Any]], str, str]:
+        active, notice = chat_history(self._replay(thread_id), MAX_HISTORY_MESSAGES)
         query = next(
             (message["text"] for message in reversed(active) if message["role"] == "user"),
             "",
         )
-        system = CHAT_SYSTEM_PROMPT + self.memory.context_block(query=query)
+        memory_block = self.memory.context_block(query=query)
+        system = CHAT_SYSTEM_PROMPT + notice + memory_block
         messages = [{"role": "system", "content": system}]
         # 只给最近一条带工具历史的 assistant 回填 tool_calls/tool 消息：
         # 更早的轮次只留最终文本，避免上下文被历史工具输出撑爆。
@@ -1381,30 +1943,20 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             # 带工具历史的 assistant：先回放 tool_calls + tool 结果，再回放
             # 最终文本——与真实时序一致（tool 结果必须紧跟 tool_calls）。
             if message is last_tool_assistant:
-                calls = list(message.get("tool_calls") or [])[:8]
-                messages.append({
-                    "role": "assistant", "content": "",
-                    "tool_calls": [
-                        {"id": str(call.get("call_id") or ""), "type": "function",
-                         "function": {"name": str(call.get("name") or ""),
-                                      "arguments": str(call.get("arguments") or "{}")}}
-                        for call in calls
-                    ],
-                })
-                for call in calls:
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": str(call.get("call_id") or ""),
-                        "content": str(call.get("content") or "")[:2000],
-                    })
+                messages.extend(replay_tool_groups(message["tool_calls"]))
             if message["status"] == "ok" and message["text"]:
                 messages.append({"role": "assistant", "content": message["text"]})
-        return messages
+        return messages, notice, memory_block
 
     # --------------------------------------------------------------- streaming
 
-    def _provider(self, model: str | None):
+    def _provider(self, model: str | None, effort: str | None = None):
         config = resolve_chat_provider(model, self._overrides_for(model))
+        if effort in ("low", "medium", "high") and config.supports_effort:
+            # Chat's standard and highest tiers map to Kimi's high and max.
+            if config.key == "kimi":
+                effort = {"low": "low", "medium": "high", "high": "max"}[effort]
+            config = replace(config, reasoning_effort=effort)
         if config.key == "mock":
             return config, _MockProvider(config.model)
         return config, _RemoteProvider(config)
@@ -1427,10 +1979,11 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         user_message: dict[str, Any],
         model: str | None,
         approval: str | None = None,
+        effort: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         from .chat_answer import AnswerStream
 
-        yield from AnswerStream(self, thread, user_message, model, approval).events()
+        yield from AnswerStream(self, thread, user_message, model, approval, effort).events()
 
     def send(
         self,
@@ -1440,6 +1993,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         attachments: Any = None,
         model: str | None = None,
         approval: str | None = None,
+        effort: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         clean_text = str(text or "").strip()
         clean_attachments = self._normalise_attachments(attachments)
@@ -1468,7 +2022,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             "seq": thread.sequence,
             "at": "",
         }
-        yield from self._answer(thread, user_message, model, approval)
+        yield from self._answer(thread, user_message, model, approval, effort)
 
     def edit(
         self,
@@ -1478,6 +2032,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         text: str,
         attachments: Any = None,
         model: str | None = None,
+        effort: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         clean_text = str(text or "").strip()
         clean_attachments = self._normalise_attachments(attachments)
@@ -1486,9 +2041,9 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         if len(clean_text) > MAX_TEXT:
             raise AgentError("CHAT_MESSAGE_INVALID", f"message exceeds {MAX_TEXT} characters")
         with self._lock:
-            thread = self._load_task(thread_id)
+            thread, events = self._load_history(thread_id)
             target = next(
-                (message for message in self._replay(thread_id)
+                (message for message in self._messages_from(events)
                  if message["id"] == message_id and message["role"] == "user"),
                 None,
             )
@@ -1514,7 +2069,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             "seq": thread.sequence,
             "at": "",
         }
-        yield from self._answer(thread, user_message, model)
+        yield from self._answer(thread, user_message, model, effort=effort)
 
     def regenerate(
         self,
@@ -1522,10 +2077,11 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         thread_id: str,
         message_id: str,
         model: str | None = None,
+        effort: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         with self._lock:
-            thread = self._load_task(thread_id)
-            active = self._replay(thread_id)
+            thread, events = self._load_history(thread_id)
+            active = self._messages_from(events)
             index = next(
                 (position for position, message in enumerate(active) if message["id"] == message_id),
                 None,
@@ -1539,7 +2095,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                 raise AgentError("CHAT_MESSAGE_NOT_FOUND", "no user message precedes this answer")
             user_message = active[user_index]
             thread = self._append(thread, "chat_regenerate", {"target_id": message_id})
-        yield from self._answer(thread, user_message, model)
+        yield from self._answer(thread, user_message, model, effort=effort)
 
     def close(self) -> None:
         self.store.close()

@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { openAuditView, openTeamTab } from "./open-audit.js";
 
 /* Phase A 治理团队：花名册 → 派活给审计员 → 团队频道完成 →
-   复核员验链 → 从消息回工作台。 */
+   复核员验链 → 从消息回审计台。 */
 
-test("治理团队:审计员扫描、复核员验链、消息回工作台", async ({ page }) => {
+test("治理团队:审计员扫描、复核员验链、消息回审计台", async ({ page }) => {
   await page.goto("/");
   await page.waitForSelector('body[data-booted="1"]');
   await page.locator('#zone-switch [data-zone="gov"]').click();
@@ -16,8 +17,12 @@ test("治理团队:审计员扫描、复核员验链、消息回工作台", asyn
   await expect(dialogJob.locator(".gov-run-source")).toHaveText("对话");
   await expect(dialogJob.locator("[data-gov-run-focus]")).toBeVisible();
   // P2:新会话空态展示最近运行，点行可直接定位到频道同一条 run
+  // （新首页把它收进「最近运行」折叠区：默认收起，展开后行必须可用）
   await page.locator("#gov-new-dialog").click();
-  const recent = page.locator("#gov-dialog-stream .gov-recent-row", { hasText: "demo-target" }).first();
+  const recentBox = page.locator("#gov-dialog-stream details.gov-recent-details");
+  await expect(recentBox).toBeVisible({ timeout: 10_000 });
+  if (!(await recentBox.evaluate(el => el.open))) await recentBox.locator(":scope > summary").click();
+  const recent = recentBox.locator(".gov-recent-row", { hasText: "demo-target" }).first();
   await expect(recent).toBeVisible({ timeout: 10_000 });
   await expect(recent.locator(".gov-run-source")).toHaveText("对话");
   await recent.click();
@@ -31,7 +36,8 @@ test("治理团队:审计员扫描、复核员验链、消息回工作台", asyn
 
   await expect(page.locator("#gov-team-roster .gov-bot-card")).toHaveCount(3);
   await expect(page.locator("#gov-team-summary")).toContainText("常驻角色");
-  await expect(page.locator("#gov-team-summary")).toContainText("Phase C");
+  await expect(page.locator("#gov-team-summary")).toContainText("累计运行");
+  await expect(page.locator("#gov-team-summary")).toContainText("常驻角色不代表实时在线端点");
   await expect(page.locator('#gov-team-roster .gov-agent-avatar[data-ai-state]')).toHaveCount(3);
   await expect(page.locator('#gov-team-roster [data-agent-role="auditor"]')).toHaveCount(1);
   await expect(page.locator('#gov-team-roster [data-agent-role="verifier"]')).toHaveCount(1);
@@ -41,10 +47,13 @@ test("治理团队:审计员扫描、复核员验链、消息回工作台", asyn
   await expect(page.locator(".composer-wrap")).toBeHidden();
 
   // 审计员：目标路径 → 团队频道出现运行消息并完成
+  // （派活表单收在分段控件的「派活」段：先选中，表单才展开）
+  await openTeamTab(page, "dispatch");
   await page.locator("#gov-bot-select").selectOption("auditor");
   await page.locator("#gov-bot-target").fill("fixtures/demo-target");
   await page.locator("#gov-bot-dispatch button[type=submit]").click();
-  // 实时状态：角色符号不变，状态灯与呼吸环进入 thinking。
+  // 实时状态：切回「常驻角色」段，角色符号不变，状态灯与呼吸环进入 thinking。
+  await openTeamTab(page, "roster");
   const activeAvatar = page.locator('#gov-team-roster .gov-agent-avatar[data-ai-state="thinking"]').first();
   await expect(activeAvatar).toBeVisible({ timeout: 15_000 });
   await expect(activeAvatar.locator(".gov-agent-symbol")).toBeVisible();
@@ -72,6 +81,7 @@ test("治理团队:审计员扫描、复核员验链、消息回工作台", asyn
   await expect(page.locator("#gov-team-roster .gov-bot-card")).toHaveCount(3);
 
   // 复核员：留空目标 = 最新一次 bundle
+  await openTeamTab(page, "dispatch");
   await page.locator("#gov-bot-select").selectOption("verifier");
   await page.locator("#gov-bot-target").fill("");
   await page.locator("#gov-bot-dispatch button[type=submit]").click();
@@ -80,14 +90,15 @@ test("治理团队:审计员扫描、复核员验链、消息回工作台", asyn
   await expect(verifierMessage).toContainText("完成", { timeout: 30_000 });
   await expect(verifierMessage).toContainText("链完整");
 
-  // 复核消息 → 工作台证据面
+  // 复核消息 → 调查分栏（治理区内就地打开；独立审计视图只留深链）
   await verifierMessage.locator("[data-gov-hist]").click();
-  await expect(page.locator("#main")).toHaveAttribute("data-view", "gov");
-  await expect(page.locator("#gov-summary .gov-target-head")).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator("#gov-findings-list [data-gov-finding]").first()).toBeVisible();
+  const verifyPane = page.locator("#gov-audit-pane");
+  await expect(verifyPane).toBeVisible({ timeout: 10_000 });
+  await expect(verifyPane.locator(".gov-target-head")).toBeVisible({ timeout: 10_000 });
+  await expect(verifyPane.locator("[data-gov-finding]").first()).toBeVisible();
 });
 
-test("子代理详情与工作台不残留团队频道上下文", async ({ page }) => {
+test("子代理详情与审计台不残留团队频道上下文", async ({ page }) => {
   await page.goto("/");
   await page.waitForSelector('body[data-booted="1"]');
   await page.locator('#zone-switch [data-zone="gov"]').click();
@@ -103,7 +114,7 @@ test("子代理详情与工作台不残留团队频道上下文", async ({ page 
 
   await page.locator("[data-gov-bot-back]").click();
   await expect(page.locator("#gov-team-channel")).toBeVisible();
-  await page.locator('[data-gov-mode="workbench"]').click();
+  await openAuditView(page);
   await expect(page.locator("#gov-summary .gov-target-head")).toBeVisible();
   await expect(page.locator(".rail")).toHaveAttribute("aria-hidden", "true");
   await expect(page.locator("#gov-team-channel")).toHaveCount(0);
@@ -130,7 +141,10 @@ test("治理团队:900px 与 375px 抽屉导航、频道与控制台无横向溢
     await page.locator("#workspace-menu").click();
     await page.locator('[data-gov-mode="dialog"]').click();
     await expect(page.locator(".sidebar")).toHaveAttribute("aria-hidden", "true");
-    await expect(page.locator("#gov-dialog-stream .gov-dialog-intro")).toBeVisible();
+    // 治理对话已并入首页：空对话面 = 首页外壳（标识 + 标题 + 命令胶囊）。
+    await expect(page.locator("#gov-home-shell .stage-mascot .ai-avatar-mascot")).toBeVisible();
+    await expect(page.locator("#gov-home-shell #gov-home-title")).toHaveText("今天要治理什么？");
+    await expect(page.locator("#gov-dialog-stream .gov-action-grid .gov-cmd")).toHaveCount(3);
     await expect(page.locator("#composer-ta")).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }

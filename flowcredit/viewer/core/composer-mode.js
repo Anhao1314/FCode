@@ -22,4 +22,4 @@ export function composerMode({ intakeActive = false, govActive = false, chatActi
    fixtures/intent-router/cases.json 测试）。这里保留旧契约的 re-export，
    供既有调用方与测试使用；UI 消费 routeIntent 的稳定契约，不自行猜测。 */
 
-export { isDirectConversation, routeIntent, workSubmissionRoute, ROUTES } from "./intent-router.js";
+export { isDirectConversation, routeIntent, workSubmissionRoute } from "./intent-router.js?v=2";

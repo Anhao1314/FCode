@@ -178,8 +178,13 @@ class RendererTests(unittest.TestCase):
         from flowagent.domains.general import GENERAL_INSTRUCTION
         from flowagent.providers.prompt import GENERAL_DOMAIN_INSTRUCTION
 
-        self.assertEqual(GENERAL_PROMPT_VERSION, "fcode.prompt/general-v13")
+        self.assertEqual(GENERAL_PROMPT_VERSION, "fcode.prompt/general-v17")
         self.assertIs(GENERAL_INSTRUCTION, GENERAL_DOMAIN_INSTRUCTION)
+        # v14: the instruction states what the command policy does. ``-m`` was
+        # refused outright before; it now runs the allowlisted modules.
+        self.assertIn("白名单模块可用", GENERAL_DOMAIN_INSTRUCTION)
+        self.assertNotIn("-m 内联代码也会被策略拒绝", GENERAL_DOMAIN_INSTRUCTION)
+        self.assertIn("run_in_background", GENERAL_DOMAIN_INSTRUCTION)
         for heading in ("【输出协议】", "【工作方式】", "【拒绝与恢复】", "【证据与验收】"):
             self.assertIn(heading, GENERAL_SYSTEM_PROMPT)
         self.assertIn("steps 必须且只能包含一个动作", GENERAL_SYSTEM_PROMPT)
@@ -216,7 +221,7 @@ class RendererTests(unittest.TestCase):
         self.assertFalse(GENERAL_PROMPT_PROFILE.frozen)
         self.assertEqual(set(PROMPT_PROFILES),
                          {"finance", "general", "general-fast", "general-fast-native",
-                          "motion-render", "capability-motion"})
+                          "motion-render", "motion-canvas", "capability-motion"})
         self.assertIs(prompt_profile_for({}), FINANCE_PROMPT_PROFILE)
         self.assertIs(prompt_profile_for({"prompt_profile": "general"}), GENERAL_PROMPT_PROFILE)
         # Fast is opt-in and only it lifts the parser's one-action bound.

@@ -27,7 +27,6 @@ from ..providers.base import Proposal
 from .control import Denial
 from .loop import (
     MAX_PROPOSAL_REPAIRS,
-    RECOVERABLE_TOOL_ERRORS,
     REPAIRABLE_DENIALS,
     Loop,
     trust_for_tool,
@@ -77,7 +76,6 @@ class GraphLoop(Loop):
         self._plan: Optional[Plan] = None
         self._memory: Any = None
         self._pending: Optional[dict] = None
-        self._repairs = 0
         self._round_no = 0
         self._steps: list = []
         self._decision_gates: list = []
@@ -145,15 +143,7 @@ class GraphLoop(Loop):
     def run(self, task_id: str) -> Task:
         if not _HAS_LANGGRAPH:  # pragma: no cover
             raise AgentError("ENGINE_UNAVAILABLE", "langgraph is not installed")
-        self._task = self.harness.store.load(task_id)
-        self._memory = self.restore(self._task)
-        self._plan = self.rebuild_plan(self._task, self._memory)
-        world = getattr(self.harness, "world", None)
-        recall_holder = getattr(world, "recall_holder", None) if world is not None else None
-        if recall_holder is not None:
-            recall_holder["memory"] = self._memory
-        self._pending = self.pending_step(self._task)
-        self._repairs = 0
+        self._task, self._memory, self._plan, self._pending, _ = self._restore_run(task_id)
         self._rejected = False
         self._batch_recover = False
         self._completed_without_result = False
@@ -203,24 +193,32 @@ class GraphLoop(Loop):
             if plan.is_blocked():
                 self._terminal_task = self._stop(task, plan, "PLAN_BLOCKED")
                 return {"done": True}
-            settled = self._settle_advisory_plan(
-                task, plan, self._decisions(task) + 1)
-            if settled is not None:
-                task, plan = settled
-                self._task, self._plan = task, plan
+            dropped = self._advisory_drops(task, plan)
+            if dropped:
                 round_no = self._decisions(task) + 1
                 try:
                     verified = self._verify_result_set(task.id, plan)
                     sources = self._check_evidence(task, verified, round_no)
-                    task, obligation = self._verify_obligation(
-                        task, verified, plan, round_no)
+                    task, obligation = self._verify_obligation(task, verified, plan, round_no)
                 except AgentError as error:
-                    self._terminal_task = self._abort(task.id, error)
+                    if not self._repair_failed_verification(task_id, error, round_no, self._memory):
+                        self._terminal_task = self._abort(task_id, error)
+                        return {"done": True}
+                    self._task = task = self.harness.store.load(task_id)
+                else:
+                    task, plan = self._settle_advisory_plan(task, plan, round_no, dropped)
+                    self._task, self._plan = task, plan
+                    final = self._succeed(
+                        task, verified, plan, obligation, sources,
+                        memory=self._memory, round_no=round_no,
+                    )
+                    if final.status == "running":
+                        self._task = final
+                        self._round_no = self._decisions(final) + 1
+                        self._memory.operator_messages = self.operator_notes(final)
+                        return {"done": False}
+                    self._terminal_task = final
                     return {"done": True}
-                self._task = task
-                self._terminal_task = self._succeed(
-                    task, verified, plan, obligation, sources)
-                return {"done": True}
             if plan.is_complete() or plan.next_open() is None:
                 # 原 while 语义：域开放给模型的计划，模型仍可在本轮继续提议
                 # （以 report_blocked 收尾）；封闭计划没有可做的就停。
@@ -249,7 +247,7 @@ class GraphLoop(Loop):
         task, plan, memory = self._task, self._plan, self._memory
         round_no = self._round_no
 
-        budget_snapshot = self.harness.budget(task).snapshot()
+        budget_snapshot = self._round_budget(task)
         if self._pending is not None:
             # A reconciled round: the proposal is already approved and paid
             # for. Execute it; do not ask the model again.
@@ -323,7 +321,10 @@ class GraphLoop(Loop):
                 self.observer.proposal(round_no, proposal)
                 self._steps = self._round_steps(proposal)
             else:
-                context = memory.build(round_no, budget_snapshot, plan)
+                context = self._proposal_context(
+                    memory, round_no, budget_snapshot, plan,
+                    objective=str(getattr(task, "objective", "") or ""),
+                )
                 try:
                     task, proposal = self.harness.propose(task, context)
                 except AgentError as error:
@@ -504,9 +505,16 @@ class GraphLoop(Loop):
             return {"done": True}
         return {}
 
+    def _end_repair_round(self) -> _GraphState:
+        """Discard all unexecuted siblings before requesting a corrected proposal."""
+        self.observer.round_end(self._round_no, self.harness.budget(self._task).snapshot(), self._plan)
+        self._batch_recover = True
+        self._step_index = len(self._steps)
+        return {}
+
     def _node_execute_step(self, state: _GraphState) -> _GraphState:
         """单步执行：charge → run → 结算 → 观察 → 终止/完成检查。
-        可恢复的参数类错误（fast 批量模式）→ 记 rejected 回 round_head。"""
+        可恢复的参数错误结束本批次并返回 round_head。"""
         task_id = self._task.id
         task, plan, memory = self._task, self._plan, self._memory
         round_no = self._round_no
@@ -515,26 +523,10 @@ class GraphLoop(Loop):
         try:
             task, observation = self.harness.execute(task, step, round_no=round_no)
         except AgentError as error:
-            if self.harness.max_steps > 1 and error.code in RECOVERABLE_TOOL_ERRORS:
-                # The tool call itself was malformed (a 600-char spawn
-                # objective, a bad regex/range). The harness already
-                # committed tool_failed; hand the error back in context
-                # and let the model fix it next round instead of killing
-                # the whole run. Fast mode only: the one-action contract
-                # keeps terminal-on-tool-failure.
-                memory.rejected_proposals = list(memory.rejected_proposals or []) + [{
-                    "tool": step["tool"], "code": error.code,
-                    "message": error.message,
-                }]
-                # execute() committed tool_failed before raising; reload the
-                # durable task and clear the transient failure so the next
-                # proposal starts from the committed sequence.
-                self._task = self.harness.store.load(task_id)
-                self._task.failure = None
-                self.observer.round_end(
-                    round_no, self.harness.budget(self._task).snapshot(), self._plan)
-                self._batch_recover = True
-                return {}
+            recovered = self._request_tool_repair(task_id, step["tool"], error, round_no, memory)
+            if recovered is not None:
+                self._task = recovered
+                return self._end_repair_round()
             self._terminal_task = self._abort(task_id, error)
             return {"done": True}
 
@@ -565,12 +557,24 @@ class GraphLoop(Loop):
                     sources = self._check_evidence(task, verified, round_no)
                     task, obligation = self._verify_obligation(task, verified, plan, round_no)
                 except AgentError as error:
+                    if self._repair_failed_verification(task_id, error, round_no, memory):
+                        self._task = self.harness.store.load(task_id)
+                        return self._end_repair_round()
                     self._terminal_task = self._abort(task.id, error)
                     return {"done": True}
                 self._task = task
                 self.observer.round_end(round_no, self.harness.budget(task).snapshot(), self._plan)
-                self._terminal_task = self._succeed(
-                    task, verified, self._plan, obligation, sources)
+                final = self._succeed(
+                    task, verified, self._plan, obligation, sources,
+                    memory=memory, round_no=round_no,
+                )
+                if final.status == "running":
+                    self._task = final
+                    self._terminal_task = None
+                    self._batch_recover = True
+                    self._step_index = len(self._steps)
+                    return {}
+                self._terminal_task = final
                 return {"done": True}
             # No result obligation: finish the batch; the round-head
             # completion check ends the task.

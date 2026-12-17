@@ -176,18 +176,38 @@ class AuditService:
         except (OSError, ValueError):
             return {"error": "unreadable REA evidence"}, 500
 
+    def acceptance(self, name: str) -> dict | tuple[dict, int]:
+        """Acceptance records for this audit's findings.
+
+        Keeps Verdict / Integration / policy separate: the UI must not fold
+        "ACCEPT" and "APPLIED" into one "fixed" badge.
+        """
+        if self.root is None:
+            return {"error": "audit root unavailable"}, 503
+        bundle = self.bundle(name)
+        if isinstance(bundle, tuple):
+            return bundle
+        from flowaudit.acceptance.store import acceptance_records
+
+        root = Path(self.root).parent / "fixes"
+        return {
+            "audit_dir": str(name),
+            "records": acceptance_records(root, str(bundle.get("audit_id") or "")),
+        }
+
     def regression(self, name: str) -> dict | tuple[dict, int]:
         path = self._within(name, "regression.json")
         if path is None:
             return {"error": "not found"}, 404
         empty = {"prior_audit_id": None, "known": [], "new": [],
-                 "fixed": [], "unverified": [], "regressed": []}
+                 "fixed": [], "not_detected": [], "unverified": [], "regressed": []}
         if not path.exists():
             return empty
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 data.setdefault("unverified", [])
+                data.setdefault("not_detected", [])
                 # Legacy bundles predate the coverage ledger. We cannot tell
                 # whether a missing finding was fixed or simply not scanned,
                 # so fail closed: fixed -> unverified.
@@ -411,8 +431,10 @@ class AuditService:
             raise ValueError("no repo; audit unavailable")
         from audit_jobs import start_audit_run
 
-        return start_audit_run(self.repo, target, adapter,
-                               target_md=target_md, osv_snapshot=osv_snapshot)
+        return start_audit_run(
+            self.repo, target, adapter, target_md=target_md, osv_snapshot=osv_snapshot,
+            runtime_src=getattr(self.runtime, "src", None), audit_dir=self.root,
+        )
 
     def job_status(self, job_id: str) -> dict | None:
         from audit_jobs import job_status

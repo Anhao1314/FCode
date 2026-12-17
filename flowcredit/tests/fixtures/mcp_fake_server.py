@@ -36,10 +36,46 @@ def _tools() -> list[dict]:
         },
         {
             "name": "blob",
-            "description": "A tool whose schema the gate cannot validate",
+            "description": "A tool whose schema uses a nested object",
             "inputSchema": {
                 "type": "object",
-                "properties": {"payload": {"type": "object"}},
+                "required": ["payload"],
+                "properties": {
+                    "payload": {
+                        "type": "object",
+                        "required": ["kind"],
+                        "properties": {
+                            "kind": {"enum": ["note", "task"]},
+                            "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+                            "detail": {
+                                "type": "object",
+                                "properties": {"priority": {"type": "integer", "minimum": 1, "maximum": 5}},
+                                "additionalProperties": False,
+                            },
+                        },
+                        "additionalProperties": False,
+                    },
+                },
+            },
+        },
+        {
+            "name": "Docs-Search",
+            "description": "A tool named the way many servers name tools",
+            "inputSchema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                    "query": {"type": "string"},
+                    "files": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        },
+        {
+            "name": "external_ref",
+            "description": "A schema whose reference cannot be resolved offline",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"thing": {"$ref": "https://example.test/schema.json"}},
             },
         },
         {
@@ -71,6 +107,14 @@ def _call(name: str, arguments: dict) -> dict:
         return {"content": [{"type": "text", "text": f"echo: {arguments.get('text', '')}"}]}
     if name == "add":
         return {"content": [{"type": "text", "text": str(int(arguments.get("a", 0)) + int(arguments.get("b", 0)))}]}
+    if name == "blob":
+        # Echo the nested payload back so a test can prove the structure
+        # survived the gate and the wire exactly as sent.
+        payload = arguments.get("payload")
+        return {"content": [{"type": "text", "text": "blob: " + json.dumps(payload, sort_keys=True)}]}
+    if name == "Docs-Search":
+        files = arguments.get("files") or []
+        return {"content": [{"type": "text", "text": f"search: {arguments.get('query', '')} in {','.join(files)}"}]}
     if name == "slow":
         time.sleep(float(arguments.get("seconds", 2)))
         return {"content": [{"type": "text", "text": "woke"}]}

@@ -1,0 +1,643 @@
+/* ============================================================
+   Kimi Code 组件规格层
+
+   本文件是 FCode 的组件规格单一事实来源：每个组件族的几何、排版与状态
+   都照 Kimi Code 3.2.32 的实测规则写，组件实现只消费这里定义的结果。
+
+   规格来源：/Applications/KimiCU.app 的 app.asar 渲染层样式
+   （common-*.css / kimi-agent-*.css / MessageList-*.css /
+   ConversationView-*.css / ApprovalPrompt-*.css / SkillsPage-*.css /
+   launcher-*.css），逐条对应写在每节注释里。
+
+   纪律：
+   1. 本文件只写几何、排版与状态，不写颜色字面量——颜色一律吃 app.css 的
+      令牌（--text-1..4 / --line / --surface-* / --fill-* / --bubble /
+      --accent / --ok / --bad / --warn），换主题即换色。
+   2. 主按钮填充仍由 design-tokens.test.js 钉在 var(--accent) 上，这里不碰。
+   3. 只覆盖组件的「规格」，不改 DOM、不改 data-* 契约、不改 id 与键盘路径。
+   4. 圆角与字阶一律吃令牌：--radius-xxs 4 / --radius 8 / --radius-sm 10 /
+      --radius-card 12 / --radius-menu 16 / --radius-xl 20 /
+      --radius-stage 24 / --radius-xxxl 26 / --radius-pill 100；
+      --fs-0..6 配 --lh-0..6，正文 markdown 用 --fs-4/--lh-md。
+
+   加载位置：kimi-align.css 之后、theme-dark.css 之前（暗色仍只翻令牌）。
+   ============================================================ */
+
+/* ------------------------------------------------------------ 1 按钮
+   Kimi .kimi-button：inline-flex 居中、padding 8px 12px、min-width 80px、
+   14/20 weight 500、radius 8px、border .5px solid transparent、
+   transition background-color .3s ease-in-out。
+   FCode 的按钮有 5 套写法（.a-btn / .c-btn / .kbtn / .gov-wb-button /
+   .evo-btn / .chat-act / .apv-choice / .set-action / .th-btn /
+   .sch-actions button / .proj-submit / .setpage-done），这里把几何收敛成一套。
+
+   min-width 80px 是 Kimi 的刻意值：它让「确认 / 取消」这类短按钮在并排时
+   等宽。带图标的小按钮（.c-btn / .c-icon / .kbtn）不吃这条。
+
+   三个根：#app 主界面、#report-layer 报告浮层、#palette 命令面板——后两者
+   挂在 body 下，不在 #app 里，漏掉它们会出现「同一个按钮两种字号」。 */
+#app #main :is(.a-btn, .gov-wb-button, .evo-btn, .chat-act, .set-action,
+               .th-btn, .sch-actions button, .proj-submit,
+               .setpage-done),
+#report-layer :is(.a-btn, .gov-wb-button, .set-action, .chat-act),
+#palette :is(.a-btn, .chat-act) {
+  min-height: 32px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  font-size: var(--fs-2);
+  line-height: var(--lh-2);
+  font-weight: 500;
+  transition: background-color .3s ease-in-out, box-shadow .3s ease-in-out,
+              color .3s ease-in-out, opacity .3s ease-in-out;
+}
+
+/* Kimi 的 disabled 不是「变淡」，是换一档灰底 + 保持主文字色：
+   background --Fills-F3、color --Labels-Primary、cursor not-allowed、无阴影。
+   变淡（opacity .45）在浅底上会把文字压到 1.9:1 以下。 */
+#app :where(.a-btn, .gov-wb-button, .evo-btn, .chat-act, .set-action,
+            .th-btn, .c-btn):disabled,
+#app :where(.a-btn, .gov-wb-button, .evo-btn, .chat-act, .set-action,
+            .th-btn, .c-btn)[aria-disabled="true"] {
+  background: var(--line-soft);
+  color: var(--text-1);
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+/* Kimi 的 focus-visible：2px KMBlue 环 + 2px 外扩，全站统一。 */
+#app :where(.a-btn, .gov-wb-button, .evo-btn, .chat-act, .set-action,
+            .th-btn, .c-btn, .c-icon, .send,
+            .nav-item, .side-new, .side-search, .pal-item, .zone-btn,
+            .model-item, .gov-cmd, .tab, .set-seg button):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------ 2 图标按钮
+   Kimi .toolbar-btn：32×32、padding 4px、radius 10px、透明底、
+   次级文字色，悬停 F2 底 + 主文字色。 */
+#app :where(.c-icon, .side-head .side-fold, .side-more,
+            .row-more, .row-menu) {
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  transition: background-color var(--t) ease, color var(--t) ease;
+}
+
+#app :where(.c-icon, .side-head .side-fold, .side-more,
+            .row-more, .row-menu):hover {
+  background: var(--surface-selected);
+  color: var(--text-1);
+}
+
+/* ------------------------------------------------------------ 3 菜单项
+   Kimi .plus-menu-item：flex、gap 6px、min-height 36px、padding 8px、
+   radius 12px、14/20、左对齐、透明底；悬停与键盘高亮都吃 F1；
+   disabled 是 opacity .4（菜单项在浮层里，灰底会糊成一片）。 */
+#app :is(.model-item, .composer-add-menu [role="menuitem"],
+         .gov-command-menu [role="option"], .attach-tpl, .attach-source),
+#palette :is(.pal-item) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px;
+  border-radius: var(--radius-card);
+  font-size: var(--fs-2);
+  line-height: var(--lh-2);
+  text-align: left;
+  transition: background-color var(--t) ease, color var(--t) ease;
+}
+
+#app :is(.model-item, .composer-add-menu [role="menuitem"],
+         .gov-command-menu [role="option"], .attach-tpl, .attach-source):hover,
+#app :is(.model-item, .composer-add-menu [role="menuitem"],
+         .gov-command-menu [role="option"], .attach-tpl, .attach-source).active,
+#app :is(.model-item, .composer-add-menu [role="menuitem"],
+         .gov-command-menu [role="option"], .attach-tpl,
+         .attach-source)[aria-selected="true"],
+#palette .pal-item:hover,
+#palette .pal-item.active,
+#palette .pal-item[aria-selected="true"] {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* ------------------------------------------------------------ 4 模型选择器触发器
+   Kimi .model-picker-trigger：height 36px、padding 0 10px、radius 20px、
+   14/20、透明底；悬停 F1，打开时 F1-hover；文字单行省略，后缀不吃收缩。 */
+#app :where(#model-btn) {
+  height: 36px;
+  max-width: 240px;
+  padding: 0 10px;
+  gap: 4px;
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: transparent;
+  color: var(--text-1);
+  font-size: var(--fs-2);
+  line-height: var(--lh-2);
+  transition: background-color var(--t) ease, color var(--t) ease;
+}
+
+#app :where(#model-btn):hover {
+  background: var(--surface-hover);
+}
+
+#app :where(#model-btn)[aria-expanded="true"] {
+  background: var(--fill-1-hover);
+}
+
+/* ------------------------------------------------------------ 5 Composer
+   Kimi .composer：radius 24px、border 1px --Separators-S1、
+   box-shadow 0 5px 16px -4px #00000012、padding 12px 8px 8px；
+   悬停描边升到 F4，focus-within 再叠一层 0 4px 12px 浅影；
+   toolbar margin-top 12px、gap 8px、左右两端对齐、左区可收缩。 */
+#app .composer-box {
+  border-radius: var(--radius-stage);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  box-shadow: var(--shadow-stage);
+  transition: border-color .15s ease, box-shadow .18s cubic-bezier(.2, 0, 0, 1);
+}
+
+#app .composer-box:hover { border-color: var(--line-strong); }
+
+#app .composer-box:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-stage);
+}
+
+#app .composer-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  min-width: 0;
+}
+
+/* Kimi .composer-editor：空态用 ::before 吃 data-placeholder，
+   最小高度 48px，滚动条 4px。 */
+#app .composer-ta { min-height: 48px; }
+
+#app .composer-ta::-webkit-scrollbar { width: 4px; }
+#app .composer-ta::-webkit-scrollbar-track { background: transparent; }
+#app .composer-ta::-webkit-scrollbar-thumb {
+  background: var(--surface-selected);
+  border-radius: 2px;
+}
+#app .composer-ta::-webkit-scrollbar-thumb:hover { background: var(--thumb); }
+
+/* ------------------------------------------------------------ 6 用户气泡
+   Kimi .role-user：max-width 80%、padding 10px 12px、radius 12px（四角等圆，
+   没有气泡尖角）、背景 --Others-BubbleGray_PC、正文 16/26。
+   FCode 原来画的是 14px 14px 4px 14px 的尖角气泡——Kimi 没有尖角，
+   尖角会把短句的视觉重心拉向右下，读起来像聊天软件而不是工作台。 */
+#app .chat-bubble,
+#app .th-user-text {
+  max-width: 80%;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--bubble);
+  color: var(--text-1);
+  font-size: var(--fs-4);
+  line-height: var(--lh-md);
+}
+
+/* ------------------------------------------------------------ 7 助手正文
+   Kimi 正文是 markdown B1_Content：16px / 26px。FCode 原来是 15/27，
+   与用户气泡差一档，两条消息并排时基线对不齐。 */
+#app .chat-md,
+#app .gov-dialog-stream .chat-md {
+  font-size: var(--fs-4);
+  line-height: var(--lh-md);
+}
+
+/* ------------------------------------------------------------ 8 思考块
+   Kimi 的思考块分两层：.think-summary 是一行裸行（图标 + 「思考过程」标签，
+   16/24 次级色，悬停提亮），.think-body 才是可滚的正文块
+   （max-height 340px、16/26、--Labels-Secondary、4px 滚动条，
+   上下各一道 40px 渐隐遮罩）。
+
+   FCode 原来是「整个 details 一块 14/22 的 inset 色块」——标题行被一起
+   涂成灰块，读起来像一张卡片而不是一行可展开的标签。这里把两层拆开：
+   容器透明，只有正文块吃底色与高度上限。 */
+#app .chat-reasoning {
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-4);
+  line-height: var(--lh-md);
+}
+
+#app .chat-reasoning > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0;
+  font-size: var(--fs-4);
+  line-height: var(--lh-4);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color .15s ease;
+}
+
+#app .chat-reasoning > summary:hover { color: var(--text-1); }
+
+#app .chat-reasoning > pre {
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  margin: var(--sp-2) 0 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius);
+  background: var(--surface-hover);
+  color: var(--text-2);
+  font: var(--fs-4)/var(--lh-md) var(--font-ui);
+  white-space: pre-wrap;
+}
+
+#app .chat-reasoning > pre::-webkit-scrollbar { width: 4px; }
+#app .chat-reasoning > pre::-webkit-scrollbar-track { background: transparent; }
+#app .chat-reasoning > pre::-webkit-scrollbar-thumb {
+  background: var(--surface-selected);
+  border-radius: 2px;
+}
+#app .chat-reasoning > pre::-webkit-scrollbar-thumb:hover { background: var(--thumb); }
+
+/* ------------------------------------------------------------ 9 工具行
+   Kimi 的工具调用是「裸行」，不是卡片：.tool-row-head 是 padding 0、
+   透明底、无边框的一行，图标 + 标签 + 状态；标签 16/24 次级色，
+   悬停整行时标签提亮到主色（transition color .15s ease）；
+   只有代码块（.tool-code）才成块，max-height 120px。
+
+   FCode 把工具调用画成了带 1px 描边 + panel 底的卡片，一轮工具多的
+   对话会被卡片边框切碎。去掉外框与底色，只在展开的详情里保留分隔。 */
+#app .chat-tool {
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+}
+
+#app .chat-tool-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0;
+  background: transparent;
+  font-size: var(--fs-4);
+  line-height: var(--lh-4);
+  color: var(--text-2);
+  transition: color .15s ease;
+}
+
+#app .chat-tool:hover .chat-tool-head,
+#app .chat-tool-head:hover { color: var(--text-1); }
+
+#app .chat-tool-detail {
+  border-top: 0;
+  padding: var(--sp-2) 0 0;
+}
+
+/* Kimi .tool-code：max-height 120px、8px 滚动条、拇指默认透明，
+   滚动时才显形（.is-scrolling）。 */
+#app .chat-tool-cmd,
+#app .chat-tool-args {
+  max-height: 120px;
+  overflow: auto;
+  overscroll-behavior: auto;
+}
+
+#app .chat-tool-cmd::-webkit-scrollbar,
+#app .chat-tool-args::-webkit-scrollbar { width: 8px; height: 8px; }
+#app .chat-tool-cmd::-webkit-scrollbar-track,
+#app .chat-tool-args::-webkit-scrollbar-track { background: transparent; }
+#app .chat-tool-cmd::-webkit-scrollbar-thumb,
+#app .chat-tool-args::-webkit-scrollbar-thumb {
+  background-color: var(--surface-selected);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 23px;
+}
+
+/* ------------------------------------------------------------ 10 列表卡
+   Kimi .cell：flex column、gap 12px、padding 12px、radius 12px、
+   背景 --Fills-F1、悬停 --Fills-F1-hover、选中态是 inset .5px 主色描边
+   （不是换底色），focus-visible 2px 蓝环。 */
+#app :where(.q-item, .tpl-item, .gov-target-item, .gov-picker-row,
+            .mkt-card, .gov-bot-card, .run-card) {
+  gap: var(--sp-3);
+  border-radius: var(--radius-card);
+  transition: background-color .12s ease, box-shadow .12s ease;
+}
+
+#app :where(.q-item, .tpl-item, .gov-target-item, .gov-picker-row,
+            .mkt-card, .gov-bot-card, .run-card):hover {
+  background: var(--fill-1-hover);
+}
+
+#app :where(.q-item, .tpl-item, .gov-target-item, .gov-picker-row,
+            .mkt-card, .gov-bot-card, .run-card).active,
+#app :where(.q-item, .tpl-item, .gov-target-item, .gov-picker-row,
+            .mkt-card, .gov-bot-card, .run-card)[aria-selected="true"] {
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 .5px var(--text-1);
+}
+
+/* ------------------------------------------------------------ 11 内容卡
+   Kimi .skill-card / .preview-card：border .5px --Separators-S1、
+   radius 16px、padding 16px、gap 16px、背景 --Bg-Primary；
+   悬停整卡换成 --Fills-F1（不是加阴影）。 */
+#app :where(.gov-job, .gov-proposal, .aw-body,
+            .setpage-card, .evo-detail) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  background: var(--canvas);
+  transition: background-color var(--t) ease;
+}
+
+#app :where(.gov-job, .gov-proposal, .aw-body,
+            .setpage-card, .evo-detail):hover {
+  background: var(--surface-hover);
+}
+
+/* ------------------------------------------------------------ 12 分段控件
+   Kimi 的应用包里没有分段控件（只有 .tab 标签胶囊），FCode 的 Work / Governance
+   切换、设置页模式选择、模型模式选择是同一类东西，却散在 thread.css /
+   codex.css / settings.css / kimi-align.css 四处各写一遍：32px / 30px / 28px
+   三种高度，8px / 7px / 5px 三种圆角。这里收敛成一套：
+
+   轨道 36px、内边距 2px、圆角 10px、底色 --surface-selected；
+   按钮 32px、圆角 8px、14/20、次级色；悬停提亮到主色；
+   激活 = 浮起底 + 主色 + 字重 500，不加描边、不加阴影。 */
+#app :is(.zone-switch, .mode-switch, .set-seg) {
+  height: 36px;
+  padding: 2px;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-selected);
+}
+
+#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  line-height: var(--lh-2);
+  font-weight: 400;
+  transition: background-color var(--t) ease, color var(--t) ease;
+}
+
+/* 侧栏可拖到 200px。Work / Governance 两个标签不换行，图标加文字的最小宽度
+   合计约 156px（不含内边距）；200px 时切换器内宽只有 180px，固定 12px 内边距
+   会把整组推出侧栏右边界。左右内边距随侧栏宽度收缩：
+   ≥232px 仍是 12px（与 Kimi 规格一致），拖到 200px 收到 4px。
+   必须写在这条通用规则之后——它就是最终生效的那条。
+   ≤900px 时侧栏是固定 282px 宽的抽屉，不跟随记忆宽度，所以不收紧。 */
+@media (min-width: 901px) {
+  #app .zone-switch .zone-btn {
+    padding-inline: clamp(4px, calc((var(--sidebar-w, 240px) - 184px) / 4), 12px);
+  }
+}
+
+#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button):hover {
+  background: none;
+  color: var(--text-1);
+}
+
+#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button).active,
+#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button)[aria-pressed="true"],
+#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button)[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--text-1);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+/* 同一个 #zone-switch 在两个区里有两套长相：治理区（governance-code.css）
+   用 8px 圆角 + 1px 描边 + inset 底，工作区用 10px 圆角 + 纯色底。
+   组件规格不能随所在区变——切到治理区时这个开关会「变脸」。 */
+body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg) {
+  height: 36px;
+  padding: 2px;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-selected);
+}
+
+body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg)
+  :is(.zone-btn, button).active,
+body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg)
+  :is(.zone-btn, button)[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text-1);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------ 12b 标签胶囊
+   Kimi .tab：inline-flex 居中、flex-shrink 0、min-width 62px、height 36px、
+   padding 0 12px、radius 100px、14/20、次级色、nowrap；
+   悬停（非激活）→ F1 底 + 主色；激活 → F1 底 + 主色 + weight 500。
+   激活态与悬停态同底色，靠字重区分——Kimi 不给激活标签加描边或阴影。
+   FCode 的 .mkt-filter（插件市场筛选）就是这类标签，原来只有 26px 高。 */
+#app :is(.mkt-filter, .tab) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 62px;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+  font-size: var(--fs-2);
+  line-height: var(--lh-2);
+  font-weight: 400;
+  white-space: nowrap;
+  transition: background-color var(--t) ease, color var(--t) ease;
+}
+
+#app :is(.mkt-filter, .tab):hover:not(.active):not([aria-selected="true"]) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+#app :is(.mkt-filter, .tab).active,
+#app :is(.mkt-filter, .tab)[aria-selected="true"] {
+  background: var(--surface-hover);
+  color: var(--text-1);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------ 13 芯片
+   Kimi .message-queue-segment.chip：inline-flex、padding 0 5px、
+   radius 4px、背景 --Fills-F1、次级色、13/20、gap 4px。
+   芯片是「正文字里的一个词」，不是按钮：圆角只到 4px，高度跟着行高走。 */
+#app :is(.th-badge, .evo-pill, .at-sev, .chat-tool-approval-badge) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 5px;
+  border-radius: var(--radius-xxs);
+  background: var(--surface-hover);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  line-height: var(--lh-2);
+}
+
+/* ------------------------------------------------------------ 14 空态
+   Kimi .empty-state / .status-text：padding 48px 0、居中、14px、
+   --Labels-Tertiary。空态不需要图标卡与说明段，一行字就够。 */
+#app :is(.chat-empty, .evo-empty, .section-empty, .mkt-status,
+         .stage-note, .attach-empty),
+#palette .pal-empty {
+  padding: 48px 0;
+  text-align: center;
+  font-size: var(--fs-2);
+  line-height: var(--lh-2);
+  color: var(--text-3);
+}
+
+/* ------------------------------------------------------------ 15 审批与提案卡
+   Kimi .message-queue-card：padding 16px 8px、radius 20px、
+   背景 --Bg-Tertiary90、inset .5px --Fills-F3 描边；
+   折叠态：padding 8px 12px、radius 12px、背景 --Fills-F1、无描边。
+   .ap-detail：max-height 80px、4px 滚动条。 */
+#app :is(.approval-menu, .chat-tool-approval, .gov-proposal) {
+  border: 0;
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 .5px var(--thumb);
+}
+
+#app .chat-tool-approval-badge.refused{
+  border-radius: var(--radius-card);
+  box-shadow: none;
+  background: var(--surface-hover);
+}
+
+#app .chat-tool-approval-actions { gap: var(--sp-2); }
+
+/* ------------------------------------------------------------ 16 浮层容器
+   Kimi .model-picker-menu：padding 8px、border .5px --Separators-S1、
+   radius 16px、背景 --Bg-Tertiary、shadow 0 4px 16.4px 0 --Fills-F2；
+   弹出动效 opacity .16s ease + transform .22s cubic-bezier(.16,1,.3,1)。
+
+   ⌘K 面板挂在 body 下的 #palette 里，不在 #app 内——漏掉这个根，
+   命令面板会停留在 14px 圆角 + 强描边的旧规格上。 */
+#palette .palette-box,
+#app :is(.tpl-menu, .attach-panel, .gov-command-menu, .composer-add-menu,
+         .workspace-mention-menu, .gov-target-popover, .gov-new-audit-box) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  background: var(--raised);
+  box-shadow: var(--shadow-menu);
+}
+
+/* Kimi 菜单的 8px 内边距落在「选项列表」上，不落在容器上：
+   ⌘K 的输入框要贴边，列表才吃内边距。 */
+#palette .palette-list,
+#app :is(.tpl-menu, .gov-command-menu, .composer-add-menu) > :first-child {
+  padding: var(--sp-2);
+}
+
+/* 菜单分组标题吃 C1 字阶（12/18）。原来的 11px + .08em 字距 + 大写
+   是英文产品的排版习惯，中文标签在大写下会散开。 */
+#palette .pal-group {
+  padding: 9px 10px 4px;
+  font-size: var(--fs-1);
+  line-height: var(--lh-1);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-3);
+}
+
+/* ------------------------------------------------------------ 17 滚动条
+   Kimi .kimi-scrollbar-reveal：6px 宽、透明轨道、拇指默认透明、
+   滚动时才显形（radius 3px）。FCode 的滚动条是常驻的 15% 灰拇指，
+   在长列表上会形成一条明显的纵向条纹。 */
+#app :where(.main-inner, .sidebar, .rail, .chat-thread, .palette-box,
+            .gov-audit-pane, .side-list)::-webkit-scrollbar { width: 6px; }
+#app :where(.main-inner, .sidebar, .rail, .chat-thread, .palette-box,
+            .gov-audit-pane, .side-list)::-webkit-scrollbar-track { background: transparent; }
+#app :where(.main-inner, .sidebar, .rail, .chat-thread, .palette-box,
+            .gov-audit-pane, .side-list)::-webkit-scrollbar-thumb {
+  background: var(--thumb);
+  border-radius: 3px;
+}
+#app :where(.main-inner, .sidebar, .rail, .chat-thread, .palette-box,
+            .gov-audit-pane, .side-list)::-webkit-scrollbar-thumb:hover {
+  background: var(--thumb-hover);
+}
+
+/* ------------------------------------------------------------ 18 页面头
+   Kimi .page-header：flex、两端对齐、gap 16px；.tab-bar：flex、gap 8px、
+   横向可滚、隐藏滚动条。 */
+#app :where(.setpage-head, .mkt-header, .evo-hero) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+#app :where(.setpage-nav) {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#app :where(.setpage-nav)::-webkit-scrollbar { width: 0; height: 0; }
+
+/* ------------------------------------------------------------ 19 断点
+   Kimi 的组件在窄屏只做两件事：标签页保持 36px 高但允许横向滚动，
+   图标按钮保持 32×32 不缩。FCode 在 375 下把分段控件压成 28px，
+   触控目标会掉到 28px 以下。 */
+@media (max-width: 1024px) {
+  #app :where(.zone-btn, .set-seg button, .gov-team-tab, .gov-surface-btn,
+              .mkt-filter button, .tab) { min-width: 0; }
+}
+
+@media (max-width: 640px) {
+  #app :where(.c-icon, .side-head .side-fold) {
+    width: 36px;
+    height: 36px;
+  }
+  #app :where(.zone-btn, .set-seg button, .gov-team-tab, .gov-surface-btn,
+              .mkt-filter button, .tab) { height: 36px; }
+  #app .chat-bubble,
+  #app .th-user-text { max-width: 88%; }
+}
+
+/* ------------------------------------------------------------ 20 降级
+   用户要求「关掉动画」时（body.reduce-motion），Kimi 的做法是保留
+   终态、去掉过渡；这里同样只停过渡，不改终态几何。 */
+@media (prefers-reduced-motion: reduce) {
+  #app :where(.a-btn, .gov-wb-button, .evo-btn, .chat-act, .set-action,
+              .th-btn, .c-btn, .c-icon, .nav-item,
+              .zone-btn, .tab, .chat-tool-head, .composer-box) {
+    transition: none;
+  }
+}

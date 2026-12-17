@@ -75,6 +75,30 @@ class CodeIndexTests(unittest.TestCase):
         for query in ("secret_needle_marker", "API_KEY", "PNG"):
             self.assertEqual(self.index.search(query)["count"], 0, query)
 
+    def test_scores_are_chain_safe_integer_basis_points(self) -> None:
+        from flowagent.core.hashing import digest
+
+        result = self.index.search("calculate invoice")
+        self.assertTrue(result["files"])
+        for item in result["files"]:
+            self.assertIsInstance(item["score_bp"], int)
+            self.assertNotIn("score", item)
+
+        def walk(value):
+            if isinstance(value, float):
+                raise AssertionError(f"float in tool result: {value}")
+            if isinstance(value, dict):
+                for child in value.values():
+                    walk(child)
+            elif isinstance(value, list):
+                for child in value:
+                    walk(child)
+
+        walk(result)
+        # The runtime commits tool results through canonical JSON; this must
+        # never raise for a search result.
+        self.assertEqual(len(digest(result)), 64)
+
     def test_tokenizer_splits_identifiers_and_camel_case(self) -> None:
         tokens = tokens_for("calculate_invoice parseActionBlock")
         for expected in ("calculate_invoice", "invoice", "parseactionblock", "action", "block"):

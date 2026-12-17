@@ -48,7 +48,12 @@ class RegressionStateTests(unittest.TestCase):
                          ["approval-memory"])
         self.assertEqual([f["root_cause_group"] for f in result["new"]],
                          ["ungated-execute"])
-        self.assertEqual([f["root_cause_group"] for f in result["fixed"]],
+        self.assertEqual([f["root_cause_group"] for f in result["not_detected"]],
+                         ["plaintext-secret"])
+        self.assertEqual(result["fixed"], [])
+        verified = regression(prior, current,
+                              verified_finding_ids={_finding("plaintext-secret", "AGI-03")["finding_id"]})
+        self.assertEqual([f["root_cause_group"] for f in verified["fixed"]],
                          ["plaintext-secret"])
 
     def test_same_root_cause_different_sites_are_distinct(self) -> None:
@@ -58,7 +63,8 @@ class RegressionStateTests(unittest.TestCase):
         current = [_finding("plaintext-secret", fingerprint="a" * 16)]
         result = regression(prior, current)
         self.assertEqual([f["fingerprint"] for f in result["known"]], ["a" * 16])
-        self.assertEqual([f["fingerprint"] for f in result["fixed"]], ["b" * 16])
+        self.assertEqual([f["fingerprint"] for f in result["not_detected"]], ["b" * 16])
+        self.assertEqual(result["fixed"], [])
         self.assertEqual(result["new"], [])
 
     def test_legacy_prior_matches_fingerprinted_current(self) -> None:
@@ -279,7 +285,8 @@ class EndToEndRegressionTests(unittest.TestCase):
             self.assertEqual(bundle2["regression"]["prior_audit_id"],
                              bundle1["audit_id"])
 
-            # 修复明文密钥:两条密钥发现 fixed,审批记忆缺陷仍 known。
+            # 修复明文密钥:规则执行且未再检出,但没有行为验收证据 →
+            # 只能进 not_detected,不能冒充 VERIFIED_FIXED。
             config = live / "mini_agent" / "config.py"
             original_config = config.read_text(encoding="utf-8")
             config.write_text('"""clean."""\nAPI_KEY = ""\n', encoding="utf-8")
@@ -287,7 +294,8 @@ class EndToEndRegressionTests(unittest.TestCase):
             self.assertEqual([f["root_cause_group"] for f in bundle3["findings"]],
                              ["approval-memory"])
             self.assertEqual(len(regression3["known"]), 1)
-            self.assertEqual(len(regression3["fixed"]), 2)
+            self.assertEqual(regression3["fixed"], [])
+            self.assertEqual(len(regression3["not_detected"]), 2)
             self.assertEqual(regression3["new"], [])
 
             # 回退修复:上情景缺席、更早情景出现过 → regressed,不是 new。

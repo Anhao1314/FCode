@@ -53,6 +53,22 @@ def data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "fcode"
 
 
+def configure_desktop_environment(
+    state: Path, env: MutableMapping[str, str],
+) -> None:
+    """Point the desktop console at its run state and one shared config.
+
+    Normal installs leave FCODE_CONFIG_DIR unset so the desktop, CLI and server
+    all resolve the canonical user config (legacy blocks are merged by
+    console_common). Portable/smoke runs with an explicit FCODE_DATA_DIR stay
+    isolated inside that directory.
+    """
+    env["FCODE_RUNS_DIR"] = str(state / "runs")
+    if (not env.get("FCODE_CONFIG_DIR", "").strip()
+            and env.get("FCODE_DATA_DIR", "").strip()):
+        env["FCODE_CONFIG_DIR"] = str(state / "config")
+
+
 class DesktopConsole:
     """Own the loopback server, its authentication token and its lifetime."""
 
@@ -68,8 +84,7 @@ class DesktopConsole:
         isolate_provider_environment(os.environ)
         state = data_dir()
         state.mkdir(parents=True, exist_ok=True)
-        os.environ["FCODE_RUNS_DIR"] = str(state / "runs")
-        os.environ["FCODE_CONFIG_DIR"] = str(state / "config")
+        configure_desktop_environment(state, os.environ)
         # These imports read FCODE_* paths at module import time; set them first.
         viewer = str(self.repo / "viewer")
         if viewer not in sys.path:

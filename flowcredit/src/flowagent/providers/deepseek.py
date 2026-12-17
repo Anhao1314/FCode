@@ -158,6 +158,8 @@ class DeepSeekPolicy:
             "price_as_of": self.price.as_of,
             "price_source": self.price.source,
         }
+        # Raw fact only: the settlement authority decides what a missing block
+        # means. Keeping the judgment here would make providers import runtime.
         if not usage:
             metadata["usage_missing"] = True
         return ActionChoice(

@@ -122,6 +122,26 @@ class ConsoleRunDriverTests(unittest.TestCase):
         self.assertEqual(slow.max_tokens, 300_000)
         self.assertEqual(slow.max_cost_microusd, 1_000_000)
 
+    def test_non_project_motion_run_gets_multi_stage_headroom(self):
+        from flowagent.runtime.budget import BudgetLimits
+
+        driver = RunDriver.__new__(RunDriver)
+        driver.fast = True
+        driver.resume_limits = None
+        driver.run = SimpleNamespace(
+            spec={"fast": True, "fastProfile": "motion-render"},
+        )
+        driver.scenario = SimpleNamespace(
+            limits=BudgetLimits(12, 30, 500_000, 120_000),
+            max_rounds=12,
+        )
+        driver.rt = SimpleNamespace(BudgetLimits=BudgetLimits)
+        limits = driver._limits()
+        self.assertEqual(limits.max_calls, 24)
+        self.assertEqual(limits.max_tokens, 300_000)
+        self.assertEqual(limits.max_cost_microusd, 800_000)
+        self.assertEqual(driver._initial_rounds(), 20)
+
     def test_worktree_is_used_for_a_clean_git_source(self):
         import subprocess
         import tempfile

@@ -40,7 +40,7 @@ POST /api/runs/{id}/project     {projectId}            事后归属（meta-only�
 对话
   历史 chat 线程
 
-治理区（Governance） 治理台 / 团队 / 工作台 / 审计台 → 审计记录
+治理区（Governance） 治理台 / 团队 / 审计台 → 审计记录
 ```
 
 - **项目行**：名称、路径 tooltip、运行数，右侧小圆点表示进行中（绿）或待处理（琥珀）；点击展开/收起，并把 composer 绑定到该项目。
@@ -64,16 +64,16 @@ POST /api/runs/{id}/project     {projectId}            事后归属（meta-only�
 - 选中项目后，composer 占位符变成「在『项目名』中要完成什么？」，提交时带 `spec.project_id`。
 - Composer 工具栏只保留「+ / 审批档位 / 模型」；**Fast、电脑使用与视觉检查合并进「+」菜单的执行模式区**（一级菜单直接切换，「+」按钮角标只在偏离默认时点亮：Fast 关 / 电脑开 / 视觉开）。状态随 spec 提交，语义不变；视觉检查默认关闭，开启即表示截图会发送到设置页配置的视觉模型端点并按图计费。
 - 运行默认模型由 `FCODE_DEFAULT_RUN_MODEL` 指定（缺省 `mock`），与设置页的聊天默认模型解耦；未手动选择时，失效的历史模型会自动回落到第一个可用 provider。
-- 运行视图以任务线程为主体：执行线程常驻；「变更 / 文件」收进右侧扩展栏（rail），主区不被替换。代码变更栏显示文件列表、Patch、应用到原项目与下载；文件栏只读浏览隔离副本（运行期 `.shell-home`/缓存不列）。关闭 rail 或点「执行」回到线程。Work 不再有主区项目卡或看板。
-- 最终回复里直接给交付物卡：列出本次变更文件；`gif/png/jpg/webp` 用 `<img>`、`mp4/webm` 用 `<video>` 内联预览，原始字节走 `GET /api/runs/{id}/workspace-media?path=…`（同一 WorkspaceSandbox 路径狱、20 MiB 上限、only 同源）。媒体文件不必先打开右侧 rail 才能看到。
+- 运行视图以任务线程为主体：执行线程常驻；「变更 / 文件」收进右侧扩展栏（rail），主区不被替换。代码变更栏显示文件列表、Patch 与一条**交付状态条**——未应用 / 已应用 / 已提交到分支 / 已推送 / 已撤销 / 已开 PR，每一档只给当下合法的下一步（未推送时不给「开 PR」、完成态没有写动作）。状态全部来自磁盘回执（`apply.json` / `revert.json` / `publish.json`），控制台重启后一致。应用、撤销、推送、开 PR 都是操作员的显式动作，沿用两击确认；模型没有发起推送或 PR 的工具。撤销在工作区模式用反向补丁（应用后文件又被改过则拒绝，不吞掉后续改动），在分支模式用 `git revert` 追加反向提交（不改写历史）。推送与开 PR 需要请求体带 `confirm: true`；没有 `gh` 的主机返回 compare 链接而不是假装成功。文件栏只读浏览隔离副本（运行期 `.shell-home`/缓存不列）。关闭 rail 或点「执行」回到线程。Work 不再有主区项目卡或看板。
+- 最终回复里直接给交付物卡：列出本次变更文件；`gif/png/jpg/webp` 用 `<img>`、视频（`mp4/webm` 及经宿主转码的 `avi/mov/m4v/mkv`）用 `<video controls playsinline>`、`mp3/wav/m4a/ogg` 用 `<audio controls>` 内联预览，原始字节走 `GET /api/runs/{id}/workspace-media?path=…`（同一 WorkspaceSandbox 路径狱、only 同源、流式输出并支持 Range，上限 512 MiB）。视频预览统一走 `GET /api/runs/{id}/workspace-preview?path=…`：浏览器原生容器直接返回，其他容器由宿主调用本地 ffmpeg 生成派生 MP4 缓存到 `runs/<id>/media-previews/`（原产物字节与验收哈希不变；配置 `FCODE_FFMPEG=/path/to/ffmpeg` 或使用 PATH 上的 ffmpeg）；宿主转码缓存旁的 `media-previews/notes.json` 可为某个产物附加派生预览说明，运行详情接口把它投影为 `previewNotes`，Chat 卡片在媒体下方明确标注（例如脚本修复后重渲染的派生预览不替代原始产物）；ffmpeg 不可用或转码失败时返回 415，前端显示“打开原始文件”而非假播放器。媒体文件不必先打开右侧 rail 才能看到。通用 open/chat 运行从宿主 `result.goal.verified` / `result.goal.artifacts` 收集交付物，Chat 运行卡和 Work 运行详情都会显示同样的图片/视频/音频预览画布与文件行；PDF 提供打开文件链接，HTML/文本/代码继续通过交付物工作区预览与查看。
 - 成功回答不显示成本 chips、「签发报告」「复制诊断」等运行管理动作；失败卡仍保留重试/追加预算/诊断。完整证据与成本留在运行详情，报告走 `/report` 命令，诊断在设置页。
 - 单文件 HTML 交付物额外给「预览动画」：点击后用 sandbox iframe（`sandbox=""`）加载 `GET /api/runs/{id}/workspace/{path}` 的内容，并注入 `default-src 'none'; script-src 'none'` 的 CSP；CSS/SVG 动画可运行，脚本、外链与网络被阻断。
 - 单文件 HTML/SVG/CSS 动效任务由 intake 识别为 `motion-render`：短系统契约、6 个工具（`ls_workspace`/`read_file_raw`/`write_file`/`edit_file`/`run_command`/`motion_check`）、`max_steps=4`，要求和 `motion_check` 校验轮速/背景速度、曲柄/腿周期与脚-踏板 hook。质量结果写入 `project.json.quality`，交付物卡显示分数与 issues；它不重写功能终态。v2（仅文本质量门）原始 prompt 实测：功能通过 5 calls / 62,000 tokens；加质量修正后 6 calls / 113,179 tokens / 38,760 µUSD，质量 100/100。v3（几何门）原始 prompt 实测：5 calls / 101,113 tokens / 34,991 µUSD / 4m16s，功能与公开/隐藏验收通过，质量 100/100（脚-踏板最大 6 px，腿/轮 0 px²，4 帧采样）。v3 + stall guard + held-out 采样实测：4 calls / 66,114 tokens / 21,357 µUSD，质量 100/100（脚-踏板 0 px、腿/轮 0 px²，最终采样 150/450/750/1050 ms），公开/隐藏验收通过。v5（rig + coverage + 关键帧名）原始 prompt 实测：14 rounds / 16 calls / 509,330 tokens / 168,534 µUSD；质量 100/100，coverage 8/8，髋距 0 px、最短腿 139 px、脚-踏板 0 px，公开/隐藏验收通过。v6（edit-only repair + repair budget）原始 prompt 实测：7 rounds / 7 calls / 152,178 tokens / 51,153 µUSD；质量 100/100，coverage 8/8，髋距 0 px、最短腿 105 px、腿端点到脚 11 px、脚-踏板 6 px，公开/隐藏验收通过。v7（结构化 required_fixes + 同 hash 检查缓存）实测：7 rounds / 8 calls / 175,993 tokens / 59,868 µUSD，质量 100/100、coverage 8/8，全程用 2 次 edit_file 修复、没有整文件重写；公开/隐藏验收通过。修复预算把 14 rounds / 509k tokens 压到 7 rounds / 152–176k tokens；剩余成本主要来自每轮上下文和模型输出，而不是重复检查。
 - 动效质量现在分三层。文本层由 `motion_quality.analyze_motion` 计算轮速/背景速度、曲柄/腿周期；渲染层由 `viewer/motion_frames.py` 调 Playwright：暂停所有 CSS 动画，在 0/300/600/900 ms 各截一帧，量 `.foot` 到最近支撑面（`.pedal` / `.deck` / `.support`）的矩形距离、`.leg`/`.wheel` 包围盒重叠、computed `animation-name`，以及新增的 rig 语义：每条 `.leg` 必须从 `.hip` 附近出发（≤30px）、长度 ≥60px、终点靠近 `.foot`（≤25px）。脚-支撑距离超过 25px、脚无支撑可对、腿/轮相交、腿从曲柄中心起笔、腿太短，或 `.leg` 使用了 `pedal-alt` 这类别名都判 fail。质量报告同时带 `coverage`：缺少 `.hip`、腿路径、脚或帧时返回 `unverified`，不再用 100 分冒充通过；UI 显示「质量未验证 · 覆盖 x/y」。`motion_check` 在模型循环内直接返回这些量；最终 `_publish` 用**偏移采样时刻 150/450/750/1050 ms** 再独立测一次，把 4 帧合成 `contact.png` 放到 run 目录的 `quality-frames/`，交付卡通过 `GET /api/runs/{id}/quality-frame?name=contact.png` 展示。帧与几何不进入 Git 交付物，也不改运行终态。
 - 当前质量门仍只覆盖可计算的物理/时序/接触，不覆盖审美；需要看图的判断交给 `vision_inspect`：操作员在设置页配置 OpenAI 兼容视觉模型，并在「+ → 视觉检查」按 run 开启。它把浏览器/电脑截图或工作区图片发给视觉模型，返回 summary + 类型化答案（yes/no、choice、score、free）与证据副本；视觉答案是观察，不改质量门、不改终态。详见 [vision.md](vision.md)。
-- 任务线程按正常对话呈现：用户任务右对齐气泡，Agent 以 32px 头像 + `FixAccept / 本机 Agent` 开场，状态、计划、工具与最终回复都缩进到同一 Agent 回合；最终回复按 Markdown 渲染。审批、预算与工具证据仍是原来的卡片/行，不改语义。
+- 任务线程按正常对话呈现：用户任务右对齐气泡，Agent 以 32px 头像 + `FCode / 本机 Agent` 开场，状态、计划、工具与最终回复都缩进到同一 Agent 回合；最终回复按 Markdown 渲染。审批、预算与工具证据仍是原来的卡片/行，不改语义。
 - 状态行只留「状态 + 耗时」：耗时取链上首末事件之差（运行中取当前时刻），轮次、事件数与工具名退到执行过程；失败码仍留在状态行。
-- 产物与报告分开判：独立验证通过后，即使模型声明的某条引用在链上找不到，也不再丢弃产物、把整次运行标 failed；结果记 `source_links=unresolved`、`evidence_unresolved`，最终回复显示「已完成 · N 处引用待核实」，相关结论按未采信处理。结构性非法的 evidence 块仍在提案阶段拒绝。
+- 产物与报告分开判：独立验证通过后，即使模型声明的某条引用在链上找不到，也不再丢弃产物、把整次运行标 failed；结果记 `source_links=unresolved`、`evidence_unresolved`，最终回复显示「已完成 · N 处引用待核实」，相关结论按未采信处理。结构性非法的 evidence 块仍在提案阶段拒绝，但会进入一次有界重试并带回修正提示（例如没有真实 sha256 时省略整个可选 evidence 字段），不会因可选引用格式错误直接终止一条合法动作；两次都不合法才判 `EVIDENCE_INVALID`。
 - `ask_operator` 可带 2–4 个 60 字以内的建议答案（`options`，经工具门校验）。线程把它们渲染成可点选的单选项；点选只填入输入框，提交仍是同一个普通字符串回答，观察契约不增加第二种形状。
 - 项目运行会读取隔离工作区里的 `AGENTS.md`（根目录与子目录，最多 8 个文件 / 单文件 4,000 字 / 合计 8,000 字）。内容作为「项目约定」注入系统提示，明确不能覆盖系统/操作员指令；每个文件的 SHA-256 与截断标记写进 `task.binding.project_instructions`，可审计模型到底看到了哪一版约定。
 - 同一次运行内重复完整读取同一路径时，工具会重新读盘并核对 SHA-256；内容未变则返回 `unchanged: true` 和空 `content`，不再把重复正文送回上下文。需要正文时传 `force=true`；内容变化或带 `offset`/`limit` 的分段读取都返回全文。链上仍记录真实读取与当前哈希。
@@ -195,6 +195,15 @@ POST /api/runs/{id}/project     {projectId}            事后归属（meta-only�
 
 定向验证：`python3 -m unittest tests.test_coding_contract -v`。
 
+## 目标契约与真实交付（Project Convergence 01）
+
+`task.binding.spec.goalContract` 是宿主在准入时从**用户原话**推导并冻结的必交成果清单（视频/音频/图片/文档/数据/网页或显式命名文件）。Chat 委托跟随最新有效的交付要求，支持改口、追加与撤销，模型写的执行目标不能悄悄把“视频”改成 HTML 或渲染脚本；操作者在确认卡里显式改写目标则通过 `spec.userGoal` 覆盖旧对话。直接 Work/定时任务以 objective 为准；项目/codingContract/verification 等显式工程契约保持原样。
+
+- 通用运行每轮上下文带 `goal_status`（required / verified / missing / 已有产物）；纯目标缺口触发有界续跑，每轮最多记录 `goal_repair_requested` 并把 `goal_feedback` 送入下一轮。产物有进展时允许多步渲染/验证，同一产物状态连续停滞 2 次或总尝试 6 次后停止。
+- 完成门用宿主探针检查工作区实际字节（`artifact_probe.py`）而非文件名：视频原件须经宿主 FFmpeg 解码并抽帧，文件头、全黑或静止样本均不能单独通过；模型写脚本后由 `run_command` 生成的视频同样会被发现并绑定 `{path,bytes,sha256,format}`。
+- 无法交付时终态 `GOAL_DELIVERABLE_MISSING`，失败消息、失败事件与 `task.failure.goal` 保留缺失项与中间产物（标注未验收）；成功时 `terminal.result.goal` 绑定宿主探针证据。UI 在 Chat 运行卡、Work 结果/失败/产物卡显示同一 verdict。
+- 详见 [goal-delivery.md](goal-delivery.md)。
+
 ## 验证修复回路（W3）
 
 以前 Work 的宿主独立验证一旦失败，run 当场判死——模型写完产物、测试挂了，
@@ -222,6 +231,24 @@ failed 且 `task_succeeded` 不出现——只是多了一次诚实的机会，�
 
 定向验证：`python3 -m unittest tests.test_verification -v`。
 
+## 浏览器目标是宿主授权的（REFORM-00C）
+
+`browser_inspect` 读的是**另一个**服务，内容会进模型上下文——它不是"只读本工作区"。
+因此环回检查只是必要条件，目标还需要宿主显式授权：
+
+```bash
+FCODE_BROWSER_ALLOW_ORIGINS="http://127.0.0.1:5173"   # 精确 origin
+FCODE_BROWSER_ALLOW_ORIGINS=loopback                  # 任意环回 dev server
+# 空值 = 没有浏览器目标（保守默认）；被拒绝时不启动浏览器
+```
+
+- 控制台自身的端口（`FCODE_CONSOLE_PORT`，默认 8642）**永远**不是浏览器目标，
+  即使授权了 `loopback`——浏览产品自己的 API 不是预览场景；
+- 页面发起的子资源按**同一条规则**裁决：预览页不能 `fetch()` 另一个环回服务
+  再把响应渲染进返回的 DOM；
+- 对话侧与 `fetch_url` 同档：逐调用审批，授权记忆按 origin（含端口）；
+  任务侧走场景的 `approval_tools`。
+
 ## agent-browser 后端（可选）
 
 `browser_inspect` / `browser_act` 的浏览器后端可切换为
@@ -241,7 +268,7 @@ FCODE_BROWSER_BACKEND=agent-browser # 部署开关（默认仍是 Playwright sid
 - 同页复访不重开：先 `get url` 比对，保住会话状态与 refs 新鲜度；
   open 后的快照竞态自动重试一次；"selector not found" 重拍快照重试一次；
 - **安全边界不变**：loopback URL 门禁在宿主侧（`validate_browser_url`），
-  agent-browser 本身不设限，策略必须由 FixAccept 持有；审批/预算/证据链全部照旧；
+  agent-browser 本身不设限，策略必须由 FCode 持有；审批/预算/证据链全部照旧；
 - CLI 缺席时工具如实返回 `available:false` + 安装提示，不炸 run。
 
 定向验证：`python3 -m unittest tests.test_agent_browser -v`
@@ -257,7 +284,7 @@ FCODE_KNOWLEDGE_ROOTS="policy=/path/to/policy-docs:ops=/path/to/runbooks"
 
 - 来源只由**宿主**配置，模型和 run spec 都不能指定路径；没有配置时 `search_knowledge` 工具完全不注册，不会出现“看起来能搜但其实为空”的工具。
 - 检索是确定性 BM25：markdown 按标题分块（长章节退化为行窗口），命中返回 `source / path / title / headings / 行号 / 有界摘要`，模型引用文档而不是凭空编造。
-- 相关性只作为内部排序信号，观察结果里的 `score_bp` 是整数基点；FixAccept 证据链拒绝浮点。
+- 相关性只作为内部排序信号，观察结果里的 `score_bp` 是整数基点；FCode 证据链拒绝浮点。
 - 敏感文件（`secrets.md`、`id_rsa*`、`*.pem` 等）不索引；符号链接不跟随；单文件/总量有上限，超限如实标 `truncated`。
 - 工具是 read effect，不写工作区、不联网；run 的 binding 记录启用的 source/root，审计可见模型看到了哪套知识库。
 

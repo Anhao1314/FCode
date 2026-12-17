@@ -9,6 +9,7 @@ without tool support keep the historical single-pass text behaviour.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -19,15 +20,33 @@ from .chat_tools import (
     APPROVAL_TOOLS,
     MAX_CALLS_PER_ROUND,
     MAX_RESULT_CHARS,
+    NETWORK_TOOLS,
     approval_preview,
+    approval_required,
     execute_chat_tool,
     remember_key,
     run_command_verdict,
 )
+from .chat_protocol import repair_tool_protocol, used_tool_call_ids
 from .chat_usage import AnswerAccounting
 from .core.contracts import AgentError
+from .core.context_budget import fit_chat_history, measure_request, policy_from_env
 from .pacing import pace_key, reserve_slot
+from .tools.base import validate_arguments
+from .tools.bounds import json_preview
 from .tools.trust import trust_for_tool
+
+
+def _execution_intent(registry, name: str, parsed: dict[str, Any]) -> dict[str, Any]:
+    """The arguments the handler will actually receive (schema-normalised).
+
+    The gate has already validated them; a tool the registry does not know
+    keeps its raw arguments — its key then simply follows the raw shape.
+    """
+    try:
+        return validate_arguments(registry.get(name), parsed)
+    except AgentError:
+        return parsed
 
 
 def _max_tool_rounds() -> int:
@@ -38,22 +57,35 @@ def _max_tool_rounds() -> int:
     return max(1, min(value, 16))
 
 
-def _preview(value: Any, limit: int = MAX_RESULT_CHARS) -> Any:
-    """Bound what enters the message projection / SSE payload.
+MAX_CHAIN_RESULT_CHARS = 16_000
 
-    The full result is already in the chain (``chat_tool_result``); the UI and
-    later prompts get a truncated copy so one big file cannot bloat the thread.
-    """
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    if len(text) <= limit:
-        return value
-    return {"truncated": True, "chars": len(text), "preview": text[:limit]}
+
+def _bounded_value(value: Any, limit: int) -> tuple[Any, str, bool]:
+    """Return ``(bounded_value, json_text, truncated)`` without full dumps."""
+    text, chars, truncated = json_preview(value, limit)
+    if not truncated:
+        return value, text, False
+    return {"truncated": True, "chars": chars, "preview": text[:limit]}, text[:limit], True
+
+
+def _preview(value: Any, limit: int = MAX_RESULT_CHARS) -> Any:
+    """Bound what enters the message projection / SSE payload."""
+    bounded, _text, _truncated = _bounded_value(value, limit)
+    return bounded
+
+
+def _bounded_result(value: Any) -> tuple[Any, Any, str, bool]:
+    """Bound one chat tool result for SSE/model and for the durable chain."""
+    preview, model_text, _ = _bounded_value(value, MAX_RESULT_CHARS)
+    stored, _stored_text, truncated = _bounded_value(value, MAX_CHAIN_RESULT_CHARS)
+    return preview, stored, model_text, truncated
 
 
 class AnswerStream:
     def __init__(self, service, thread, user_message: dict[str, Any], model: str | None,
-                 approval: str | None = None) -> None:
+                 approval: str | None = None, effort: str | None = None) -> None:
         self.service = service
+        self.effort = effort if effort in ("low", "medium", "high") else None
         #: 审批档位：off/consequential/all（与 run 同语义）。默认 consequential。
         self.approval_mode = approval if approval in ("off", "consequential", "all") \
             else "consequential"
@@ -67,6 +99,7 @@ class AnswerStream:
         self.started = time.monotonic()
         self.text_parts: list[str] = []
         self.reasoning_parts: list[str] = []
+        self.reasoning_chars = 0
         self.usage: dict[str, Any] = {}
         self.finish_reason = ""
         self.finalised = False
@@ -79,22 +112,81 @@ class AnswerStream:
 
     def events(self) -> Iterator[dict[str, Any]]:
         try:
-            self.config, self.provider = self.service._provider(self.model)
+            # Call with the historical single argument unless an effort was
+            # actually chosen. Third-party wrappers and test doubles around
+            # ``_provider(model)`` must keep working; only the new path passes
+            # the second argument.
+            self.config, self.provider = (
+                self.service._provider(self.model, self.effort)
+                if self.effort else self.service._provider(self.model)
+            )
         except Exception as error:  # noqa: BLE001 — configuration errors belong in the chain
             yield self._configuration_error(error)
             return
-        messages = self.service._prompt_messages(self.thread_id)
-        self.accounting = AnswerAccounting.prepare(
-            self.service, self.thread_id, messages, self.config,
-        )
         try:
-            self.accounting.reserve()
+            self.context_policy = policy_from_env(os.environ)
+        except (ValueError, KeyError) as error:
+            yield self._configuration_error(AgentError("CONTEXT_CONFIG_INVALID", str(error)))
+            return
+        try:
+            messages, metadata = self.service._prepare_answer_context(self.thread_id)
+        except AgentError as error:
+            yield self._configuration_error(error)
+            return
+        tool_ctx = self.service._tool_context() if getattr(self.config, "supports_tools", False) else None
+        tools = tool_ctx["tool_defs"] if tool_ctx is not None else []
+        # The provider boundary is the invariant: old/corrupt history must not
+        # reach a provider with orphan tool messages or missing responses.
+        messages = repair_tool_protocol(messages)
+        omitted = 0
+        if self.context_policy is not None and self.context_policy.mode == "enforce":
+            budget = self.context_policy.budget(self.config.max_completion_tokens)
+            if measure_request(messages, tools).input_tokens > budget.input_tokens:
+                fitted = fit_chat_history(messages, tools, budget)
+                omitted = len(messages) - len(fitted)
+                messages = repair_tool_protocol(fitted)
+        if metadata is not None:
+            # Bind the exact prepared prompt, before tool turns mutate messages.
+            raw = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            self._append_chain("chat_context", {
+                **metadata, "message_id": self.user_message["id"], "model": str(self.model or "mock"),
+                "context_stage": "prepared", "prompt_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+                "prompt_message_count": len(messages),
+            })
+        try:
+            self._check_context(messages, tools, 1, omitted=omitted)
+        except AgentError as error:
+            yield self._configuration_error(error)
+            return
+        try:
+            self.accounting = AnswerAccounting.prepare(
+                self.service, self.thread_id, messages, self.config,
+            )
+        except AgentError as error:
+            # A corrupt or unreadable budget baseline is a refusal, not a
+            # traceback: record it on the chain and never reach the provider.
+            self.thread = self.service._append(
+                self.thread, "chat_error", self._error_detail(error.code, error.message),
+            )
+            self.finalised = True
+            yield {
+                "type": "error",
+                "thread_id": self.thread_id,
+                "user_id": self.user_message["id"],
+                "assistant_id": self.assistant_id,
+                "code": error.code,
+                "message": error.message,
+            }
+            return
+        self.model_call_id = f"mc-{secrets.token_hex(8)}"
+        self._bind_provider_sink()
+        try:
+            self.accounting.reserve(model_call_id=self.model_call_id)
         except AgentError as error:
             yield from self._budget_error(error)
             return
         yield self._start_event()
         yield from self._wait_for_slot()
-        tool_ctx = self.service._tool_context() if getattr(self.config, "supports_tools", False) else None
         try:
             if tool_ctx is not None:
                 yield from self._tool_loop(messages, tool_ctx)
@@ -199,6 +291,7 @@ class AnswerStream:
             elif "reasoning" in item:
                 chunk = str(item["reasoning"])
                 self.reasoning_parts.append(chunk)
+                self.reasoning_chars += len(chunk)
                 yield {"type": "reasoning", "text": chunk, "assistant_id": self.assistant_id}
             elif "usage" in item and isinstance(item["usage"], dict):
                 self.usage = item["usage"]
@@ -211,8 +304,48 @@ class AnswerStream:
     def _settle_round(self, round_started: float, round_text: str) -> None:
         latency_ms = int((time.monotonic() - round_started) * 1000)
         usage = self.accounting.settle(self.usage, round_text, latency_ms)
-        cost = self.accounting.settle_cost(self.config, usage)
+        # Settle from the raw provider block: the display projection drops
+        # fields (cost among them) that the accounting rule must still see.
+        cost = self.accounting.settle_cost(self.config, self.usage,
+                                           model_call_id=getattr(self, "model_call_id", ""))
         self.round_usages.append({**usage, "cost_microusd": cost})
+
+    def _bind_provider_sink(self) -> None:
+        """Point the transport's attempt sink at this round's resource ledger.
+
+        A sink is only wired when the provider actually makes HTTP requests; the
+        offline mock has none, which is why provider_requests stays absent there.
+        """
+        try:
+            self.provider.model_call_id = getattr(self, "model_call_id", "")
+        except Exception:  # noqa: BLE001 — a frozen fake provider just ignores it
+            pass
+        sink = getattr(self.provider, "request_sink", None)
+        if sink is None and not hasattr(self.provider, "request_sink"):
+            return
+        budget = self.accounting.budget
+
+        attempts = {"n": 0}
+
+        def emit(event: dict[str, Any]) -> None:
+            # A retry beyond the first attempt must pass its own preflight before
+            # the bytes leave: same rule as Work, no extra dispatch when refused.
+            if event.get("phase") == "started":
+                attempts["n"] += 1
+                if attempts["n"] > 1:
+                    budget.reserve_provider_request(
+                        request_id=event["request_id"],
+                        model_call_id=getattr(self, "model_call_id", ""),
+                        tokens=int(getattr(self.accounting, "reserved_tokens", 0) or 0),
+                        cost_microusd=int(
+                            getattr(self.accounting, "reserved_cost", 0) or 0),
+                        source="chat-retry",
+                    )
+            budget.record_provider_request(
+                model_call_id=getattr(self, "model_call_id", ""), **event,
+            )
+
+        self.provider.request_sink = emit
 
     def _append_chain(self, event: str, detail: dict[str, Any]) -> None:
         self.thread = self.service._append(self.thread, event, {
@@ -221,18 +354,35 @@ class AnswerStream:
             **detail,
         })
 
+    def _check_context(self, messages: list[dict], tools: list[dict], round_no: int, *, omitted: int = 0) -> None:
+        if self.context_policy is None:
+            return
+        budget = self.context_policy.budget(self.config.max_completion_tokens)
+        report = measure_request(messages, tools).assess(budget, self.context_policy.mode)
+        self._append_chain("context_budget_assessed", {
+            "round": round_no, "omitted_assistant_messages": omitted, **report,
+        })
+        if report["estimated_overflow_tokens"] and self.context_policy.mode == "enforce":
+            raise AgentError("CONTEXT_CAPACITY_EXCEEDED",
+                             "请求预计超过模型上下文容量，本轮未发送。请缩短输入或在新对话中汇总约束。",
+                             details=report)
+
     def _tool_loop(self, messages: list[dict], tool_ctx) -> Iterator[dict[str, Any]]:
         registry = tool_ctx["registry"]
         permissions = tool_ctx["permissions"]
         tool_defs = tool_ctx["tool_defs"]
         max_rounds = _max_tool_rounds()
         for round_index in range(1, max_rounds + 1):
+            messages = repair_tool_protocol(messages)
             if round_index > 1:
+                self._check_context(messages, tool_defs, round_index)
                 # 每轮按增长后的上下文重新预留；预算不够直接终止（由调用方落链）。
                 self.accounting = AnswerAccounting.prepare(
                     self.service, self.thread_id, messages, self.config,
                 )
-                self.accounting.reserve()
+                self.model_call_id = f"mc-{secrets.token_hex(8)}"
+                self._bind_provider_sink()
+                self.accounting.reserve(model_call_id=self.model_call_id)
             self.usage = {}
             round_started = time.monotonic()
             round_text_parts: list[str] = []
@@ -246,6 +396,7 @@ class AnswerStream:
                 elif "reasoning" in item:
                     chunk = str(item["reasoning"])
                     self.reasoning_parts.append(chunk)
+                    self.reasoning_chars += len(chunk)
                     yield {"type": "reasoning", "text": chunk, "assistant_id": self.assistant_id}
                 elif "usage" in item and isinstance(item["usage"], dict):
                     self.usage = item["usage"]
@@ -264,15 +415,36 @@ class AnswerStream:
             self.tool_rounds = round_index
             tool_calls_payload: list[dict[str, Any]] = []
             tool_messages: list[dict[str, Any]] = []
+            seen_call_ids = used_tool_call_ids(messages)
             for position, call in enumerate(calls):
-                call_id = str(call.get("id") or f"call_{round_index}_{position}")
+                call_id = str(call.get("id") or "").strip()
+                if not call_id or call_id in seen_call_ids:
+                    fallback = f"call_{round_index}_{position}"
+                    suffix = 0
+                    while fallback in seen_call_ids:
+                        suffix += 1
+                        fallback = f"call_{round_index}_{position}_{suffix}"
+                    call_id = fallback
+                seen_call_ids.add(call_id)
                 name = str(call.get("name") or "")
                 arguments = call.get("arguments")
                 if not isinstance(arguments, str):
                     arguments = json.dumps(arguments or {}, ensure_ascii=False)
+                # Register the assistant tool_call before parsing, gate,
+                # approval and dispatch. Every branch below appends exactly one
+                # matching tool message; without this entry a denied/malformed
+                # call becomes an orphan role=tool and the next provider round
+                # fails with HTTP 400.
+                tool_calls_payload.append({
+                    "id": call_id, "type": "function",
+                    "function": {"name": name, "arguments": arguments},
+                })
                 block = {
                     "type": "tool", "call_id": call_id, "name": name,
                     "arguments": arguments, "round": round_index, "status": "running",
+                    # Unicode code points into the existing public stream. No
+                    # duplicate text, and no change to provider tool messages.
+                    "reasoning_end": self.reasoning_chars,
                 }
                 self.blocks.append(block)
                 self._append_chain("chat_tool_started", {
@@ -281,6 +453,7 @@ class AnswerStream:
                 })
                 yield {
                     "type": "tool_call", "call_id": call_id, "name": name,
+                    "reasoning_end": self.reasoning_chars,
                     "arguments": arguments, "round": round_index,
                     "assistant_id": self.assistant_id,
                 }
@@ -325,19 +498,20 @@ class AnswerStream:
                     continue
                 # 按档位审批：off 不审（门控+预算仍生效）；consequential 审
                 # 写工具与非只读 run_command、fetch_url；all 全审。
-                # 「不再询问」粒度：run_command 按精确 argv、fetch_url 按域名，
-                # 其余按工具名——防止批准一条命令等于放行任意命令。
-                rkey = remember_key(name, parsed)
-                needs_approval = self.approval_mode != "off" \
-                    and rkey not in self.remembered \
-                    and (self.approval_mode == "all"
-                         or name in APPROVAL_TOOLS
-                         or name == "fetch_url")
-                if needs_approval and name == "run_command":
-                    # 可证只读的命令（ls/cat/grep…）在 consequential 档免审批。
-                    verdict = run_command_verdict(tool_ctx, parsed)
-                    if verdict.get("readonly"):
-                        needs_approval = False
+                # 「不再询问」粒度由共用规则决定（terminal 永不记忆；run_command
+                # 覆盖全部参数并绑定工作区……）。键取自**规范化后**的参数——
+                # 门已经校验过 schema，这里得到的正是处理器实际收到的意图。
+                rkey = remember_key(name, _execution_intent(registry, name, parsed),
+                                    workspace=str(tool_ctx.get("sandbox_root") or ""))
+                # 可证只读的 run_command（ls/cat/grep…）在非 all 档免审批；
+                # 判定与豁免都在 chat_tools.approval_required 一处。
+                readonly_command = False
+                if name == "run_command" and self.approval_mode != "all":
+                    readonly_command = bool(run_command_verdict(tool_ctx, parsed).get("readonly"))
+                needs_approval = approval_required(
+                    name=name, match_key=rkey, remembered=self.remembered,
+                    approval_mode=self.approval_mode, readonly_command=readonly_command,
+                )
                 if needs_approval:
                     preview = approval_preview(tool_ctx, name, parsed)
                     approval_id = f"ap-{round_index}-{position}-{call_id[:8]}"
@@ -366,10 +540,22 @@ class AnswerStream:
                         "reason": str(decision.get("reason") or ""),
                     })
                     if not decision.get("allow"):
-                        error_info = {
-                            "code": "OPERATOR_DENIED",
-                            "message": str(decision.get("reason") or "操作员拒绝了这个工具调用"),
-                        }
+                        reason_text = str(decision.get("reason") or "")
+                        if reason_text == "timeout":
+                            error_info = {
+                                "code": "APPROVAL_TIMEOUT",
+                                "message": "审批等待超时，工具调用未执行",
+                            }
+                        elif reason_text == "stream cancelled":
+                            error_info = {
+                                "code": "APPROVAL_CANCELLED",
+                                "message": "对话流已取消，工具调用未执行",
+                            }
+                        else:
+                            error_info = {
+                                "code": "OPERATOR_DENIED",
+                                "message": reason_text or "操作员拒绝了这个工具调用",
+                            }
                         block.update(status="denied", error=error_info)
                         self._append_chain("chat_tool_result", {
                             "call_id": call_id, "name": name, "round": round_index,
@@ -383,11 +569,41 @@ class AnswerStream:
                             "content": f"ERROR {error_info['code']}: {error_info['message']}",
                         })
                         continue
-                    if decision.get("remember"):
+                    if decision.get("remember") and rkey:
+                        # 空键 = 不可记忆（terminal 等）：存进去等于放行后续一切调用
                         self.remembered.add(rkey)
                 observation, error = execute_chat_tool(
                     registry, permissions, self.accounting.budget, name, parsed,
+                    tool_call_id=f"tc-{call_id}",
                 )
+                if error is not None and error.get("outcome") == "unknown":
+                    # 与 Work 同一条规则（runtime.tool_outcome）：调用已分发但结果
+                    # 无法证明——不得当成失败继续，也不得让模型换个说法重发。
+                    # 回合在这里终止，链上留下可对账的未知事件与终态码。
+                    block.update(status="error", error=error)
+                    self._append_chain("chat_tool_unknown", {
+                        "call_id": call_id, "name": name, "round": round_index,
+                        **{k: error.get(k) for k in
+                           ("tool", "code", "message", "outcome", "retryable",
+                            "requires_operator_review") if k in error},
+                    })
+                    self._append_chain("chat_tool_result", {
+                        "call_id": call_id, "name": name, "round": round_index,
+                        "status": "unknown", "error": error,
+                    })
+                    yield {
+                        "type": "tool_result", "call_id": call_id, "status": "unknown",
+                        "error": error, "round": round_index,
+                        "assistant_id": self.assistant_id,
+                    }
+                    raise AgentError(
+                        "TOOL_OUTCOME_UNKNOWN",
+                        f"{name!r} 已分发但结果未知（{error.get('code')}）："
+                        "不自动重试，回合就此终止；请核对副作用后再决定下一步",
+                        retryable=False,
+                        details={"tool": name, "cause": error.get("code"),
+                                 "outcome": "unknown"},
+                    )
                 if error is not None:
                     block.update(status="error", error=error)
                     self._append_chain("chat_tool_result", {
@@ -407,13 +623,15 @@ class AnswerStream:
                     result = observation.get("result") or {}
                     result_hash = observation.get("result_hash") or ""
                     trust = trust_for_tool(name).value
-                    preview = _preview(result)
+                    preview, stored_result, model_text, result_truncated = \
+                        _bounded_result(result)
                     block.update(status="ok", result=preview,
                                  result_hash=result_hash, trust=trust)
                     self._append_chain("chat_tool_result", {
                         "call_id": call_id, "name": name, "round": round_index,
-                        "status": "ok", "result": result,
+                        "status": "ok", "result": stored_result,
                         "result_hash": result_hash, "trust": trust,
+                        **({"result_truncated": True} if result_truncated else {}),
                     })
                     yield {
                         "type": "tool_result", "call_id": call_id, "status": "ok",
@@ -423,12 +641,8 @@ class AnswerStream:
                     }
                     tool_messages.append({
                         "role": "tool", "tool_call_id": call_id,
-                        "content": json.dumps(result, ensure_ascii=False, default=str)[:MAX_RESULT_CHARS],
+                        "content": model_text[:MAX_RESULT_CHARS],
                     })
-                tool_calls_payload.append({
-                    "id": call_id, "type": "function",
-                    "function": {"name": name, "arguments": arguments},
-                })
             messages.append({
                 "role": "assistant", "content": "", "tool_calls": tool_calls_payload,
             })
@@ -466,6 +680,10 @@ class AnswerStream:
             }
             if block.get("error"):
                 item["error"] = block["error"]
+                if block["error"].get("outcome") == "unknown":
+                    # 未知不是失败：下游（界面、对账、下一轮对话）必须能分辨。
+                    item["outcome"] = "unknown"
+                    item["retryable"] = False
                 item["content"] = f"ERROR {block['error'].get('code')}: {block['error'].get('message')}"
             elif "result" in block:
                 item["content"] = json.dumps(block["result"], ensure_ascii=False,
@@ -578,6 +796,21 @@ class AnswerStream:
         }
 
     def _cancel(self) -> None:
+        # A stream closed while a tool block is still "running" never dispatched
+        # or never got a terminal result; close it explicitly so the chain does
+        # not leave an open call waiting for restart recovery.
+        for block in self.blocks:
+            if block.get("type") != "tool" or block.get("status") != "running":
+                continue
+            error_info = {
+                "code": "CHAT_CANCELLED",
+                "message": "对话流已取消，此工具调用未完成",
+            }
+            block.update(status="error", error=error_info)
+            self._append_chain("chat_tool_result", {
+                "call_id": block.get("call_id"), "name": block.get("name"),
+                "round": block.get("round"), "status": "error", "error": error_info,
+            })
         detail = {
             "assistant_id": self.assistant_id,
             "user_id": self.user_message["id"],

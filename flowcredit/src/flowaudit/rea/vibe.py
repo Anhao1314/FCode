@@ -578,6 +578,8 @@ def scan_code_quality(root: Path) -> dict[str, Any]:
     function_defs: dict[str, list[dict[str, Any]]] = {}
     placeholder_stubs: list[dict[str, Any]] = []
     ai_residue: list[dict[str, Any]] = []
+    god_functions: list[dict[str, Any]] = []
+    silent_catches: list[dict[str, Any]] = []
     total_files = 0
     total_lines = 0
     truncated = False
@@ -654,6 +656,21 @@ def scan_code_quality(root: Path) -> dict[str, Any]:
                 continue
             placeholder_stubs.append({"path": relative, "line": stub["line"],
                                       "name": stub["name"]})
+        if not _is_test(relative):
+            for fn in file_facts.get("god_functions") or []:
+                god_functions.append({
+                    "path": relative,
+                    "name": str(fn.get("name") or ""),
+                    "line": int(fn.get("line") or 0),
+                    "lines": int(fn.get("lines") or 0),
+                    "source": "native",
+                })
+            for catch in file_facts.get("silent_catches") or []:
+                silent_catches.append({
+                    "path": relative,
+                    "line": int(catch.get("line") or 0),
+                    "source": "native",
+                })
 
         # 魔法值散落：同文件同一字面量 >=5 次
         for item in file_facts.get("repeated_literals") or []:
@@ -703,6 +720,8 @@ def scan_code_quality(root: Path) -> dict[str, Any]:
         "duplicate_functions": duplicate_functions[:MAX_QUALITY_ROWS],
         "placeholder_stubs": placeholder_stubs[:MAX_QUALITY_ROWS],
         "ai_residue": ai_residue[:MAX_QUALITY_ROWS],
+        "god_functions": god_functions[:MAX_QUALITY_ROWS],
+        "silent_catches": silent_catches[:MAX_QUALITY_ROWS],
         "import_cycles": _python_import_cycles(root),
         "complex_functions": _complex_functions(root),
         "secrets_in_source": _scan_secrets(root),

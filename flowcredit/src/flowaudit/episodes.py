@@ -326,7 +326,9 @@ def _finding_covered(finding: dict, coverage: dict | None) -> bool:
 
 def regression(prior: list[dict], current: list[dict],
                earlier: list[list[dict]] | None = None,
-               coverage: dict | None = None) -> dict[str, list[dict]]:
+               coverage: dict | None = None,
+               verified_finding_ids: set[str] | frozenset[str] | None = None
+               ) -> dict[str, list[dict]]:
     """Compare two finding sets by stable identity.
 
     `earlier` is the episode history *before* `prior` (oldest → newest),
@@ -335,8 +337,10 @@ def regression(prior: list[dict], current: list[dict],
     empty — no prior, no regression judgment.
 
     `coverage` is the current audit's rule ledger. A prior finding that is
-    absent now only becomes `fixed` when its rule is `executed`; otherwise it
-    is `unverified` — "not scanned" is not "repaired".
+    absent now only becomes `not_detected` when its rule is `executed`; that
+    is a detection result, not proof of repair. `fixed` is reserved for a
+    finding whose acceptance case for this prior audit reached ACCEPT and is
+    named in ``verified_finding_ids``. A rule that did not run is `unverified`.
     """
     pool = list(prior)
     known: list[dict] = []
@@ -347,12 +351,16 @@ def regression(prior: list[dict], current: list[dict],
         else:
             candidates.append(finding)
     fixed: list[dict] = []
+    not_detected: list[dict] = []
     unverified: list[dict] = []
+    verified = {str(item) for item in (verified_finding_ids or set())}
     for finding in pool:
-        if _finding_covered(finding, coverage):
+        if not _finding_covered(finding, coverage):
+            unverified.append(finding)
+        elif str(finding.get("finding_id") or "") in verified:
             fixed.append(finding)
         else:
-            unverified.append(finding)
+            not_detected.append(finding)
     regressed: list[dict] = []
     new: list[dict] = []
     for finding in candidates:
@@ -363,6 +371,7 @@ def regression(prior: list[dict], current: list[dict],
             new.append(finding)
     return {
         "known": known, "new": new, "fixed": fixed,
+        "not_detected": not_detected,
         "unverified": unverified, "regressed": regressed,
     }
 

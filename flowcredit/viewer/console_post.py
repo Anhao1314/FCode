@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+from gov_cases import post_work_case
 from console_post_chat import (
     post_intake_classify,
     post_intake_route,
+    post_chat_budget,
     post_chat_confirm,
     post_chat_tool_decision,
     post_chat_edit,
     post_chat_regenerate,
     post_chat_send,
+    post_chat_tool_recovery,
     post_intake,
     post_chat_config,
     post_chat_config_test,
     post_chat_memory,
     post_chat_memory_delete,
 )
-from console_post_gov_chat import post_gov_chat_confirm, post_gov_chat_send
+from console_post_gov_chat import (
+    post_gov_chat_budget,
+    post_gov_chat_confirm,
+    post_gov_chat_send,
+    post_gov_chat_tool_recovery,
+)
 from console_post_runs import (
     post_project_archive,
     post_project_create,
@@ -409,21 +417,57 @@ def post_gov_fix_create(handler):
     finding_id = str(body.get("finding_id") or "").strip()
     patch = body.get("patch")
     verification = str(body.get("verification") or "").strip()
+    regression = str(body.get("regression") or "").strip()
+    negative_control = str(body.get("negative_control") or "").strip()
+    baseline_signal = str(body.get("baseline_signal") or "").strip()
+    trigger = str(body.get("trigger") or "").strip()
+    expected_behavior = str(body.get("expected_behavior") or "").strip()
+    behavior_confirmed = body.get("behavior_confirmed") is True
+    if len(baseline_signal) > 500 or len(trigger) > 500 or len(expected_behavior) > 500:
+        return handler._json({"error": "behaviour fields are limited to 500 chars"}, 400)
     model_key = str(body.get("model") or "").strip()
     if not audit_id or not finding_id:
         return handler._json({"error": "audit_id and finding_id are required"}, 400)
     try:
         if isinstance(patch, str) and patch.strip():
-            fix = service.create(audit_id, finding_id, patch)
+            fix = service.create(
+                audit_id, finding_id, patch,
+                verification=verification, regression=regression,
+                negative_control=negative_control,
+                baseline_signal=baseline_signal, trigger=trigger,
+                expected_behavior=expected_behavior,
+                behavior_confirmed=behavior_confirmed,
+            )
         elif verification:
             fix = service.delegate_fix(
-                audit_id, finding_id, verification, model_key=model_key)
+                audit_id, finding_id, verification, model_key=model_key,
+                regression=regression, negative_control=negative_control,
+                baseline_signal=baseline_signal, trigger=trigger,
+                expected_behavior=expected_behavior,
+                behavior_confirmed=behavior_confirmed,
+            )
         else:
             return handler._json(
                 {"error": "patch or verification command is required"}, 400)
     except ValueError as error:
         return handler._json({"error": str(error)}, 400)
+    case = service.case(fix.get("id")) if hasattr(service, "case") else None
+    if case:
+        fix = {**fix, "case": case}
     return handler._json({"fix": fix}, 201)
+
+
+def post_gov_fix_refresh(handler, fix_id):
+    service = getattr(handler, "gov_fixes", None)
+    if service is None:
+        return handler._json({"error": "fixer is unavailable"}, 503)
+    try:
+        fix = service.get(fix_id)
+    except (ValueError, RuntimeError) as error:
+        return handler._json({"error": str(error)}, 409)
+    if not fix:
+        return handler._json({"error": "no such fix"}, 404)
+    return handler._json({"fix": {**fix, "case": service.case(fix_id)}})
 
 
 def post_gov_fix_approve(handler, fix_id):
@@ -436,6 +480,9 @@ def post_gov_fix_approve(handler, fix_id):
         return handler._json({"error": str(error)}, 409)
     except RuntimeError as error:
         return handler._json({"error": str(error)}, 500)
+    case = service.case(fix.get("id")) if hasattr(service, "case") else None
+    if case:
+        fix = {**fix, "case": case}
     return handler._json({"fix": fix})
 
 
@@ -605,6 +652,7 @@ _STATIC = {
     "/api/settings/model-config/test": post_chat_config_test,
     "/api/chat/send": post_chat_send,
     "/api/gov/chat/send": post_gov_chat_send,
+    "/api/gov/cases": post_work_case,
     "/api/intake/classify": post_intake_classify,
     "/api/intake/route": post_intake_route,
     "/api/chat/memory": post_chat_memory,
@@ -627,27 +675,46 @@ _STATIC = {
 _CHAT_ROUTES = {
     "/confirm": post_chat_confirm,
     "/tool-decision": post_chat_tool_decision,
+    "/tool-recovery": post_chat_tool_recovery,
+    "/budget": post_chat_budget,
     "/edit": post_chat_edit,
     "/regenerate": post_chat_regenerate,
 }
+def _run_delivery_refusal(handler, run):
+    """Refuse apply/publish for a run whose terminal verdict is not accepted."""
+    status = str(getattr(run, "status", "") or "")
+    if status != "succeeded":
+        return handler._json({
+            "error": (
+                f"run is not verified as succeeded (status: {status or 'unknown'}); "
+                "only a verified successful run can be applied or published"
+            ),
+            "code": "RUN_NOT_VERIFIED",
+            "status": status or "unknown",
+        }, 409)
+    if getattr(run, "trace_verified", None) is False:
+        return handler._json({
+            "error": "run trace verification failed; refusing apply or publish",
+            "code": "RUN_TRACE_UNVERIFIED",
+        }, 409)
+    return None
+
+
 def post_run_apply_patch(handler, run_id):
     """把运行产出的 changes.patch 应用到原项目目录（operator 显式动作）。
 
-    治理边界：
-    - 只对终态运行；项目源目录必须是服务端记录的 project.json.source，
-      不接受客户端传路径；
-    - `git apply --check` 先做冲突检测——原目录在运行期间改过就拒绝，
-      绝不用旧补丁覆盖新改动；check 通过才 apply（git apply 本身原子，
-      全成或全不动）；
-    - 回执写 runs/<id>/apply.json（补丁 sha256 + 文件清单 + 时间），
-      应用过的证据留在运行目录，不依赖会话内存。
+    实现搬到 ``run_delivery.apply_patch``：应用前快照受影响文件、支持
+    working-tree 与 branch 两种模式、回执写 runs/<id>/apply.json。这里只做
+    HTTP 层的守卫与状态映射：
+
+    - 只对终态运行；不接受客户端传路径（源目录来自服务端记录的 project.json）；
+    - 未验收/失败运行拒绝 apply/publish（RUN_NOT_VERIFIED）；
+    - 已应用且未撤销 → 409（先撤销再应用）；
+    - 冲突 → 409，原目录分毫不动。
     """
-    import hashlib
-    import json as _json
-    import os
-    import subprocess
-    import time as _time
-    from pathlib import Path as _Path
+    from pathlib import Path
+
+    from run_delivery import DeliveryError, apply_patch
 
     mgr = type(handler).manager
     run = mgr.get(str(run_id or ""))
@@ -655,72 +722,86 @@ def post_run_apply_patch(handler, run_id):
         return handler._json({"error": "no such run"}, 404)
     if not getattr(run, "finished", False):
         return handler._json({"error": "run is still in progress; wait for its terminal state"}, 409)
-    run_dir = _Path(mgr.runs_dir) / run.id
-    patch_path = run_dir / "changes.patch"
-    project_path = run_dir / "project.json"
-    if not patch_path.is_file():
-        return handler._json({"error": "this run has no changes.patch (no project was imported)"}, 404)
+    refusal = _run_delivery_refusal(handler, run)
+    if refusal is not None:
+        return refusal
+    run_dir = Path(mgr.runs_dir) / run.id
+    body = handler._read_body() or {}
+    mode = str(body.get("mode") or "working-tree")
+    branch = body.get("branch")
+    title = str(body.get("title") or getattr(run, "objective", "") or "")
     try:
-        project = _json.loads(project_path.read_text(encoding="utf-8")) if project_path.is_file() else {}
-    except (OSError, ValueError):
-        return handler._json({"error": "project delivery record is unreadable"}, 500)
-    source = str(project.get("source") or "").strip()
-    if not source or not _Path(source).is_dir():
-        return handler._json({"error": f"project source is unavailable: {source or '(none)'}"}, 400)
-    patch = patch_path.read_text(encoding="utf-8")
-    if not patch.strip():
-        return handler._json({"error": "the patch is empty — nothing to apply"}, 400)
-
-    # 项目可能是父 git 仓库的子目录。`git apply` 在子目录里对 new-file
-    # 补丁会静默 "Skipped patch"（rc=0 但什么都没写）——真模型 Work run 实测：
-    # 422 字节的补丁被跳过，receipt 却写 applied。子目录项目必须从仓库根
-    # 加 --directory 前缀应用；非 git 源目录仍按原样在 source 内应用。
-    apply_cwd = source
-    extra: tuple[str, ...] = ()
-    probe = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=source, capture_output=True, text=True, timeout=30,
-    )
-    if probe.returncode == 0 and (probe.stdout or "").strip():
-        toplevel = _Path(probe.stdout.strip()).resolve()
-        if toplevel != _Path(source).resolve():
-            rel = os.path.relpath(_Path(source).resolve(), toplevel)
-            apply_cwd = str(toplevel)
-            extra = (f"--directory={rel}",)
-
-    def _apply(*args: str):
-        return subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", *extra, *args, "-"],
-            input=patch, cwd=apply_cwd, capture_output=True, text=True, timeout=120,
+        receipt = apply_patch(
+            run_dir, mode=mode, branch=branch if isinstance(branch, str) else None, title=title,
         )
+    except DeliveryError as error:
+        return handler._json({"error": error.message, **error.detail}, error.status)
+    return handler._json({
+        "applied": True,
+        "source": receipt["source"],
+        "mode": receipt["mode"],
+        "branch": receipt.get("branch"),
+        "commit": receipt.get("commit"),
+        "receipt": "apply.json",
+        "files": receipt.get("files") or [],
+    })
 
-    check = _apply("--check")
-    if check.returncode != 0:
-        lines = (check.stderr or check.stdout or "").strip().splitlines()
-        detail = lines[-1] if lines else "patch does not apply"
-        return handler._json({"error": f"patch does not apply cleanly: {detail[:300]}"}, 409)
-    applied = _apply()
-    if applied.returncode != 0:
-        lines = (applied.stderr or "").strip().splitlines()
-        detail = lines[-1] if lines else "git apply failed"
-        return handler._json({"error": f"git apply failed: {detail[:300]}"}, 500)
-    # rc=0 不证明落地：路径解析不到时 git 只打印 "Skipped patch"。
-    if "Skipped patch" in (applied.stdout or ""):
-        return handler._json(
-            {"error": "git apply skipped the patch (paths did not resolve); nothing was written"},
-            500,
+
+def post_run_revert_patch(handler, run_id):
+    """撤销已经应用的补丁（operator 显式动作，写 runs/<id>/revert.json）。"""
+    from pathlib import Path
+
+    from run_delivery import DeliveryError, revert_patch
+
+    mgr = type(handler).manager
+    run = mgr.get(str(run_id or ""))
+    if run is None:
+        return handler._json({"error": "no such run"}, 404)
+    if not getattr(run, "finished", False):
+        return handler._json({"error": "run is still in progress; wait for its terminal state"}, 409)
+    run_dir = Path(mgr.runs_dir) / run.id
+    try:
+        receipt = revert_patch(run_dir)
+    except DeliveryError as error:
+        return handler._json({"error": error.message, **error.detail}, error.status)
+    return handler._json({"reverted": True, "receipt": "revert.json", **receipt})
+
+
+def post_run_publish(handler, run_id):
+    """推送分支或开 PR（对外动作：必须带 confirm）。
+
+    凭据只来自服务器的环境（``gh`` 与 git 用自己的配置/凭据助手），不接受
+    客户端传入 token，也不把它们写进回执。
+    """
+    from pathlib import Path
+
+    from run_delivery import DeliveryError, publish
+
+    mgr = type(handler).manager
+    run = mgr.get(str(run_id or ""))
+    if run is None:
+        return handler._json({"error": "no such run"}, 404)
+    if not getattr(run, "finished", False):
+        return handler._json({"error": "run is still in progress; wait for its terminal state"}, 409)
+    refusal = _run_delivery_refusal(handler, run)
+    if refusal is not None:
+        return refusal
+    run_dir = Path(mgr.runs_dir) / run.id
+    body = handler._read_body() or {}
+    target = str(body.get("target") or "")
+    try:
+        receipt = publish(
+            run_dir,
+            target=target,
+            confirm=bool(body.get("confirm")),
+            remote=str(body.get("remote") or "origin"),
+            title=str(body.get("title") or getattr(run, "objective", "") or ""),
+            body=str(body.get("body") or ""),
+            base=str(body["base"]) if body.get("base") else None,
         )
-    receipt = {
-        "applied_at": _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime()),
-        "source": source,
-        "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(),
-        "files": project.get("filesChanged") or [],
-    }
-    (run_dir / "apply.json").write_text(
-        _json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8",
-    )
-    return handler._json({"applied": True, "source": source, "receipt": "apply.json",
-                          "files": receipt["files"]})
+    except DeliveryError as error:
+        return handler._json({"error": error.message, **error.detail}, error.status)
+    return handler._json({"published": True, "receipt": "publish.json", **receipt})
 
 
 _RUN_ROUTES = {
@@ -736,6 +817,8 @@ _RUN_ROUTES = {
     "/resume": post_run_resume,
     "/recover": post_run_recover,
     "/apply-patch": post_run_apply_patch,
+    "/revert-patch": post_run_revert_patch,
+    "/publish": post_run_publish,
     "/meta": post_run_meta,
     "/project": post_run_project,
 }
@@ -759,6 +842,8 @@ def dispatch_post(handler, path: str):
         return route(handler)
     match = _suffix(path, "/api/gov/chat/threads/", {
         "/confirm": post_gov_chat_confirm,
+        "/tool-recovery": post_gov_chat_tool_recovery,
+        "/budget": post_gov_chat_budget,
     })
     if match is not None:
         thread_id, route = match
@@ -800,6 +885,7 @@ def dispatch_post(handler, path: str):
         swarm_id, route = match
         return route(handler, swarm_id)
     match = _suffix(path, "/api/gov/fixes/", {
+        "/refresh": post_gov_fix_refresh,
         "/approve": post_gov_fix_approve,
         "/reject": post_gov_fix_reject,
     })

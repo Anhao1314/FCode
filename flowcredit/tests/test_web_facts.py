@@ -69,9 +69,9 @@ class WebFactsTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in facts["present_security_headers"]],
                          ["strict-transport-security"])
 
-    def test_ruleset_v11_loads_web_rules_active(self) -> None:
+    def test_ruleset_v12_loads_web_rules_active(self) -> None:
         ruleset = engine.load_ruleset(ROOT / "audit-rules")
-        self.assertEqual(ruleset["version"], 11)
+        self.assertEqual(ruleset["version"], 12)
         web_rules = [r for r in ruleset["rules"].values() if r.id.startswith("RULE-WEB")]
         self.assertEqual(len(web_rules), 7)
         self.assertTrue(all(r.active for r in web_rules))
@@ -114,7 +114,7 @@ class WebFactsTests(unittest.TestCase):
         categories = {finding["category"] for finding in bundle["findings"]}
         self.assertIn("WEB-06", categories)
         self.assertIn("WEB-07", categories)
-        self.assertEqual(bundle["toolchain"]["ruleset_version"], 11)
+        self.assertEqual(bundle["toolchain"]["ruleset_version"], 12)
         for ref in bundle["poc_evidence_refs"]:
             record = json.loads((out / f"{ref}.json").read_text(encoding="utf-8"))
             if record["category"].startswith("WEB"):

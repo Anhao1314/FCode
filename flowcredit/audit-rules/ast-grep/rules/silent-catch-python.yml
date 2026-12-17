@@ -1,0 +1,10 @@
+id: vibe-silent-catch-python
+language: Python
+rule:
+  pattern: |
+    try:
+        $$$
+    except $EXC:
+        pass
+message: silent exception swallowing
+severity: warning

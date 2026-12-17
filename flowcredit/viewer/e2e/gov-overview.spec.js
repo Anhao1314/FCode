@@ -1,0 +1,38 @@
+import { test, expect } from "@playwright/test";
+import { openAuditView, openNewAuditForm } from "./open-audit.js";
+import { join } from "node:path";
+const evidence = process.env.FCODE_GOV_UI_EVIDENCE;
+test("governance surfaces and action affordances", async ({page}) => {
+ const errors=[];
+ page.on("pageerror",e=>errors.push(e.message));
+ await page.goto("/");
+ await page.waitForSelector('body[data-booted="1"]');
+ await page.locator('#zone-switch [data-zone="gov"]').click();
+ await expect(page.locator("#gov-home-title")).toHaveText("今天要治理什么？");
+ await expect(page.locator(".gov-lifecycle")).toContainText("尚未接入");
+ await expect(page.locator(".gov-action-grid .gov-cmd")).toHaveCount(3);
+ await expect(page.locator(".gov-action-icon svg")).toHaveCount(3);
+ await page.locator('[data-gov-fill="/挖洞 "]').click();
+ await expect(page.locator("#composer-ta")).toHaveValue("/挖洞 ");
+ await expect(page.locator(".gov-entry.user")).toHaveCount(0);
+ await page.locator("#composer-ta").fill("");
+ if(evidence) await page.screenshot({path:join(evidence,"governance-home.png"),animations:"disabled"});
+ await page.locator('#gov-surface-nav [data-gov-mode="team"]').click();
+ await expect(page.locator("#gov-team-roster .gov-bot-card")).toHaveCount(3);
+ if(evidence) await page.screenshot({path:join(evidence,"governance-team.png"),animations:"disabled"});
+  await openAuditView(page);
+  // 新建审计的入口收在顶栏「新建审计」折叠区：展开后目标输入框必须可用。
+  await expect(await openNewAuditForm(page)).toBeVisible();
+  await expect(page.locator("#gov-summary .gov-target-head")).toBeVisible();
+ await expect(page.locator(".gov-shadow-panel")).toBeVisible();
+ if(evidence) await page.screenshot({path:join(evidence,"governance-audit.png"),animations:"disabled"});
+ await page.locator('#gov-surface-nav [data-gov-mode="evolution"]').click();
+ await expect(page.locator(".evo-hero")).toContainText("用实验验证治理策略");
+ if(evidence) await page.screenshot({path:join(evidence,"governance-evolution.png"),animations:"disabled"});
+ await page.locator('#zone-switch [data-zone="gov"]').click();
+ await expect(page.locator("#gov-home-title")).toBeVisible();
+ await page.setViewportSize({width:375,height:812});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ if(evidence) await page.screenshot({path:join(evidence,"governance-mobile.png"),animations:"disabled",fullPage:true});
+ expect(errors).toEqual([]);
+});

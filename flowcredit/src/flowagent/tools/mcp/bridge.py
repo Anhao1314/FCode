@@ -6,6 +6,14 @@ the observation carries the result and its hash, and a timeout or a dead
 process is an unknown outcome that is never retried. The server classifies
 nothing: unless the host marked a tool readonly in ``mcp.json``, it imports
 with the write effect and lands in the approval set.
+
+Schema import (2026-12): an ``inputSchema`` that uses nested objects, arrays of
+objects, unions or any other shape the flat ``Param`` model cannot express is
+imported with the provider's own schema attached to the parameter (see
+``tools/json_schema.py`` for the offline validator). The gate then enforces
+exactly what the model was shown. Only a schema that cannot be validated
+offline is refused — an external ``$ref``, because resolving it would mean a
+network fetch at import time.
 """
 
 from __future__ import annotations
@@ -16,13 +24,18 @@ from typing import Any
 
 from ...core.contracts import AgentError
 from ..base import EFFECT_READ, EFFECT_WRITE, Param, ToolSpec
+from ..json_schema import MAX_SCHEMA_DEPTH, SchemaError, compile_schema
 from .client import McpStdioClient
 from .config import McpServerConfig, load_mcp_config
 
-__all__ = ["McpBridge", "tool_full_name", "params_from_schema"]
+__all__ = ["McpBridge", "params_from_schema", "tool_full_name"]
 
 #: Tool names must satisfy the runtime's tool-name contract once namespaced.
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")
+#: Providers name tools however their language allows. Normalise instead of
+#: refusing: upper case folds, hyphens become underscores, everything outside
+#: ``[a-z0-9_.]`` becomes an underscore, repeated separators collapse.
+_NAME_STRIP = re.compile(r"[^a-z0-9_.]+")
 #: Imported string parameters get an explicit ceiling so a proposal through
 #: an imported tool is bounded exactly like a native one.
 IMPORTED_STRING_MAX = 8_192
@@ -39,13 +52,71 @@ def tool_full_name(server: str, tool: str) -> str:
     return f"mcp__{server}__{tool}"
 
 
+def _normalise_tool_name(name: str) -> str:
+    """``Todo-Write`` → ``todo_write``; the wire name is unchanged."""
+    folded = str(name or "").strip().lower()
+    cleaned = _NAME_STRIP.sub("_", folded).strip("._")
+    cleaned = re.sub(r"_{2,}", "_", cleaned)
+    return cleaned
+
+
+def _param_from_schema(name: str, raw: dict[str, Any], required: bool) -> Param | None:
+    """One parameter, flat where possible and schema-backed where not."""
+    raw_type = str(raw.get("type", ""))
+    nested = (
+        raw_type == "object"
+        or raw_type == "array" and isinstance(raw.get("items"), dict) and raw["items"].get("type") != "string"
+        or any(keyword in raw for keyword in ("oneOf", "anyOf", "allOf", "$ref"))
+        or (raw_type == "array" and not isinstance(raw.get("items"), dict))
+    )
+    if nested:
+        try:
+            compile_schema(raw)
+        except SchemaError as error:
+            raise AgentError("MCP_SCHEMA_REFUSED", f"argument {name!r}: {error.message}") from error
+        return Param(
+            name=name,
+            kind="object",
+            required=required,
+            description=str(raw.get("description", ""))[:300] or "",
+            schema=raw,
+        )
+    if raw_type == "array":
+        items = raw.get("items")
+        if not isinstance(items, dict) or items.get("type") != "string":
+            return None
+        kind = "array"
+    else:
+        kind = _KIND_MAP.get(raw_type)
+        if kind is None:
+            return None
+    maximum = raw.get("maxItems") if kind == "array" else raw.get("maximum")
+    minimum = raw.get("minItems") if kind == "array" else raw.get("minimum")
+    enum: tuple[str, ...] | None = None
+    if raw.get("enum") is not None:
+        values = raw["enum"]
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            return None
+        enum = tuple(values)
+    return Param(
+        name=name,
+        kind=kind,
+        required=required,
+        enum=enum,
+        minimum=minimum if isinstance(minimum, int) else None,
+        maximum=maximum if isinstance(maximum, int) else None,
+        description=str(raw.get("description", ""))[:300] or "",
+        max_length=IMPORTED_STRING_MAX if kind == "string" else None,
+    )
+
+
 def params_from_schema(schema: Any) -> tuple[Param, ...] | None:
     """Map a JSON-Schema object to declared params, or refuse the import.
 
-    ``None`` means "this tool cannot be imported honestly": a parameter type
-    the gate cannot validate (objects, unions, arrays of non-strings) would
-    either widen the schema or fake it, and neither is acceptable. The tool
-    is reported unavailable with the reason.
+    ``None`` means "this tool cannot be imported honestly": a schema that
+    cannot be validated offline. Nested objects, arrays of objects and unions
+    are no longer a reason to refuse — they import with the provider's schema
+    attached and are validated against it.
     """
     if schema is None:
         return ()
@@ -60,6 +131,9 @@ def params_from_schema(schema: Any) -> tuple[Param, ...] | None:
     if not isinstance(properties, dict):
         return None
     if any(keyword in schema for keyword in ("oneOf", "anyOf", "allOf")):
+        # A union at the top level describes the whole argument object; the
+        # gate needs named parameters to build a call, so this shape is still
+        # not importable — same rule as before, now with the reason named.
         return None
     required = schema.get("required") or []
     if not isinstance(required, list):
@@ -69,30 +143,13 @@ def params_from_schema(schema: Any) -> tuple[Param, ...] | None:
     for name, raw in properties.items():
         if not isinstance(name, str) or not isinstance(raw, dict):
             return None
-        raw_type = str(raw.get("type", ""))
-        if raw_type == "array":
-            items = raw.get("items")
-            if not isinstance(items, dict) or items.get("type") != "string":
-                return None
-            kind = "array"
-        else:
-            kind = _KIND_MAP.get(raw_type)
-            if kind is None:
-                return None
-        enum: tuple[str, ...] | None = None
-        if raw.get("enum") is not None:
-            values = raw["enum"]
-            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
-                return None
-            enum = tuple(values)
-        params.append(Param(
-            name=name,
-            kind=kind,
-            required=name in required,
-            enum=enum,
-            description=str(raw.get("description", ""))[:300] or "",
-            max_length=IMPORTED_STRING_MAX if kind == "string" else None,
-        ))
+        try:
+            param = _param_from_schema(name, raw, name in required)
+        except AgentError:
+            raise
+        if param is None:
+            return None
+        params.append(param)
     return tuple(params)
 
 
@@ -156,19 +213,26 @@ class McpBridge:
         imported: list[str] = []
         refused: list[dict[str, str]] = []
         readonly = set(config.readonly_tools)
+        # ``readonlyTools`` in mcp.json may use either spelling of the name;
+        # classification is the host's, so match both the wire name and the
+        # normalised one instead of silently making a read tool consequential.
+        readonly_names = readonly | {_normalise_tool_name(name) for name in readonly}
         for tool in tools:
             raw_name = str(tool.get("name") or "")
-            lowered = raw_name.lower()
+            lowered = _normalise_tool_name(raw_name)
             full = tool_full_name(config.name, lowered)
             reason = ""
-            if not _TOOL_NAME.match(full):
+            if not lowered or not _TOOL_NAME.match(full):
                 reason = f"imported name {full!r} violates the tool-name contract"
             elif full in self._imported:
                 reason = f"name {full!r} collides with an earlier import"
             else:
-                params = params_from_schema(tool.get("inputSchema"))
-                if params is None:
-                    reason = "input schema uses types the gate cannot validate"
+                try:
+                    params = params_from_schema(tool.get("inputSchema"))
+                except AgentError as error:
+                    params, reason = None, error.message
+                if params is None and not reason:
+                    reason = "input schema cannot be validated offline"
                 if not reason:
                     self._imported[full] = _ImportedTool(
                         server=config.name,
@@ -177,7 +241,7 @@ class McpBridge:
                             name=full,
                             summary_policy="detailed",
                             summary=str(tool.get("description") or f"{config.name} tool {raw_name}")[:200],
-                            effect=EFFECT_READ if lowered in readonly else EFFECT_WRITE,
+                            effect=EFFECT_READ if (lowered in readonly_names or raw_name.lower() in readonly) else EFFECT_WRITE,
                             params=params,
                             handler=self._make_handler(config.name, raw_name),
                             outputs=(
@@ -189,7 +253,7 @@ class McpBridge:
                             ),
                             version="mcp",
                         ),
-                        readonly=lowered in readonly,
+                        readonly=lowered in readonly_names or raw_name.lower() in readonly,
                     )
                     imported.append(full)
                     continue

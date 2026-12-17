@@ -1,14 +1,18 @@
 """``spawn_subagents``: 一次审批过的并行扇出。
 
 设计要点（2026-11 子代理批次，依据 Codex / Claude Code / Anthropic 研究系统
-的收敛做法与 Cognition 的反例）：
+的收敛做法与 Cognition 的反例；2026-12 能力补全修订）：
 
-* **子代理是只读研究员**：直接读父工作区（共享只读，零拷贝零合并），
-  各自拥有独立的上下文窗口。可写子代理（own worktree/分支）是 v2。
-* **阻塞式 join**：工具调用创建子运行并等待全部终态，摘要作为本工具的
-  观察回给模型——父模型的循环协议零改动。审计读到的就是这一次工具调用。
+* **每个子代理都拿父工作区的副本**：只读子代理以前拿到的是**空工作区**，
+  只能靠父代理把内容贴进目标里；现在它看得到代码。写子代理的改动留在副本里，
+  由父代理用 ``apply_child_changes`` 逐文件冲突检测后显式应用。
+* **阻塞或非阻塞**：默认阻塞 join（摘要作为本工具观察回给模型，循环协议零改动）；
+  ``wait=false`` 立即返回子运行 id，父代理用 ``subagent_join`` 跨轮等待与取结果。
 * **放大要有意识**：effect 是 write，进审批集；审批卡上明示乘数。
-* **深度硬限 1**：由 console 侧的通道拒绝（这里只做参数整形）。
+* **深度硬限 1**：由 console 侧的通道拒绝（这里只做参数整形）——与 Claude Code
+  和 Codex 一致，子代理不再派生。
+* **写子代理可跑命令**：沙箱里 ``run_command`` / ``terminal`` / ``job_control``
+  与父代理同一套策略；只读子代理没有命令工具。
 
 没有通道的部署（chat、离线单测）诚实地不注册这个工具——能力缺席
 不是假装失败。
@@ -22,7 +26,12 @@ from ...core.contracts import AgentError
 from ..base import EFFECT_READ, EFFECT_WRITE, Param, ToolSpec
 from . import summaries
 
-__all__ = ["MAX_SPAWN_OBJECTIVES", "OBJECTIVE_CHARS", "build_spawn_tool"]
+__all__ = [
+    "MAX_SPAWN_OBJECTIVES",
+    "OBJECTIVE_CHARS",
+    "build_spawn_tool",
+    "build_subagent_join_tool",
+]
 
 
 def _out(name: str, kind: str, required: bool = True, nullable: bool = False) -> Param:
@@ -136,6 +145,7 @@ def build_spawn_tool(spawner: Callable[[list[str]], dict[str, Any]]) -> ToolSpec
                 "objectives": cleaned,
                 "budget": budget,
                 "write_access": bool(arguments.get("write_access")),
+                "wait": arguments.get("wait") is not False,
             })
         except ValueError as error:
             raise AgentError("SPAWN_REQUEST_INVALID", str(error)) from error
@@ -147,9 +157,9 @@ def build_spawn_tool(spawner: Callable[[list[str]], dict[str, Any]]) -> ToolSpec
         name="spawn_subagents",
         summarize=summaries.summarize_spawn_subagents,
         summary=(
-            "Spawn 1-4 read-only subagent runs (or 1-3 write subagents with write_access=true, "
-            "each on an isolated copy of your workspace) in parallel, "
-            "wait for all of them to finish, and return a bounded digest per child"
+            "Spawn 1-4 subagent runs in parallel (1-3 with write_access=true), each on its own "
+            "copy of your workspace. wait=true (default) blocks and returns one digest per child; "
+            "wait=false returns the child run ids at once — poll them with subagent_join"
         ),
         effect=EFFECT_WRITE,
         params=(
@@ -158,8 +168,8 @@ def build_spawn_tool(spawner: Callable[[list[str]], dict[str, Any]]) -> ToolSpec
                 kind="array",
                 required=True,
                 description=(
-                    "1-4 self-contained child objectives; each child is a researcher "
-                    "over its own sandbox and cannot see the other children"
+                    "1-4 self-contained child objectives; each child works on its own copy "
+                    "of your workspace and cannot see the other children"
                 ),
             ),
             Param(
@@ -167,9 +177,17 @@ def build_spawn_tool(spawner: Callable[[list[str]], dict[str, Any]]) -> ToolSpec
                 kind="boolean",
                 required=False,
                 description=(
-                    "true = write subagents (max 3): each child gets an isolated COPY "
-                    "of your workspace and may edit it; apply results later with "
-                    "apply_child_changes (approval-gated, per-file conflict detection)"
+                    "true = write subagents (max 3): each child may edit its copy; apply "
+                    "results later with apply_child_changes (approval-gated, per-file conflict detection)"
+                ),
+            ),
+            Param(
+                name="wait",
+                kind="boolean",
+                required=False,
+                description=(
+                    "false = return immediately with the child run ids instead of blocking; "
+                    "use subagent_join to wait for them in a later round"
                 ),
             ),
             # 预算覆盖用四个扁平整数参数(kind=object 不被参数 schema 支持,
@@ -178,15 +196,15 @@ def build_spawn_tool(spawner: Callable[[list[str]], dict[str, Any]]) -> ToolSpec
                 name="budget_max_calls",
                 kind="integer",
                 required=False,
-                minimum=1, maximum=24,
-                description="optional per-child budget: max tool calls (1-24)",
+                minimum=1, maximum=48,
+                description="optional per-child budget: max tool calls (1-48)",
             ),
             Param(
                 name="budget_max_reads",
                 kind="integer",
                 required=False,
-                minimum=1, maximum=64,
-                description="optional per-child budget: max file reads (1-64)",
+                minimum=1, maximum=128,
+                description="optional per-child budget: max file reads (1-128)",
             ),
             Param(
                 name="budget_max_cost_microusd",
@@ -199,14 +217,54 @@ def build_spawn_tool(spawner: Callable[[list[str]], dict[str, Any]]) -> ToolSpec
                 name="budget_max_tokens",
                 kind="integer",
                 required=False,
-                minimum=1, maximum=200_000,
-                description="optional per-child budget: max tokens (1-200,000)",
+                minimum=1, maximum=400_000,
+                description="optional per-child budget: max tokens (1-400,000)",
             ),
         ),
         handler=handler,
         outputs=(
             _out("children", "array"),
             _out("timed_out", "boolean"),
+            _out("waiting", "boolean"),
+        ),
+        version="1.1",
+    )
+
+
+def build_subagent_join_tool(joiner: Callable[..., dict[str, Any]]) -> ToolSpec:
+    """Wait for this run's earlier children without starting new ones."""
+
+    def handler(arguments: dict[str, Any]) -> dict[str, Any]:
+        wait_seconds = arguments.get("wait_seconds")
+        try:
+            result = joiner(wait_seconds=float(wait_seconds or 0))
+        except ValueError as error:
+            raise AgentError("SUBAGENT_JOIN_INVALID", str(error)) from error
+        if not isinstance(result, dict):
+            raise AgentError("SUBAGENT_CHANNEL_INVALID", "join channel returned no digest")
+        return result
+
+    return ToolSpec(
+        name="subagent_join",
+        summarize=summaries.summarize_subagent_join,
+        summary=(
+            "Wait up to wait_seconds for the subagents this run spawned earlier, then return "
+            "a digest per child. Never stops a child that is still working"
+        ),
+        effect=EFFECT_READ,
+        params=(
+            Param(
+                name="wait_seconds",
+                kind="integer",
+                required=False,
+                minimum=1, maximum=600,
+                description="how long this call may block (default 0 = report at once)",
+            ),
+        ),
+        handler=handler,
+        outputs=(
+            _out("children", "array"),
+            _out("all_finished", "boolean"),
         ),
         version="1.0",
     )

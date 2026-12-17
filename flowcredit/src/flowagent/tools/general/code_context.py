@@ -275,7 +275,10 @@ def build_code_context(
         path = root_path / relative
         if not path.is_file() or _is_sensitive(path):
             continue
-        score_bp = _bp(hit.get("score"))
+        score_bp = hit.get("score_bp")
+        if score_bp is None:
+            # Older fixtures carried a float BM25 score; keep reading them.
+            score_bp = _bp(hit.get("score"))
         snippet, first_line, last_line = _snippet(
             str(hit.get("snippet") or ""), query_terms,
         )

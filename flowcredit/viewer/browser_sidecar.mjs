@@ -19,6 +19,27 @@ function loopback(hostname) {
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
+/* The same authorization the Python host applied to the entry URL, applied to
+ * every request the page makes. Loopback is necessary but not sufficient: a
+ * preview on :5173 must not read 127.0.0.1:8642/api/runs through fetch() and
+ * hand the response back inside the DOM this tool returns. */
+const DEFAULT_PORTS = { "http:": "80", "https:": "443" };
+
+function originAllowed(rawUrl, policy) {
+  let url;
+  try { url = new URL(String(rawUrl || "")); } catch { return false; }
+  if (!["http:", "https:"].includes(url.protocol)) return false;
+  if (!loopback(url.hostname)) return false;
+  const port = url.port || DEFAULT_PORTS[url.protocol];
+  const rule = policy && typeof policy === "object" ? policy : {};
+  const denyPorts = Array.isArray(rule.deny_ports) ? rule.deny_ports.map(Number) : [];
+  if (denyPorts.includes(Number(port))) return false;
+  if (rule.loopback) return true;
+  const host = String(url.hostname).replace(/^\[|\]$/g, "").toLowerCase();
+  const origin = `${url.protocol}//${host}:${port}`;
+  return Array.isArray(rule.origins) && rule.origins.includes(origin);
+}
+
 function fail(code, message) {
   writeFileSync(1, JSON.stringify({
     ok: false,
@@ -57,6 +78,7 @@ try {
     acceptDownloads: false,
     ignoreHTTPSErrors: false,
   });
+  const policy = input.network_policy || {};
   await context.route("**/*", route => {
     let requestUrl;
     try {
@@ -64,10 +86,10 @@ try {
     } catch {
       return route.abort();
     }
-    if (["data:", "blob:"].includes(requestUrl.protocol) || loopback(requestUrl.hostname)) {
+    if (["data:", "blob:"].includes(requestUrl.protocol)) {
       return route.continue();
     }
-    return route.abort();
+    return originAllowed(requestUrl.toString(), policy) ? route.continue() : route.abort();
   });
   const page = await context.newPage();
   const consoleErrors = [];

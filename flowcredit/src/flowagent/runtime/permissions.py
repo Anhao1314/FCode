@@ -20,18 +20,33 @@ after creation, so "a permission revoked mid-task stops the very next call" is
 a revocation interface and relaxing a deliberately immutable task field — a
 change to the Task/persistence contract, which is out of scope here and is
 recorded as a separate design task rather than implied by this docstring.
+
+One more rule lives here because both product entries must share it: what an
+earlier "allow — and don't ask again" decision still covers
+(:func:`approval_match_key`). The Chat loop and the Work loop keep their own
+approval plumbing; neither keeps its own idea of that rule.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterable, Mapping
+from urllib.parse import urlsplit
 
 from ..core.contracts import AgentError
 from ..tools.base import EFFECT_NETWORK, EFFECT_READ, EFFECT_WRITE, validate_arguments
 from ..tools.registry import ToolRegistry
 
-__all__ = ["GateDecision", "Permissions", "GRANTABLE_EFFECTS"]
+__all__ = [
+    "GateDecision",
+    "Permissions",
+    "GRANTABLE_EFFECTS",
+    "REMEMBER_NEVER",
+    "approval_match_key",
+]
 
 #: The effect classes a host grant may name. Anything else in a grant is a
 #: configuration error, refused loudly rather than narrowed silently.
@@ -119,3 +134,72 @@ class Permissions:
         except AgentError as error:
             return GateDecision(False, error.code, error.message, tool)
         return GateDecision(True, "PASS", "schema, scope and grant all agree", tool)
+
+
+#: Tools whose every call needs its own operator decision. An earlier
+#: "allow — and don't ask again" never covers the next one, whatever its
+#: arguments: the intent of a shell command *is* its whole text, a budget
+#: decision is per request by design, a spawn's multiplier is the promise its
+#: card made, and a child's merged work and a desktop action are each their
+#: own irreversible step. Unclassified MCP imports are guests, not regulars.
+REMEMBER_NEVER = frozenset({
+    "terminal",
+    "request_budget_extension",
+    "computer_request",
+    "apply_child_changes",
+    "spawn_subagents",
+})
+
+
+def approval_match_key(tool: str, arguments: Mapping[str, Any] | None, *,
+                       workspace: str | Path = "") -> str:
+    """What an earlier "allow (and don't ask again)" decision covers.
+
+    Returns ``""`` when the call is not rememberable at all: every call then
+    needs its own decision. A key is bound to
+
+    * the **workspace** — an operator's earlier decision never follows the
+      same command into another checkout; and
+    * the **whole argument set** of the call — ``run_command`` keys on every
+      argument (a changed timeout or script asks again), file writes on the
+      path, browser actions on action + target, ``fetch_url`` on the host.
+
+    The same function serves the Chat loop and the Work loop, so the two
+    entries cannot drift apart on what a remembered approval means.
+    """
+    name = str(tool or "")
+    if not name or name in REMEMBER_NEVER or name.startswith("mcp__"):
+        return ""
+    args = dict(arguments or {})
+    if name == "run_command":
+        # Key on every argument, not one assumed schema: a remembered
+        # "ls -la" must not exempt "python payload.py", and an unfamiliar
+        # shape must not collapse to a constant.
+        material = json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
+        tail = hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+    elif name in ("fetch_url", "browser_inspect"):
+        # 浏览一个环回预览与抓一个 URL 是同一类动作：把另一个服务的内容
+        # 读进模型上下文。授权按 origin 记（含端口），不是按工具名。
+        parsed = urlsplit(str(args.get("url") or ""))
+        host = parsed.hostname or ""
+        if not host:
+            return ""
+        port = ""
+        try:
+            port = f":{parsed.port}" if parsed.port else ""
+        except ValueError:
+            return ""
+        tail = "origin:" + host.lower() + port
+    elif name in ("write_file", "edit_file"):
+        path = str(args.get("path") or "")
+        if not path:
+            return ""
+        tail = "path:" + path
+    elif name == "browser_act":
+        target = str(args.get("selector") or args.get("url") or "")
+        tail = f"act:{args.get('action')}:{target}"
+    else:
+        tail = "tool"
+    key = f"{name}:{tail}"
+    scope = str(Path(workspace).resolve()) if workspace else ""
+    return f"{scope}|{key}" if scope else key

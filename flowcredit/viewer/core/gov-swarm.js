@@ -32,7 +32,7 @@ export function govSwarmFormHtml() {
     <label class="gov-swarm-field grow">
       <span>目标（每行一个）</span>
       <textarea id="gov-swarm-targets" rows="3" spellcheck="false"
-        placeholder="/Applications/EvoX.app&#10;fixtures/demo-target"
+        placeholder="每行输入一个工作区内的目标路径"
         aria-label="蜂群目标"></textarea>
     </label>
     <label class="gov-swarm-field">
@@ -83,7 +83,7 @@ export function govSwarmCardHtml(swarm) {
       ? `${num(run.findings || 0)} 发现 · ${num(run.evidence || 0)} 证据`
       : run.error ? String(run.error).slice(0, 90) : "";
     const locate = run.audit_id
-      ? `<button class="gov-swarm-link" type="button" data-gov-hist="${esc(run.audit_id)}">工作台</button>`
+      ? `<button class="gov-swarm-link" type="button" data-gov-hist="${esc(run.audit_id)}">审计台</button>`
       : "";
     return `<div class="gov-swarm-run is-${esc(runStatus)}" data-gov-swarm-run="${esc(run.run_id)}">
       <span class="gov-swarm-dot" aria-hidden="true"></span>

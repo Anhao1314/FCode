@@ -9,6 +9,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +48,30 @@ export function prepareE2ERepo() {
   if (existsSync(fixturesReal)) {
     cpSync(fixturesReal, join(E2E_REPO, "fixtures", "demo-target"), { recursive: true });
   }
+  // REFORM-01.2：验收 fixture 与宿主可信 verifier 根一起进隔离仓，并在隔离仓内
+  // 生成一份目标在仓内的审计包。复制来的旧包指向开发者绝对路径，Fixer 会以
+  // "fix target escapes the repository" 拒绝，UI 验收用例就跑不到真实裁决。
+  const acceptanceReal = join(projectRoot, "fixtures", "acceptance");
+  if (existsSync(acceptanceReal)) {
+    cpSync(acceptanceReal, join(E2E_REPO, "fixtures", "acceptance"), { recursive: true });
+    try {
+      execFileSync(
+        process.env.PYTHON || "python3",
+        ["-m", "flowaudit.cli", "audit",
+         join(E2E_REPO, "fixtures", "demo-target"),
+         "--out", join(E2E_REPO, "work", "audit", "acceptance-demo"),
+         "--operator", "e2e"],
+        {
+          cwd: E2E_REPO,
+          env: { ...process.env, PYTHONPATH: join(E2E_REPO, "src") },
+          stdio: "ignore",
+          timeout: 120_000,
+        },
+      );
+    } catch {
+      // No bundle means the acceptance spec skips; other E2E cases still run.
+    }
+  }
 
   // 模型钉死文件随端口生成:storageState 的 origin 必须与 webServer 一致
   const port = process.env.FCODE_E2E_PORT || "8610";
@@ -57,7 +82,7 @@ export function prepareE2ERepo() {
       origins: [{
         origin: `http://127.0.0.1:${port}`,
         localStorage: [
-          { name: "fa.model", value: '{"key":"mock"}' },
+          { name: "fa.model", value: '{"key":"mock","touched":true}' },
           { name: "fa.chatModel", value: '{"key":"mock","touched":true}' },
         ],
       }],

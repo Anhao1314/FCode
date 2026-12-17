@@ -33,9 +33,18 @@ class Proposal:
     #: an action that advances nothing is visible rather than absorbed.
     todo_id: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    #: The provider's raw usage block, or ``None`` when the reply carried none.
+    #: The budget authority — not the provider — decides what it means.
+    usage: dict[str, Any] | None = None
+    #: True when a reply arrived without any usage block.
+    usage_missing: bool = False
+    #: The classifier's verdict (present/partial/missing/invalid) and where the
+    #: numbers came from. Empty on proposals built without usage reporting.
+    usage_status: str = ""
+    usage_source: str = ""
 
     def receipt(self) -> dict[str, Any]:
-        return {
+        payload = {
             "provider": self.provider,
             "model": self.model,
             "tokens": self.tokens,
@@ -45,6 +54,14 @@ class Proposal:
             "todo_id": self.todo_id,
             "metadata": dict(self.metadata),
         }
+        # New receipts declare what the numbers actually are. Older receipts on
+        # disk keep their exact bytes; this only affects newly issued ones.
+        if getattr(self, "usage_status", ""):
+            payload["usage"] = {
+                "status": self.usage_status,
+                "source": getattr(self, "usage_source", "provider"),
+            }
+        return payload
 
 
 @runtime_checkable

@@ -71,9 +71,14 @@ export function createChatStreamRegistry() {
 /* 把一条 Chat SSE 事件应用到它所属的线程；调用方负责决定是否绘制。 */
 export function applyChatEvent(threadRef, assistant, event) {
   if (!threadRef || !assistant || !event) return {};
+  if (["reasoning", "delta", "tool_call", "tool_approval", "tool_result", "done", "error", "stopped"].includes(event.type)) {
+    assistant.waiting = 0;
+    assistant.liveEvent = event.type;
+  }
   switch (event.type) {
     case "start": {
       if (!event.thread_id) return {};
+      assistant.liveSince ??= Date.now();
       threadRef.id = event.thread_id;
       if (event.thread_title) threadRef.title = event.thread_title;
       if (event.user) {
@@ -104,6 +109,7 @@ export function applyChatEvent(threadRef, assistant, event) {
         type: "tool", call_id: event.call_id, name: event.name,
         arguments: event.arguments || "{}", round: event.round,
         status: "running",
+        ...(Number.isSafeInteger(event.reasoning_end) ? { reasoning_end: event.reasoning_end } : {}),
       };
       assistant.blocks.push(call);
       if (!Array.isArray(assistant.tool_calls)) assistant.tool_calls = [];
@@ -127,7 +133,7 @@ export function applyChatEvent(threadRef, assistant, event) {
       if (!Array.isArray(assistant.blocks)) assistant.blocks = [];
       for (const block of assistant.blocks) {
         if (block.type !== "tool" || block.call_id !== event.call_id) continue;
-        block.status = event.status || "ok";
+        block.status = event.status || "unknown";
         if (event.error) block.error = event.error;
         if (event.result !== undefined) block.result = event.result;
         if (event.result_hash) block.result_hash = event.result_hash;

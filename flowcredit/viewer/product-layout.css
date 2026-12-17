@@ -1,0 +1,458 @@
+/* Product Layout Reform 01
+ * Structural presentation only: routes, data-* contracts, runtime state and
+ * component behavior stay in their existing owners. Tokens live in app.css. */
+
+/* ---------------------------------------------------------- application shell */
+html, body { width: 100%; height: 100%; overflow: hidden; }
+.shell { width: 100%; height: 100dvh; min-height: 0; overflow: hidden; }
+.workspace { height: 100dvh; min-height: 0; }
+.sidebar-frame { border-right: 1px solid var(--line-soft); }
+.sidebar { padding: 10px 10px 8px; }
+.side-head { min-height: 38px; padding: 2px 4px 12px; }
+.side-list { padding: 0; scrollbar-width: thin; }
+.side-section, .side-head-label { margin-top: 18px; margin-bottom: 6px; }
+.section-empty { max-width: none; padding: 4px 9px 12px; line-height: 1.6; text-align: left; }
+.side-runs { margin-top: 14px; padding-top: 8px; border-top-color: var(--line-soft); }
+.side-foot { border-top-color: var(--line-soft); }
+.topbar, html.desktop-app .topbar {
+  height: var(--topbar-h); min-height: var(--topbar-h); padding: 0 18px;
+  border-bottom: 1px solid var(--line-soft); background: var(--canvas); backdrop-filter: none;
+}
+.tb-title { max-width: min(48vw, 620px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content, .center { min-width: 0; min-height: 0; }
+.main { min-width: 0; min-height: 0; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.main-inner { width: 100%; max-width: calc(var(--reading-w) + 72px); padding: 30px 36px 64px; }
+.tabs { min-height: 38px; padding: 5px 16px 0; background: var(--canvas); }
+.tabs:has(.tab:only-child) { display: none; }
+.statusline { background: var(--canvas); }
+#app:has(#main[data-view="chat"]) .statusline,
+#app:has(#main[data-view="run"]) .statusline,
+#app:has(#main[data-view="gov"]) .statusline,
+#app.stage-mode .statusline { display: none; }
+
+/* --------------------------------------------------------------- home stage */
+#app.stage-mode .topbar, html.desktop-app #app.stage-mode .topbar { display: flex; }
+#app.stage-mode .chain-pill { display: none; }
+#app.stage-mode .main { display: flex; flex-direction: column; }
+#app.stage-mode .main-inner {
+  flex: 1; width: 100%; max-width: none; min-height: 0; margin: 0;
+  padding: 0 32px 24px; display: flex;
+}
+#app.stage-mode .moonshot-stage {
+  flex: 1; width: min(var(--composer-w), 100%); min-height: 0; margin: auto;
+  padding: 40px 0 44px; align-items: center; justify-content: center; text-align: center;
+}
+#app .moonshot-stage .moonshot-stage-copy { width: 100%; }
+#app .moonshot-stage .moonshot-kicker { margin-bottom: 14px; }
+#app .moonshot-stage .moonshot-title {
+  margin: 0; color: var(--text-1); text-align: center;
+  font: 560 34px/1.25 var(--font-ui); letter-spacing: -.035em;
+}
+#app .moonshot-stage .stage-dock {
+  width: 100%; margin: 30px auto 0; align-self: stretch;
+}
+#app .moonshot-stage .stage-note {
+  order: 4; max-width: none; margin: 18px auto 0; color: var(--text-3);
+  font: 400 var(--fs-1)/1.6 var(--font-ui); text-align: center;
+}
+#app .moonshot-stage .stage-suggestions { margin-top: 12px; gap: 4px; }
+#app .moonshot-stage .stage-suggestion {
+  min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius);
+  background: transparent; color: var(--text-2); font-size: var(--fs-1);
+}
+#app .moonshot-stage .stage-suggestion:hover { background: var(--surface-hover); color: var(--text-1); }
+
+/* Governance uses the same opening geometry, with denser secondary evidence. */
+#app.gov-stage-mode .main-inner {
+  width: 100%; max-width: calc(var(--composer-w) + 64px); margin: auto; padding: 24px 32px 36px;
+}
+#main[data-view="gov"] .gov-dlg.is-home { width: 100%; max-width: var(--composer-w); }
+#main[data-view="gov"] .gov-home-brand .moonshot-title { font-size: 34px; line-height: 1.25; }
+#main[data-view="gov"] .gov-home-brand .moonshot-title-line { display: inline; width: auto; white-space: normal; }
+#main[data-view="gov"] .gov-home-brand .moonshot-title-line + .moonshot-title-line::before { content: " "; }
+#main[data-view="gov"] .gov-home-brand .stage-mascot { margin-bottom: 14px; }
+#main[data-view="gov"] .gov-home-brand .stage-note { margin-top: 12px; font-size: var(--fs-1); }
+#main[data-view="gov"] .gov-home-shell .stage-dock { width: 100%; margin-top: 28px; }
+#main[data-view="gov"] .gov-home-secondary { width: 100%; }
+#app.gov-stage-mode .composer-wrap { display: none; }
+
+/* ---------------------------------------------------------------- composer */
+.composer-wrap, #app .center:has(#main[data-view="run"]) .composer-wrap {
+  padding: 12px 28px 18px; border-top: 1px solid var(--line-soft); background: var(--canvas);
+}
+.composer, html.desktop-app .composer, .app.stage-mode .composer { width: 100%; max-width: var(--composer-w); }
+.composer-box, #app .composer-box, .app.stage-mode .composer-box {
+  overflow: visible; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--raised); box-shadow: var(--shadow-stage);
+}
+.composer-box:focus-within, #app .composer-box:focus-within, .app.stage-mode .composer-box:focus-within {
+  border-color: var(--line-strong); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-stage);
+}
+.composer-ta, html.desktop-app .composer-ta, #app .composer-ta {
+  min-height: 58px; max-height: 220px; padding: 16px 18px 4px;
+  font-size: var(--fs-4); line-height: 24px; resize: none;
+}
+.app.stage-mode .composer-ta, .app.gov-stage-mode .composer-ta { min-height: 70px; }
+.composer-bar, html.desktop-app .composer-bar, #app .composer-box .composer-bar {
+  min-height: 46px; padding: 6px 10px 9px; gap: 5px; flex-wrap: nowrap;
+}
+.composer-bar .c-btn, #app .gov-composer-tools, #app .gov-composer-mode { flex: none; min-width: 0; }
+#model-btn { max-width: 220px; }
+#model-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-composer { padding: 10px 12px 0; }
+.project-context-button { min-height: 30px; }
+.project-context-icon { background: transparent; }
+.project-quick-edit { margin: 0 0 8px; }
+
+/* --------------------------------------------------------- continuous threads */
+#app.chat-mode .main-inner, #main[data-view="run"] {
+  max-width: calc(var(--reading-w) + 72px); padding-top: 30px;
+}
+.chat-thread { gap: 26px; }
+.chat-msg.user .chat-bubble, #main[data-view="run"] .th-user, #main[data-view="run"] .th-operator {
+  max-width: min(78%, 640px); border-radius: 14px 14px 4px 14px; background: var(--inset);
+}
+.chat-msg.assistant .chat-blocks { min-width: 0; }
+.chat-msg-actions, .th-status-facts, .th-status-detail { color: var(--text-3); }
+.task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) { margin-left: 40px; }
+#main[data-view="run"] .th-plan {
+  border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent;
+}
+#main[data-view="run"] .th-tool {
+  border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: transparent;
+}
+#main[data-view="run"] .th-tool:last-of-type { border-bottom: 1px solid var(--line-soft); }
+#main[data-view="run"] .th-tool-head { min-height: 42px; padding-inline: 4px; }
+#main[data-view="run"] .th-tool-head:hover { background: var(--surface-hover); }
+#main[data-view="run"] .th-answer { padding-inline: 0; }
+.th-approval, .chat-tool.awaiting { border-radius: var(--radius-card); }
+.session-head { margin-bottom: 24px; padding: 0; border: 0; background: transparent; }
+.session-title { max-width: 24ch; font-size: 24px; line-height: 1.35; }
+.artifact-open-btn { white-space: nowrap; }
+
+/* ------------------------------------------------------- right evidence space */
+.app.rail-open .rail {
+  border-left: 1px solid var(--line); background: var(--panel); box-shadow: none;
+}
+.rail-head { padding: 16px 16px 12px; }
+.rail-body { padding: 0 16px 24px; scrollbar-gutter: stable; }
+.rail-kicker { color: var(--text-2); font-size: var(--fs-1); }
+
+/* ------------------------------------------------ docked artifact / code space */
+body.artifact-open .shell { width: calc(100% - var(--artifact-w)); }
+.artifact-workspace {
+  position: fixed; inset: 0 0 0 auto; z-index: 75; box-sizing: border-box;
+  width: var(--artifact-w); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0;
+  padding: 0; border: 0; border-left: 1px solid var(--line); border-radius: 0;
+  background: var(--canvas); color: var(--text-1); box-shadow: none;
+}
+.artifact-workspace[open] { display: flex; flex-direction: column; }
+.artifact-workspace::backdrop { display: none; background: transparent; }
+.aw-resizer {
+  position: absolute; inset: 0 auto 0 -5px; z-index: 2; width: 10px;
+  border: 0; padding: 0; cursor: col-resize; touch-action: none; background: transparent;
+}
+.aw-resizer::after {
+  content: ""; position: absolute; top: 50%; left: 4px; width: 2px; height: 40px;
+  transform: translateY(-50%); border-radius: 2px; background: var(--line-strong);
+}
+.aw-resizer:focus-visible { outline: 0; }
+.aw-resizer:focus-visible::after { height: 64px; background: var(--brand); }
+.aw-head { padding: 16px 18px 12px; align-items: center; gap: 12px; border-bottom-color: var(--line-soft); }
+.aw-head small { color: var(--text-3); font: 500 10px/16px var(--font-mono); letter-spacing: .08em; }
+.aw-head h2 { margin: 2px 0; font-size: var(--fs-4); line-height: 1.4; }
+.aw-head p { max-width: 52ch; color: var(--text-3); font-size: 11px; }
+.aw-head [data-aw="close"] { flex: none; }
+.aw-toolbar {
+  flex-wrap: nowrap; gap: 4px; padding: 8px 12px; overflow-x: auto;
+  border-bottom-color: var(--line-soft); scrollbar-width: thin;
+}
+.artifact-workspace button, .artifact-workspace select {
+  min-height: 32px; padding: 5px 9px; border-color: var(--line); border-radius: var(--radius);
+  background: transparent; color: var(--text-2); font-size: var(--fs-1); white-space: nowrap;
+}
+.artifact-workspace button:hover { background: var(--surface-hover); color: var(--text-1); }
+.artifact-workspace button[aria-pressed="true"] { border-color: var(--line); background: var(--surface-selected); color: var(--text-1); }
+.aw-toolbar label { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--text-3); font-size: var(--fs-1); white-space: nowrap; }
+.aw-status { min-height: 30px; padding: 7px 18px; color: var(--text-3); font-size: 11px; }
+.aw-body { padding: 0 18px 16px; }
+#aw-source, #aw-frame { border-color: var(--line-soft); border-radius: var(--radius); background: var(--raised); }
+#aw-source { padding: 16px; line-height: 1.65; resize: none; }
+.artifact-workspace footer { padding: 10px 18px 14px; border-top-color: var(--line-soft); font-size: 11px; }
+
+/* --------------------------------------------------------------- governance */
+#main[data-view="gov"], #main[data-view="audit"] { max-width: var(--work-w); }
+#main[data-view="gov"] .gov-dialog-stream { scrollbar-gutter: stable; }
+.gov-job, .gov-bot-card, .gov-bot-dispatch, .gov-swarm-form, .gov-swarm-card, .gov-routine-row, .gov-triage, .gov-fix-box {
+  box-shadow: none;
+}
+
+/* --------------------------------------------------------------- responsive */
+@media (min-width: 721px) {
+  #app .setpage-nav { flex-direction: column; align-items: stretch; overflow-x: hidden; overflow-y: auto; }
+}
+@media (max-width: 1180px) {
+  body.artifact-open .shell { width: 100%; }
+  .artifact-workspace { width: min(var(--artifact-w), 94vw); box-shadow: var(--shadow-menu); }
+  .aw-resizer { display: none; }
+  #main[data-view="gov"], #main[data-view="audit"] { max-width: calc(var(--reading-w) + 72px); }
+}
+/* Until the window can hold sidebar + reading column + docked artifact at
+   their full widths, give the task the sidebar's space while the artifact is
+   open. Below 1181px the artifact already behaves as an overlay drawer. */
+@media (min-width: 1181px) and (max-width: 1691px) {
+  body.artifact-open .sidebar-frame { display: none; }
+}
+@media (max-width: 900px) {
+  .topbar, html.desktop-app .topbar { padding: 0 12px; }
+  .main-inner { padding: 22px 20px 52px; }
+  #app.stage-mode .main-inner { padding: 0 20px 20px; }
+  #app.stage-mode .moonshot-stage { padding: 28px 0 32px; }
+  #app.gov-stage-mode .main-inner { padding: 20px; }
+  .composer-wrap, #app .center:has(#main[data-view="run"]) .composer-wrap { padding: 10px 16px 14px; }
+  .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) { margin-left: 0; }
+}
+@media (max-width: 560px) {
+  /* gov-kimi.css pins the job title and actions to two columns at higher
+     specificity; collapse both into the single mobile column. */
+  #main[data-view="gov"] .gov-dialog-stream .gov-job { grid-template-columns: minmax(0, 1fr); }
+  #main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-job-head,
+  #main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-job-actions {
+    grid-column: 1 / -1; grid-row: auto;
+  }
+  #main[data-view="gov"] .gov-dialog-stream .gov-job > .gov-job-actions { justify-self: start; }
+}
+@media (max-width: 640px) {
+  .tb-title { max-width: 42vw; }
+  .chain-pill { display: none; }
+  #app.stage-mode .main-inner { padding: 0 14px 14px; }
+  #app .moonshot-stage .moonshot-title,
+  #main[data-view="gov"] .gov-home-brand .moonshot-title { font-size: 28px; }
+  #app .moonshot-stage .stage-dock { margin-top: 24px; }
+  #app .moonshot-stage .stage-suggestions { justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; }
+  #app .moonshot-stage .stage-note { margin-top: 12px; }
+  .main-inner, #app.chat-mode .main-inner, #main[data-view="run"] { padding: 18px 14px 44px; }
+  .composer-wrap, #app .center:has(#main[data-view="run"]) .composer-wrap { padding: 8px 10px 10px; }
+  .composer-ta, html.desktop-app .composer-ta, #app .composer-ta { min-height: 54px; padding-inline: 14px; }
+  .composer-bar, html.desktop-app .composer-bar, #app .composer-box .composer-bar { flex-wrap: wrap; padding: 5px 8px 8px; }
+  #approval-label { max-width: 54px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #model-btn { max-width: 42%; }
+  #send { margin-left: auto; }
+  .project-context-mode { display: none; }
+  .chat-msg.user .chat-bubble, #main[data-view="run"] .th-user, #main[data-view="run"] .th-operator { max-width: 92%; }
+  .artifact-workspace { width: 100vw; max-width: 100vw; }
+  .aw-head { padding: 12px 14px 10px; }
+  .aw-head p { display: none; }
+  .aw-toolbar { padding-inline: 10px; }
+  .aw-body { padding-inline: 12px; }
+  .artifact-workspace footer { padding-inline: 14px; }
+}
+@media (max-height: 620px) and (min-width: 641px) {
+  #app.stage-mode .moonshot-stage { justify-content: flex-start; padding-block: 20px; }
+  #app .moonshot-stage .stage-dock { margin-top: 18px; }
+  #app .moonshot-stage .stage-note { margin-top: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .artifact-workspace, .aw-resizer::after { transition: none; }
+}
+
+/* ---------------------------------------------------------- conversation polish
+   Keep the answer, artifacts and approval actions in the reading foreground.
+   Internal process detail remains one click away instead of pushing the answer
+   and its preview below the fold. Tokens remain owned by the existing sheets. */
+#app.chat-mode, #main[data-view="gov"] { --chat-answer-indent: 44px; }
+#app.chat-mode .main-inner { padding-top: 32px; }
+#app.chat-mode .chat-thread { gap: 30px; }
+#app.chat-mode .chat-msg.user { padding-top: 4px; }
+#app.chat-mode .chat-msg.user .chat-bubble {
+  max-width: min(78%, 640px);
+  padding: 10px 15px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--inset);
+  font-size: 15px;
+  line-height: 24px;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant .chat-md {
+  font-size: 15px;
+  line-height: 1.75;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-md h2 {
+  margin-top: 22px;
+  font-size: 20px;
+  line-height: 30px;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-md h3 {
+  margin-top: 18px;
+  font-size: 17px;
+  line-height: 26px;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant .chat-msg-actions,
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant > .run-card,
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant > .gov-proposal,
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant > .chat-activity,
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant > .chat-wait,
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant > .chat-error {
+  box-sizing: border-box;
+  width: calc(100% - var(--chat-answer-indent));
+  margin-left: var(--chat-answer-indent);
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg-actions {
+  min-height: 30px;
+  gap: 4px;
+  opacity: .72;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg:hover .chat-msg-actions,
+#main:is([data-view="chat"], [data-view="gov"]) .chat-msg:focus-within .chat-msg-actions { opacity: 1; }
+#main:is([data-view="chat"], [data-view="gov"]) .chat-act {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-act:hover { background: var(--surface-hover); color: var(--text-1); }
+#main:is([data-view="chat"], [data-view="gov"]) .chat-reasoning {
+  margin: 0 0 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+}
+#main:is([data-view="chat"], [data-view="gov"]) .chat-reasoning pre {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--inset);
+}
+
+/* Codex-style code: a quiet language/copy bar above the actual code. */
+.chat-code-wrap {
+  min-width: 0;
+  margin: 14px 0;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--inset);
+}
+.chat-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 8px 4px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text-3);
+  font: 11px/18px var(--font-mono);
+}
+.chat-code-copy {
+  flex: none;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: 11px/18px var(--font-ui);
+  cursor: pointer;
+}
+.chat-code-copy:hover { background: var(--surface-hover); color: var(--text-1); }
+.chat-code-wrap .chat-code {
+  margin: 0;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.chat-code-wrap .chat-code code[data-lang]::before { display: none; }
+.aw-code-block .chat-code-wrap { margin: 0; }
+.aw-code-block > .artifact-open-btn { margin-top: 8px; }
+
+/* A completed run is a result, not a stack of diagnostic cards. */
+.run-card.mirror {
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.run-card.mirror .run-card-head { min-height: 24px; }
+.run-card.mirror .run-card-title { color: var(--text-2); font-size: 13px; }
+.run-card-process {
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.run-card-process > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-2);
+  font: 12px/20px var(--font-ui);
+}
+.run-card-process > summary::-webkit-details-marker { display: none; }
+.run-card-process > summary::before { content: "▸"; color: var(--text-4); }
+.run-card-process[open] > summary::before { content: "▾"; }
+.run-card-process > summary:hover { color: var(--text-1); }
+.run-card-process > summary .run-card-hint { margin-left: auto; }
+.run-card-process .run-card-goal {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--inset);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 20px;
+}
+.run-card-process .run-card-row { padding-inline: 0; }
+.run-card.mirror .run-card-answer {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  line-height: 25px;
+}
+.run-card.mirror .run-card-artifact {
+  padding: 8px 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+}
+.run-card.mirror .run-card-actions {
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+.run-card.mirror .run-card-actions .a-btn {
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.run-card.mirror .run-card-actions .a-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+#app.chat-mode .composer-wrap { padding-top: 8px; padding-bottom: 14px; border-top-color: var(--line-soft); }
+#app.chat-mode .composer-ta { min-height: 48px; padding-top: 12px; }
+
+@media (hover: none) {
+  #main:is([data-view="chat"], [data-view="gov"]) .chat-msg-actions { opacity: 1; }
+}
+@media (max-width: 560px) {
+  #app.chat-mode, #main[data-view="gov"] { --chat-answer-indent: 0px; }
+  #app.chat-mode .chat-thread { gap: 26px; }
+  #main:is([data-view="chat"], [data-view="gov"]) .chat-msg.assistant .ai-avatar { display: none; }
+  #app.chat-mode .chat-msg.user .chat-bubble { max-width: 92%; padding: 9px 12px; }
+  #app.chat-mode .composer-wrap { padding: 6px 10px 10px; }
+  #app.chat-mode .composer-box { padding: 10px 6px 6px; }
+  #app.chat-mode .composer-ta { min-height: 46px; padding: 10px 12px 2px; }
+  #app.chat-mode .composer-bar, #app.chat-mode .composer-box .composer-bar {
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 4px 8px 8px;
+  }
+  #app.chat-mode #approval-label { display: none; }
+  .run-card.mirror { margin-top: 10px; }
+}

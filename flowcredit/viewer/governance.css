@@ -11,8 +11,7 @@
   letter-spacing: -.025em;
   font-weight: 650;
 }
-#main[data-view="gov"] .eyebrow,
-#main[data-view="audit"] .at-eyebrow {
+#main[data-view="gov"] .eyebrow{
   margin-bottom: 7px;
   color: var(--text-3);
   font: 550 10px/1.4 var(--font-mono);
@@ -32,7 +31,7 @@
   font-size: 11.5px;
 }
 #main[data-view="gov"] :is(button, input, select, textarea, summary):focus-visible,
-#main[data-view="audit"] :is(button, input, select, textarea, summary):focus-visible,
+:is(#main[data-view="audit"], #gov-audit-pane) :is(button, input, select, textarea, summary):focus-visible,
 .rail[data-rail-mode="channel"] :is(button, input, select, textarea, summary):focus-visible {
   outline: 2px solid var(--text-3);
   outline-offset: 2px;
@@ -118,13 +117,6 @@
   padding: 20px 0 10px;
 }
 .gov-home { width: 100%; min-width: 0; }
-.gov-dialog-intro {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.gov-home-hero { text-align: center; }
 .gov-home-crew {
   display: flex;
   align-items: flex-start;
@@ -160,22 +152,6 @@
 .gov-home-agent .gov-agent-scan { animation: gov-agent-scan 2.4s ease-in-out infinite; }
 .gov-home-agent:nth-child(2) :is(.gov-agent-symbol, .gov-agent-avatar::before) { animation-delay: -.9s; }
 .gov-home-agent:nth-child(3) :is(.gov-agent-symbol, .gov-agent-avatar::before) { animation-delay: -1.8s; }
-.gov-home-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0 0 10px !important;
-  color: var(--text-3) !important;
-  font: 550 10px/1.5 var(--font-mono) !important;
-  letter-spacing: .04em;
-}
-.gov-home-kicker > span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
-  animation: gov-home-ready 2.4s ease-in-out infinite;
-}
 .gov-home-title {
   margin: 0;
   color: var(--text-1);
@@ -183,57 +159,6 @@
   line-height: 1.3;
   font-weight: 600;
   letter-spacing: -.035em;
-}
-.gov-home-lede {
-  max-width: 58ch;
-  margin: 11px auto 0 !important;
-  color: var(--text-2) !important;
-  font-size: 14px !important;
-  line-height: 1.7 !important;
-}
-.gov-dialog-intro .gov-start {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 3px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 26px auto 0;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--raised);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .025);
-}
-.gov-dialog-intro .gov-cmd {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 40px;
-  padding: 7px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  text-align: left;
-  transition: background var(--t) var(--ease), color var(--t) var(--ease);
-}
-.gov-dialog-intro .gov-cmd:hover { background: var(--panel); }
-.gov-dialog-intro .gov-cmd:active { background: var(--surface-selected); }
-.gov-dialog-intro .gov-cmd-key { color: var(--text-1); font-weight: 600; }
-.gov-dialog-intro .gov-cmd-arg { color: var(--text-4); }
-.gov-cmd-desc {
-  margin-left: 4px;
-  color: var(--text-3);
-  font: 11px/1.4 var(--font-ui);
-  white-space: nowrap;
-}
-.gov-dialog-hint {
-  max-width: 100% !important;
-  margin-top: 13px !important;
-  text-align: center;
-  overflow-wrap: anywhere;
 }
 .gov-recent {
   width: 100%;
@@ -264,22 +189,11 @@
   .gov-home-agent { min-width: 54px; }
   .gov-home-agent .gov-agent-avatar { --ai-avatar-size: 40px !important; }
   .gov-home-title { font-size: 27px; }
-  .gov-home-lede { max-width: 34ch; font-size: 14px !important; }
-  .gov-dialog-intro .gov-start {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    width: 100%;
-    margin-top: 22px;
-  }
-  .gov-dialog-intro .gov-cmd { justify-content: flex-start; min-height: 44px; padding-inline: 12px; }
-  .gov-cmd-desc { margin-left: auto; }
-  .gov-dialog-hint { text-align: left; }
   .gov-recent { margin-top: 26px; }
   .gov-recent-row { min-height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gov-home-agent :is(.gov-agent-symbol, .gov-agent-avatar::before, .gov-agent-scan),
-  .gov-home-kicker > span { animation: none !important; }
+  .gov-home-agent :is(.gov-agent-symbol, .gov-agent-avatar::before, .gov-agent-scan){ animation: none !important; }
 }
 .gov-dialog-stream .gov-job {
   padding: 12px 0;
@@ -289,7 +203,6 @@
   border-radius: 0;
   background: transparent;
 }
-.gov-dialog-stream .gov-job-meta { padding-left: 0; }
 .gov-dialog-stream .gov-dialog-error,
 .rail[data-rail-mode="channel"] .gov-dialog-error {
   padding: 8px 0 8px 10px;
@@ -300,8 +213,7 @@
 }
 
 /* ---------------------------------------------------------------- 子代理角色符号 */
-.gov-agent-avatar,
-.gov-run-avatar .gov-agent-avatar {
+.gov-agent-avatar{
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -639,7 +551,6 @@
 .gov-triage-badge { border-radius: 4px; background: var(--text-2); }
 
 /* ---------------------------------------------------------------- 审计复核工作台 */
-.gov-wb { gap: 22px; }
 .gov-wb-header {
   display: block;
   padding-bottom: 20px;
@@ -721,29 +632,25 @@
   background: transparent;
 }
 @container (max-width: 650px) {
-  .gov-findings-head,
-  .gov-finding-row {
+  .gov-finding-row{
     grid-template-columns: 38px 82px minmax(120px, 1fr) auto 12px;
     gap: 8px;
   }
-  .gov-findings-head > span:nth-child(3),
-  .gov-finding-row .gov-row-cat { display: none; }
 }
 
 /* ---------------------------------------------------------------- 证据审计台 */
-#main[data-view="audit"] .main-inner { max-width: 1240px; padding: 26px clamp(22px, 3vw, 42px) 64px; }
-#main[data-view="audit"] .at-title { font-size: 24px; letter-spacing: -.025em; }
-#main[data-view="audit"] .at-bhead { margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
-#main[data-view="audit"] .at-chip,
-#main[data-view="audit"] .at-badge { border-radius: 5px; }
-#main[data-view="audit"] .at-fdetail {
+:is(#main[data-view="audit"], #gov-audit-pane) .main-inner { max-width: 1240px; padding: 26px clamp(22px, 3vw, 42px) 64px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-title { font-size: 24px; letter-spacing: -.025em; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-bhead { margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-badge{ border-radius: 5px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-fdetail {
   margin: 10px 0 0 15px;
   padding: 4px 0 4px 14px;
   border-left: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
 }
-#main[data-view="audit"] .at-auth {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-auth {
   padding: 14px 0;
   border: 0;
   border-top: 1px solid var(--line);
@@ -751,7 +658,7 @@
   border-radius: 0;
   background: transparent;
 }
-#main[data-view="audit"] .at-none {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-none {
   padding: 28px 0;
   border: 0;
   border-top: 1px solid var(--line-soft);
@@ -759,8 +666,8 @@
   border-radius: 0;
   background: transparent;
 }
-#main[data-view="audit"] .at-finding:hover,
-#main[data-view="audit"] .at-cand:hover { background: var(--panel); }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-finding:hover,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-cand:hover { background: var(--panel); }
 .rail[data-rail-mode="ledger"] .rail-body { padding: 6px 12px 24px; }
 .rail[data-rail-mode="ledger"] .at-bitem { border-radius: 6px; }
 
@@ -781,7 +688,7 @@
 }
 @media (max-width: 900px) {
   #main[data-view="gov"],
-  #main[data-view="audit"] .main-inner { padding: 20px 18px 48px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .main-inner { padding: 20px 18px 48px; }
   .gov-dlg-head,
   .gov-wb-header { padding-bottom: 16px; }
   .gov-wb-head-side .gov-new-audit { grid-template-columns: minmax(0, 1fr) auto; }
@@ -795,9 +702,9 @@
 }
 @media (max-width: 620px) {
   #main[data-view="gov"],
-  #main[data-view="audit"] .main-inner { padding: 18px 14px 42px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .main-inner { padding: 18px 14px 42px; }
   #main[data-view="gov"] .page-title,
-  #main[data-view="audit"] .at-title { font-size: 22px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-title { font-size: 22px; }
   .gov-entry.console { grid-template-columns: 24px minmax(0, 1fr); gap: 10px; }
   .gov-console-mark { width: 24px; height: 24px; }
   .gov-entry.user { padding-left: 32px; }
@@ -834,7 +741,6 @@
   .gov-wb-head-side .gov-new-audit > button:last-child { grid-column: auto; width: 100%; }
   .gov-target-actions { width: 100%; }
   .gov-target-actions .gov-wb-button { flex: 1 1 auto; }
-  .gov-findings-head { display: none; }
   .gov-finding-row {
     grid-template-columns: 34px 72px minmax(0, 1fr) 12px;
     grid-template-areas: "sev id root chev" "sev disp disp chev";
@@ -866,3 +772,82 @@
   .gov-agent-status-dot,
   .gov-agent-scan { animation: none !important; }
 }
+
+/* UI-05: governance management surfaces; no new authority or state. */
+#main[data-view="gov"] .gov-team { gap: var(--sp-5); }
+#main[data-view="gov"] .gov-team-summary {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(90px,1fr)); gap: var(--sp-2);
+  padding: 0; border: 0;
+}
+.gov-team-metric{
+  display: flex; flex-direction: column; min-width: 0; gap: var(--sp-1);
+  padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: var(--raised);
+}
+.gov-team-metric span{ font-size: var(--fs-1); color: var(--text-3); }
+.gov-team-metric b{ font: 600 var(--fs-5)/1.2 var(--font-ui); font-variant-numeric: tabular-nums; }
+#main[data-view="gov"] .gov-team-note { grid-column: 1/-1; color: var(--text-3); }
+#main[data-view="gov"] .gov-team-section-head { border-bottom: 1px solid var(--line-soft); margin-bottom: var(--sp-2); }
+#main[data-view="gov"] .gov-bot-roster { gap: var(--sp-2); border: 0; }
+#main[data-view="gov"] .gov-bot-card {
+  grid-template-columns: minmax(0,1fr) minmax(0,1.25fr); grid-template-areas: "head charter" "head current" "foot foot";
+  border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: var(--sp-3); background: var(--raised);
+}
+#main[data-view="gov"] .gov-bot-card-head { flex-wrap: wrap; min-width: 0; }
+#main[data-view="gov"] .gov-bot-card-head .gov-bot-status {
+  position: static; width: auto; height: auto; margin: 0; padding: 2px 7px; overflow: visible; clip: auto;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-pill); font-size: var(--fs-1);
+}
+#main[data-view="gov"] .gov-bot-charter, #main[data-view="gov"] .gov-bot-current { min-width: 0; overflow-wrap: anywhere; }
+#main[data-view="gov"] .gov-bot-card-foot { border-top: 1px solid var(--line-soft); padding-top: var(--sp-2); flex-wrap: wrap; }
+#main[data-view="gov"] :is(.gov-bot-dispatch,.gov-swarm-form,.gov-routine-form) {
+  padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-card); background: var(--raised);
+}
+#main[data-view="gov"] :is(button,input,select,textarea):focus-visible,
+:is(#main[data-view="audit"], #gov-audit-pane) :is(button,input,select,textarea):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+/* The Governance composer draws its focus feedback on the outer composer
+   box; a second rectangle inside the textarea duplicates it (and this rule's
+   specificity would otherwise outrank the shared composer override). */
+#main[data-view="gov"] .composer-ta:focus-visible { outline: none; }
+@media(max-width: 1150px) {
+ #main[data-view="gov"] .gov-bot-card { grid-template-columns: minmax(0,1fr); grid-template-areas: "head" "charter" "current" "foot"; }
+}
+@media(prefers-reduced-motion: reduce) {
+ #main[data-view="gov"] .gov-agent-avatar *, #main[data-view="gov"] .gov-agent-avatar::before { animation: none; }
+}
+
+/* Governance 2026 — mission-oriented, scoped to the existing surfaces. */
+#main[data-view="gov"] .gov-dlg.is-home { max-width: 1040px; min-height: 0; }
+#main[data-view="gov"] .gov-dlg.is-home .gov-dialog-stream { min-height: 0; justify-content: flex-start; padding: 18px 0 28px; }
+.gov-section-label { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 16px; }
+.gov-section-label h2 { margin:0; font:650 14px/1.5 var(--font-ui); color:var(--text-1); }
+.gov-section-label>span { color:var(--text-3); font-size:11px; }
+.gov-action-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:var(--panel); color:var(--text-2); }
+.gov-action-icon svg { width:19px; height:19px; }
+.gov-action-grid b { font-size:15px; font-weight:650; }
+.gov-lifecycle { padding:17px 18px; background:var(--panel); border:1px solid var(--line-soft); border-radius:13px; }
+.gov-lifecycle ol { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; padding:0; margin:17px 0; list-style:none; }
+.gov-lifecycle li { position:relative; display:grid; gap:4px; padding:0 6px 0 12px; border-left:2px solid var(--line-strong); }
+.gov-lifecycle li b { font-size:13px; font-weight:600; }
+.gov-lifecycle li small { font-size:11px; color:var(--text-3); }
+.gov-lifecycle p { margin:0; font-size:11.5px; line-height:1.6; color:var(--text-3); }
+#main[data-view="gov"] .gov-team-section { border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--raised); }
+#main[data-view="gov"] .gov-team-section-head b { font-size:14px; }
+#main[data-view="gov"] .gov-team-section .gov-bot-roster { border-bottom:0; }
+.gov-shadow-panel { padding:15px 16px; border:1px solid var(--line); border-radius:12px; margin:14px 0 18px; background:var(--raised); min-width:0; }
+.gov-shadow-note { color:var(--text-3); font-size:12px; line-height:1.65; margin:10px 0 0; }
+.gov-shadow-row { border-top:1px solid var(--line-soft); margin-top:10px; }
+.gov-shadow-row summary { cursor:pointer; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:baseline; gap:10px; padding:12px 0; font-size:12px; }
+.gov-shadow-row summary b { font-weight:550; overflow-wrap:anywhere; }
+.gov-shadow-row summary span,.gov-shadow-row summary code { color:var(--text-3); font-size:11px; }
+.gov-shadow-detail { padding:0 0 10px; color:var(--text-2); font-size:12px; line-height:1.7; overflow-wrap:anywhere; }
+.gov-shadow-detail p { margin:4px 0; }
+@media(max-width:900px) {
+  #main[data-view="gov"] .gov-team-section { padding:12px; }
+}
+@media(max-width:560px) {
+  .gov-action-icon { grid-row:1/3; }
+  .gov-lifecycle ol { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .gov-shadow-row summary { grid-template-columns:auto minmax(0,1fr); }
+  .gov-shadow-row summary span { grid-column:2; }
+}
+/* Reduce the decorative header so the actual work is above the fold. */

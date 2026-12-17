@@ -8,9 +8,15 @@
  */
 
 import { esc, num } from "./format.js";
+import { fileMark } from "./conversation.js";
+import { chatVisibleText, renderMarkdown } from "./chat-format.js";
+import { messageDisplayLimit, displayText } from "./render-budget.js";
+import { artifactPathFilter } from "./artifact-paths.js";
+import { goalStatusHtml, legacyVideo } from "./goal-status.js";
 
 export const RUN_MODES = [
   ["script", "脚本", "在工作区写并运行文件"],
+  ["open", "自主", "按目标由模型规划步骤并交付"],
   ["research", "研究", "抓取指定来源并整理结论"],
 ];
 
@@ -23,6 +29,67 @@ export const APPROVAL_LABELS = {
 export function modeLabel(mode) {
   const found = RUN_MODES.find(([key]) => key === mode);
   return found ? found[1] : RUN_MODES[0][1];
+}
+
+/* General/open runs put their verified outcome in result.goal rather than the
+   project or capability `results` list. Fold all three shapes into one list so
+   Chat, Work and failure cards show the same files. */
+export function deliveryArtifacts(result, keep = () => true) {
+  const resultList = Array.isArray(result?.results) ? result.results.filter(entry => entry && entry.path && keep(entry)) : [];
+  if (resultList.length) {
+    return resultList.map(entry => ({ path: entry.path, bytes: entry.bytes ?? null }));
+  }
+  const artifact = result?.artifact;
+  if (artifact && artifact.path && keep(artifact)) {
+    return [{ path: artifact.path, bytes: artifact.bytes ?? null }];
+  }
+  const goal = result?.goal || {};
+  const byPath = new Map();
+  const verifiedItems = [
+    ...(Array.isArray(goal.verified) ? goal.verified : []),
+    ...(Array.isArray(goal.required) ? goal.required : []),
+  ];
+  for (const item of verifiedItems) {
+    const evidence = item?.evidence;
+    if (item?.status === "verified" && evidence?.path && keep({ path: evidence.path })) {
+      byPath.set(evidence.path, { path: evidence.path, bytes: evidence.bytes ?? null });
+    }
+  }
+  for (const item of Array.isArray(goal.artifacts) ? goal.artifacts : []) {
+    if (item?.path && keep(item) && !byPath.has(item.path)) {
+      byPath.set(item.path, { path: item.path, bytes: item.bytes ?? null });
+    }
+  }
+  return [...byPath.values()];
+}
+
+const IMAGE_EXTS = new Set(["gif", "png", "jpg", "jpeg", "webp"]);
+const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "m4v", "avi", "mkv"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "ogg"]);
+const OPENABLE_MEDIA_EXTS = new Set(["pdf"]);
+
+function inlineMediaKind(path) {
+  const extension = String(path || "").split(".").pop().toLowerCase();
+  if (IMAGE_EXTS.has(extension)) return "image";
+  if (VIDEO_EXTS.has(extension)) return "video";
+  if (AUDIO_EXTS.has(extension)) return "audio";
+  return "";
+}
+
+function extensionOf(path) {
+  return String(path || "").split(".").pop().toLowerCase();
+}
+
+function verifiedGoalPaths(goal) {
+  const paths = new Set();
+  const items = [
+    ...(Array.isArray(goal?.verified) ? goal.verified : []),
+    ...(Array.isArray(goal?.required) ? goal.required : []),
+  ];
+  for (const item of items) {
+    if (item?.status === "verified" && !legacyVideo(item) && item?.evidence?.path) paths.add(String(item.evidence.path));
+  }
+  return paths;
 }
 
 function approvalLabel(mode) {
@@ -85,7 +152,7 @@ export function actionCardHtml(message, card = {}) {
     </div>
     ${error}
     <details class="run-card-more">
-      <summary>调整目标与方式 · 确认后才会创建运行</summary>
+      <summary>调整目标与方式 · 确认后才会创建运行 · 不含附件正文</summary>
       <label class="run-card-field">
         <span class="run-card-key">目标</span>
         <textarea class="run-card-input" rows="2" data-run-goal
@@ -143,9 +210,37 @@ export function mirrorFrom(snapshot, live = {}, describeRow = null) {
   const trace = snapshot || {};
   const rounds = trace.rounds || [];
   const terminal = trace.terminal || {};
-  const results = ((terminal.result || {}).results) || [];
-  return {
-    rows: rounds.slice(-3).map(round => {
+  const terminalResult = terminal.result || {};
+  const keep = artifactPathFilter(trace.project);
+  const artifact = terminalResult.artifact || {};
+  const goal = terminalResult.goal || (terminal.failure || {}).goal || null;
+  const answer = String(
+    terminalResult.answer || terminalResult.summary || terminalResult.final_response || "",
+  ).trim() || (keep(artifact) ? `已生成 ${artifact.path}（${num(artifact.bytes || 0)} B）。` : "");
+  let artifacts = deliveryArtifacts({ ...terminalResult, goal }, keep);
+  if (!artifacts.length) {
+    // A failed/stopped run often has no terminal.result. Preserve the
+    // artifacts that the trace itself recorded (project files or write/edit
+    // observations) and keep them explicitly unverified.
+    const paths = new Map();
+    for (const file of trace.project?.filesChanged || []) {
+      if (keep(file)) paths.set(String(file.path), null);
+    }
+    if (!paths.size) {
+      for (const round of rounds) {
+        const observation = round?.observation || {};
+        if (!["write_file", "edit_file"].includes(String(observation.tool || ""))) continue;
+        const observed = observation.result || {};
+        if (keep(observed) && observed.changed !== false) {
+          paths.set(String(observed.path), observed.bytes ?? null);
+        }
+      }
+    }
+    artifacts = [...paths.entries()].map(([path, bytes]) => ({ path, bytes }));
+  }
+  const artifactsUnverified = artifacts.length > 0
+    && String(live.status || terminal.status || "").trim() !== "succeeded";
+  const recent = rounds.slice(-96).map(round => {
       const observation = round.observation;
       const tool = (observation || {}).tool
         || ((round.proposal || {}).steps || []).map(step => step.tool).join("+");
@@ -161,11 +256,18 @@ export function mirrorFrom(snapshot, live = {}, describeRow = null) {
           : verdictOf(observation),
         detail: !waiting && describeRow ? String(describeRow(observation) || "").slice(0, 90) : "",
       };
-    }),
+    });
+  return {
+    previousRows: recent.slice(0, -3),
+    rows: recent.slice(-3),
     rounds: rounds.length,
-    artifacts: results.map(item => ({ path: item.path, bytes: item.bytes })),
+    artifacts,
+    artifactsUnverified,
+    answer,
     status: String(live.status || terminal.status || "").trim(),
     verified: (terminal.result || {}).verified === true,
+    goal,
+    previewNotes: (trace.previewNotes && typeof trace.previewNotes === "object") ? trace.previewNotes : {},
     failure: terminal.failure || null,
     cost: live.cost || null,
     pending: live.pending || null,
@@ -222,20 +324,68 @@ export function runMirrorHtml(message, mirror = {}, anchors = {}) {
   // is only the model's first draft and may have been switched at the card.
   const runMode = run.mode || action.mode || "script";
   const state = mirror.status || (mirror.finished ? "succeeded" : "running");
-  const [tone, label] = STATUS_BADGE[state] || ["run", state];
-  const rows = mirror.rows && mirror.rows.length
-    ? `<div class="run-card-rows">${mirror.rows.map(row => `<div class="run-card-row">
+  const legacy = (mirror.goal?.required || []).filter(legacyVideo);
+  const [tone, label] = state === "succeeded" && legacy.length
+    ? ["", "历史运行 · 画面未验证"] : STATUS_BADGE[state] || ["run", state];
+  const renderRows = list => `<div class="run-card-rows">${list.map(row => `<div class="run-card-row">
         <span class="rno">#${esc(row.n)}</span>
         <span class="tool">${esc(row.tool)}</span>
         ${row.detail ? `<span class="detail">${esc(row.detail)}</span>` : ""}
         <span class="grow"></span>
         <span class="verdict">${esc(row.verdict)}</span>
-      </div>`).join("")}</div>`
+      </div>`).join("")}</div>`;
+  const previous = mirror.previousRows || [];
+  const earlier = previous.length ? `<details class="fc-previous" data-previous-rounds data-activity-key="previous:${id}"><summary>之前的 ${previous.length} 轮</summary>
+    ${mirror.rounds > 96 ? '<small>这里只显示最近 96 轮，完整记录可在 Work 中查看。</small>' : ""}
+    ${renderRows(previous)}</details>` : "";
+  const rows = mirror.rows?.length ? earlier + renderRows(mirror.rows)
     : `<div class="run-card-rows waiting"><span class="run-card-hint">${mirror.finished ? "这次运行没有留下可读的轮次" : "等待 Runtime 的第一个轮次…"}</span></div>`;
-  const artifacts = (mirror.artifacts || []).length
-    ? `<div class="run-card-artifacts">${mirror.artifacts.map(item =>
-        `<div class="run-card-artifact"><span class="path">${esc(item.path || "")}</span>
-          <span class="grow"></span><span class="bytes">${num(item.bytes || 0)} B</span></div>`).join("")}</div>`
+  const runId = String(run.id || "");
+  const verifiedPaths = verifiedGoalPaths(mirror.goal);
+  const mediaItems = [], otherItems = [];
+  for (const item of mirror.artifacts || []) {
+    const path = String(item.path || "");
+    const kind = inlineMediaKind(path);
+    if (kind && runId) mediaItems.push({ ...item, path, kind });
+    else otherItems.push(item);
+  }
+  const mediaUrl = path => `/api/runs/${encodeURIComponent(runId)}/workspace-media?path=${encodeURIComponent(path)}`;
+  const previewUrl = path => `/api/runs/${encodeURIComponent(runId)}/workspace-preview?path=${encodeURIComponent(path)}`;
+  const artifactState = path => {
+    if (mirror.previewNotes?.[path]?.repaired) return "修复预览 · 原片未验收";
+    if (legacy.some(item => item.evidence?.path === path)) return "画面未验证";
+    if (mirror.artifactsUnverified) return "未验收";
+    if (!verifiedPaths.has(path)) return "已有产物";
+    return inlineMediaKind(path) === "video" ? "抽帧通过" : "已验证";
+  };
+  const media = mediaItems.length
+    ? `<div class="run-card-media-grid" data-run-media-grid>${mediaItems.map(item => {
+        const url = mediaUrl(item.path);
+        const note = mirror.previewNotes?.[item.path]?.note || "";
+        const caption = `<figcaption><span>${esc(item.path)}</span><span class="run-card-media-meta">${item.kind === "video" ? `<a href="${esc(url)}" target="_blank" rel="noopener">原始文件</a>` : ""}<small>${esc(artifactState(item.path))}</small></span></figcaption>${note ? `<div class="run-card-media-note" data-media-note>${esc(note)}</div>` : ""}`;
+        if (item.kind === "video") {
+          const preview = previewUrl(item.path);
+          return `<figure class="run-card-media" data-run-media="video" data-media-path="${esc(item.path)}"><video class="run-card-media-el" controls preload="metadata" playsinline src="${esc(preview)}"></video><div class="run-card-media-fallback">浏览器无法内联播放此格式 · <a href="${esc(url)}" target="_blank" rel="noopener">打开原始文件</a></div>${caption}</figure>`;
+        }
+        if (item.kind === "audio") {
+          return `<figure class="run-card-media" data-run-media="audio" data-media-path="${esc(item.path)}"><audio class="run-card-media-el run-card-media-audio" controls preload="metadata" src="${esc(url)}"></audio>${caption}</figure>`;
+        }
+        return `<figure class="run-card-media" data-run-media="image" data-media-path="${esc(item.path)}"><a href="${esc(url)}" target="_blank" rel="noopener"><img class="run-card-media-el" src="${esc(url)}" alt="${esc(item.path)}" loading="lazy"></a>${caption}</figure>`;
+      }).join("")}</div>`
+    : "";
+  const artifacts = otherItems.length
+    ? `<div class="run-card-artifacts">${otherItems.map(item => {
+        const path = String(item.path || "");
+        const ext = extensionOf(path);
+        const textOpenable = /\.(md|markdown|txt|html|htm|svg|css|js|ts|py|json|csv|yaml|yml|rs|c|cpp|sh|sql|diff|patch)$/i.test(path);
+        const open = runId && textOpenable
+          ? `<button type="button" class="artifact-open-btn" data-artifact-path="${esc(path)}" data-artifact-run="${esc(runId)}">打开工作区</button>`
+          : (runId && OPENABLE_MEDIA_EXTS.has(ext)
+            ? `<a class="artifact-open-btn run-card-file-open" href="${esc(mediaUrl(path))}" target="_blank" rel="noopener">打开文件</a>`
+            : "");
+        return `<div class="run-card-artifact">${fileMark(path)}<span class="path">${esc(path)}</span>
+          <span class="grow"></span><span class="bytes">${item.bytes == null ? "大小未记录" : `${num(item.bytes || 0)} B`}</span><span class="run-card-hint">${esc(artifactState(path))}</span>${open || `<button type="button" class="chat-act" data-path-copy="${esc(path)}">复制路径</button>`}</div>`;
+      }).join("")}</div>`
     : "";
   const failure = mirror.failure
     ? `<div class="run-card-error">${esc(mirror.failure.code || "失败")} · ${esc(mirror.failure.message || "")}</div>`
@@ -245,21 +395,35 @@ export function runMirrorHtml(message, mirror = {}, anchors = {}) {
   if (mirror.cost && mirror.cost.microusd !== undefined) facts.push(`${num(mirror.cost.microusd)} µUSD`);
   if (mirror.verified) facts.push("链已校验");
   const actions = [];
+  if (mirror.finished && run.id) {
+    actions.push(`<button type="button" class="a-btn" data-case-open="${esc(run.id)}">交给治理复核</button>`);
+  }
   if (!mirror.finished && run.id) {
     actions.push(`<button type="button" class="a-btn ghost" data-run-stop="${esc(run.id)}">停止</button>`);
   }
   if (run.id) {
     actions.push(`<button type="button" class="a-btn" data-run-open="${esc(run.id)}">在 Work 中打开</button>`);
   }
+  const answerText = chatVisibleText(mirror.answer || "");
+  const answer = messageDisplayLimit({ text: answerText })
+    ? `<pre>${esc(displayText(answerText, 2400))}</pre>` : renderMarkdown(answerText);
+  const process = `<details class="run-card-process" data-run-process${mirror.finished ? "" : " open"}>
+    <summary><span>执行过程</span><span class="run-card-hint">${mirror.rounds ? `${num(mirror.rounds)} 轮` : "等待运行"}</span></summary>
+    ${goal ? `<div class="run-card-goal">${esc(goal)}</div>` : ""}
+    ${rows}
+  </details>`;
   return `<div class="run-card mirror" data-card="${id}" data-run-card="${id}" data-run="${esc(run.id || "")}">
     <div class="run-card-head">
       <span class="run-card-title">${esc(modeLabel(runMode))}运行</span>
       <span class="grow"></span>
       <span class="badge ${tone}"><span class="dot"></span>${esc(label)}</span>
     </div>
-    ${goal ? `<div class="run-card-goal">${esc(goal)}</div>` : ""}
-    ${rows}
+    ${process}
+    ${answerText ? `<div class="run-card-answer chat-md">${answer}</div>` : ""}
+    ${goalStatusHtml(mirror.goal, { compact: true })}
     ${pendingHtml(mirror.pending, mirror)}
+    ${media || artifacts ? `<div class="fc-files-head">${mirror.finished ? "产物" : "运行中生成的文件"} · ${mediaItems.length + otherItems.length} 个</div>` : ""}
+    ${media}
     ${artifacts}
     ${failure}
     ${facts.length ? `<div class="run-card-meta">${facts.map(fact => `<span>${esc(fact)}</span>`).join("")}</div>` : ""}

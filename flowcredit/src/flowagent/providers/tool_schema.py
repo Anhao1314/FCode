@@ -19,6 +19,7 @@ _KIND_MAP = {
     "number": "number",
     "boolean": "boolean",
     "array": "array",
+    "object": "object",
 }
 
 
@@ -36,6 +37,19 @@ def to_openai_tools(
         properties: dict[str, Any] = {}
         required: list[str] = []
         for param in spec.params:
+            if param.schema is not None:
+                # Structured argument: the provider's own schema goes to the
+                # model unchanged (nested objects, unions, and the nested
+                # ``required`` lists that are *inside* the schema — those are
+                # object fields, not this parameter's required flag). The gate
+                # validates against the same document.
+                schema = dict(param.schema)
+                if param.description and "description" not in schema:
+                    schema["description"] = param.description
+                properties[param.name] = schema
+                if param.required:
+                    required.append(param.name)
+                continue
             schema = param.to_schema()
             schema.pop("required", None)
             schema.pop("nullable", None)

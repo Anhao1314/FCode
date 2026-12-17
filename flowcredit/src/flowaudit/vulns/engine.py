@@ -135,6 +135,7 @@ def static_scan(root: Path, ruleset: dict,
                 truncated = len(files) > scanned
                 break
         record["files_scanned"] = scanned
+        record["read_errors"] = read_errors
         if not files:
             record["reason"] = f"no files matched {record['file_glob']!r}"
         elif scanned == 0:
@@ -142,11 +143,20 @@ def static_scan(root: Path, ruleset: dict,
                 status="error",
                 reason=f"all {read_errors} matched files were unreadable",
             )
+        elif read_errors or truncated:
+            # A partial read is not a complete execution: it can support
+            # neither a clean verdict nor a VERIFIED_FIXED conclusion.
+            record["status"] = "partial"
+            reasons = []
+            if read_errors:
+                reasons.append(f"{read_errors}/{len(files)} matched files were unreadable")
+            if truncated:
+                reasons.append("evidence cap reached; remaining files not scanned")
+            record["reason"] = "; ".join(reasons)
+            record["candidates"] = 1 if evidence else 0
         else:
             record["status"] = "executed"
             record["candidates"] = 1 if evidence else 0
-            if truncated:
-                record["reason"] = "evidence cap reached; remaining files not scanned"
         if coverage is not None:
             coverage.append(record)
         if evidence:

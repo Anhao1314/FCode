@@ -34,6 +34,8 @@ if (process.env.TEST_WORKER_INDEX === undefined) {
     "chat-memory.sqlite", "artifacts.sqlite", "governance.sqlite"]) {
     rmSync(join(stateRoot, db), { force: true });
   }
+  // Evolution Lab writes a ledger; isolate it from the developer's local lab.
+  rmSync(join(stateRoot, "evolution"), { recursive: true, force: true });
   // webServer 早于 globalSetup 启动；冷启动时隔离仓必须先存在，
   // 否则 Runtime 找不到 flowagent，整批运行类用例拿到 503。
   prepareE2ERepo();
@@ -70,6 +72,11 @@ export default defineConfig({
       ...process.env,
       FCODE_RUNS_DIR: runsDir,     // runs + chat.sqlite 全部落临时目录
       FCODE_CONFIG_DIR: join(stateRoot, "config"),  // 不读开发者本机 provider 配置
+      FCODE_EVOLUTION_DIR: join(stateRoot, "evolution"),
+      // Never let the developer's real provider keys migrate into the E2E
+      // config dir; a real default_model would replace the pinned mock and
+      // make offline cases bill a live provider.
+      FCODE_SKIP_LEGACY_CONFIG_MIGRATION: "1",
       FCODE_CHAT_MOCK_TOOLS: JSON.stringify([
         { name: "write_file", arguments: { path: "e2e-note.txt", content: "written by e2e" } },
       ]),

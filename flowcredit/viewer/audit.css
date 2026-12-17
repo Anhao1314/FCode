@@ -1,27 +1,27 @@
 /* 审计台最终表现层：概览 → 发现 → 按需展开证据。
    保留 at-* DOM 契约；视觉只在这里覆盖，不再向基础层追加补丁。 */
 
-#main[data-view="audit"] .main-inner {
+:is(#main[data-view="audit"], #gov-audit-pane) .main-inner {
   max-width: 960px;
   padding: 32px clamp(24px, 4vw, 48px) 64px;
 }
-#main[data-view="audit"] .at-wrap { display: block; }
-#main[data-view="audit"] .at-main { width: 100%; min-width: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-wrap { display: block; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-main { width: 100%; min-width: 0; }
 
 /* 审计概览 */
-#main[data-view="audit"] .at-bhead {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-bhead {
   margin: 0 0 26px;
   padding: 0;
   border: 0;
 }
-#main[data-view="audit"] .at-head-row {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-head-row {
   display: flex;
   align-items: baseline;
   gap: 12px;
   min-width: 0;
   margin: 0;
 }
-#main[data-view="audit"] .at-title {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-title {
   flex: none;
   margin: 0;
   color: var(--text-1);
@@ -30,7 +30,7 @@
   font-weight: 600;
   letter-spacing: -.025em;
 }
-#main[data-view="audit"] .at-audit-id {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-audit-id {
   min-width: 0;
   overflow: hidden;
   color: var(--text-3);
@@ -39,7 +39,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#main[data-view="audit"] .at-target {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-target {
   margin-top: 7px;
   overflow: hidden;
   color: var(--text-2);
@@ -50,7 +50,7 @@
   overflow-wrap: normal;
   word-break: normal;
 }
-#main[data-view="audit"] .at-overview {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-overview {
   display: flex;
   align-items: center;
   gap: 0;
@@ -59,47 +59,47 @@
   font-size: 12px;
   line-height: 1.5;
 }
-#main[data-view="audit"] .at-overview span {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-overview span {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
 }
-#main[data-view="audit"] .at-overview span + span::before {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-overview span + span::before {
   content: "·";
   margin: 0 10px;
   color: var(--text-4);
 }
-#main[data-view="audit"] .at-overview strong {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-overview strong {
   color: var(--text-1);
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
 
 /* 发现列表 */
-#main[data-view="audit"] .at-section-heading {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-section-heading {
   display: flex;
   align-items: baseline;
   gap: 10px;
   margin-bottom: 10px;
 }
-#main[data-view="audit"] .at-section-heading h2 {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-section-heading h2 {
   margin: 0;
   color: var(--text-1);
   font-size: 13px;
   line-height: 1.5;
   font-weight: 600;
 }
-#main[data-view="audit"] .at-section-heading > span {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-section-heading > span {
   color: var(--text-3);
   font-size: 11.5px;
 }
-#main[data-view="audit"] .at-ledger {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-ledger {
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
-#main[data-view="audit"] .at-finding {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-finding {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -112,11 +112,11 @@
   border-radius: 0;
   background: transparent;
 }
-#main[data-view="audit"] .at-finding:last-child { border-bottom: 0; }
-#main[data-view="audit"] .at-finding::before { display: none; }
-#main[data-view="audit"] .at-finding:hover { background: transparent; }
-#main[data-view="audit"] .at-fevidence { min-width: 0; }
-#main[data-view="audit"] .at-frow {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-finding:last-child { border-bottom: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-finding::before { display: none; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-finding:hover { background: transparent; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-fevidence { min-width: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-frow {
   display: grid;
   grid-template-columns: 7px minmax(140px, 1fr) auto auto auto 12px;
   align-items: center !important;
@@ -130,16 +130,16 @@
   list-style: none;
   transition: background-color .15s ease;
 }
-#main[data-view="audit"] .at-frow::-webkit-details-marker,
-#main[data-view="audit"] .at-secondary-summary::-webkit-details-marker { display: none; }
-#main[data-view="audit"] .at-frow:hover { background: var(--surface-hover); }
-#main[data-view="audit"] .at-frow:focus-visible,
-#main[data-view="audit"] .at-secondary-summary:focus-visible {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-frow::-webkit-details-marker,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary::-webkit-details-marker { display: none; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-frow:hover { background: var(--surface-hover); }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-frow:focus-visible,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-#main[data-view="audit"] .at-frow::after,
-#main[data-view="audit"] .at-secondary-summary::after {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-frow::after,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary::after {
   content: "";
   width: 6px;
   height: 6px;
@@ -149,16 +149,16 @@
   transform: rotate(45deg) translateY(-2px);
   transform-origin: center;
 }
-#main[data-view="audit"] .at-fevidence[open] > .at-frow::after,
-#main[data-view="audit"] .at-secondary[open] > .at-secondary-summary::after {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-fevidence[open] > .at-frow::after,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary[open] > .at-secondary-summary::after {
   transform: rotate(225deg) translate(-1px, -1px);
 }
-#main[data-view="audit"] .at-mark {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-mark {
   width: 6px;
   height: 6px;
   border-radius: 50%;
 }
-#main[data-view="audit"] .at-ftitle {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-ftitle {
   min-width: 0;
   overflow: hidden;
   color: var(--text-1);
@@ -169,7 +169,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#main[data-view="audit"] .at-cat {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-cat {
   padding: 2px 6px;
   border: 0;
   border-radius: 4px;
@@ -178,7 +178,7 @@
   font-size: 10px;
   line-height: 1.4;
 }
-#main[data-view="audit"] .at-sev {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-sev {
   min-width: 24px;
   padding: 2px 5px;
   border-radius: 4px;
@@ -186,7 +186,7 @@
   line-height: 1.4;
   text-align: center;
 }
-#main[data-view="audit"] .at-badge {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-badge {
   height: 22px;
   padding: 0 7px;
   border-color: transparent;
@@ -196,7 +196,7 @@
   font-weight: 500;
   white-space: nowrap;
 }
-#main[data-view="audit"] .at-fdetail {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-fdetail {
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -207,7 +207,7 @@
   border-radius: 7px;
   background: var(--panel);
 }
-#main[data-view="audit"] .at-kv {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
   gap: 12px;
@@ -215,14 +215,14 @@
   min-width: 0;
   font-size: 12px;
 }
-#main[data-view="audit"] .at-kv .k {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv .k {
   color: var(--text-3);
   font-family: var(--font-ui);
   font-size: 11px;
   letter-spacing: 0;
   text-transform: none;
 }
-#main[data-view="audit"] .at-kv .v {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv .v {
   min-width: 0;
   color: var(--text-2);
   font-family: var(--font-ui);
@@ -231,10 +231,10 @@
   overflow-wrap: anywhere;
   word-break: normal;
 }
-#main[data-view="audit"] .at-kv .v.at-mono,
-#main[data-view="audit"] .at-kv .v.mono { font-family: var(--font-mono); font-size: 11px; }
-#main[data-view="audit"] .at-caps:empty { display: none; }
-#main[data-view="audit"] .at-cand {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv .v.at-mono,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv .v.mono { font-family: var(--font-mono); font-size: 11px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-caps:empty { display: none; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-cand {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -244,10 +244,10 @@
   border-bottom: 1px solid var(--line-soft);
   background: transparent;
 }
-#main[data-view="audit"] .at-cand:hover { background: transparent; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-cand:hover { background: transparent; }
 
 /* 处置始终在发现行表层，不随证据折叠。 */
-#main[data-view="audit"] .at-disp {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-disp {
   position: relative;
   display: flex;
   align-items: center;
@@ -259,7 +259,7 @@
   margin: 0;
   padding: 12px 0 12px 12px;
 }
-#main[data-view="audit"] .at-disp-label {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-disp-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -269,7 +269,7 @@
   white-space: nowrap;
   border: 0;
 }
-#main[data-view="audit"] .at-disp-select {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-disp-select {
   width: 132px;
   max-width: 100%;
   height: 30px;
@@ -281,15 +281,15 @@
   font: 11.5px var(--font-ui);
   cursor: pointer;
 }
-#main[data-view="audit"] .at-disp-select:hover {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-disp-select:hover {
   border-color: var(--line-strong);
   background: var(--surface-hover);
 }
-#main[data-view="audit"] .at-disp-select:focus-visible {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-disp-select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-#main[data-view="audit"] .at-disp-status {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-disp-status {
   flex-basis: 100%;
   max-width: 132px;
   color: var(--text-3);
@@ -299,11 +299,11 @@
 }
 
 /* 次级证据：完整的审计事实仍在，但默认只占一行。 */
-#main[data-view="audit"] .at-secondary-stack {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-stack {
   margin-top: 28px;
   border-top: 1px solid var(--line);
 }
-#main[data-view="audit"] .at-secondary {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -313,7 +313,7 @@
   background: transparent;
   box-shadow: none;
 }
-#main[data-view="audit"] .at-secondary-summary {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -329,54 +329,54 @@
   list-style: none;
   transition: color .15s ease, background-color .15s ease;
 }
-#main[data-view="audit"] .at-secondary-summary:hover {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary:hover {
   background: var(--surface-hover);
   color: var(--text-1);
 }
-#main[data-view="audit"] .at-secondary-summary::after {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary::after {
   flex: none;
   margin-left: 8px;
 }
-#main[data-view="audit"] .at-secondary-hint {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-hint {
   margin-left: auto;
   color: var(--text-3);
   font-size: 11px;
   font-weight: 400;
   white-space: nowrap;
 }
-#main[data-view="audit"] .at-secondary-body {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-body {
   min-width: 0;
   padding: 4px 16px 18px;
   overflow-wrap: anywhere;
 }
-#main[data-view="audit"] .at-auth-target,
-#main[data-view="audit"] .at-auth-toolchain {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-auth-target,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-auth-toolchain {
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
-#main[data-view="audit"] .at-auth h3 {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-auth h3 {
   margin: 0 0 9px;
   color: var(--text-2);
   font: 500 11px var(--font-ui);
   letter-spacing: 0;
   text-transform: none;
 }
-#main[data-view="audit"] .at-kv-grid {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 28px;
 }
-#main[data-view="audit"] .at-kv-grid .at-kv { grid-template-columns: 96px minmax(0, 1fr); }
-#main[data-view="audit"] .at-chain-status {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-kv-grid .at-kv { grid-template-columns: 96px minmax(0, 1fr); }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-left: auto;
 }
-#main[data-view="audit"] .at-chain-status .at-secondary-hint { margin-left: 0; }
-#main[data-view="audit"] .at-chain-list { padding-left: 12px; }
-#main[data-view="audit"] .at-chain-ev {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-status .at-secondary-hint { margin-left: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-list { padding-left: 12px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-ev {
   display: grid;
   grid-template-columns: 24px minmax(120px, 170px) minmax(0, 1fr) auto;
   gap: 10px;
@@ -384,23 +384,23 @@
   padding: 7px 8px;
   font-size: 11.5px;
 }
-#main[data-view="audit"] .at-chain-ev::before { left: -11px; top: 12px; }
-#main[data-view="audit"] .at-chain-type { min-width: 0; overflow-wrap: anywhere; }
-#main[data-view="audit"] .at-chain-detail { min-width: 0; }
-#main[data-view="audit"] .at-chain-hash { font-size: 9.5px; }
-#main[data-view="audit"] .at-rea-op,
-#main[data-view="audit"] .at-sg-row,
-#main[data-view="audit"] .at-reg-row { min-width: 0; overflow-wrap: anywhere; }
-#main[data-view="audit"] .at-expand { max-width: 100%; overflow-x: auto; }
-#main[data-view="audit"] .at-table { min-width: 420px; }
-#main[data-view="audit"] .at-note {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-ev::before { left: -11px; top: 12px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-type { min-width: 0; overflow-wrap: anywhere; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-detail { min-width: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-chain-hash { font-size: 9.5px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-rea-op,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-sg-row,
+:is(#main[data-view="audit"], #gov-audit-pane) .at-reg-row { min-width: 0; overflow-wrap: anywhere; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-expand { max-width: 100%; overflow-x: auto; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-table { min-width: 420px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .at-note {
   margin-top: 18px;
   color: var(--text-3);
   font-family: var(--font-ui);
   font-size: 11px;
   line-height: 1.6;
 }
-#main[data-view="audit"] .at-none {
+:is(#main[data-view="audit"], #gov-audit-pane) .at-none {
   padding: 26px 12px;
   border: 0;
   background: transparent;
@@ -442,55 +442,100 @@
 }
 
 @media (max-width: 900px) {
-  #main[data-view="audit"] .main-inner { padding: 24px 22px 52px; }
-  #main[data-view="audit"] .at-kv-grid { grid-template-columns: minmax(0, 1fr); }
+  :is(#main[data-view="audit"], #gov-audit-pane) .main-inner { padding: 24px 22px 52px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-kv-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 700px) {
-  #main[data-view="audit"] .at-finding { grid-template-columns: minmax(0, 1fr); }
-  #main[data-view="audit"] .at-frow {
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-finding { grid-template-columns: minmax(0, 1fr); }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-frow {
     grid-template-columns: 7px minmax(0, 1fr) auto auto 12px;
     gap: 8px;
     padding-right: 4px;
   }
-  #main[data-view="audit"] .at-frow .at-cat { display: none; }
-  #main[data-view="audit"] .at-disp {
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-frow .at-cat { display: none; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-disp {
     justify-self: start;
     max-width: calc(100% - 20px);
     padding: 0 4px 12px 19px;
   }
-  #main[data-view="audit"] .at-fdetail { margin-right: 4px; }
-  #main[data-view="audit"] .at-chain-ev { grid-template-columns: 22px minmax(0, 1fr) auto; }
-  #main[data-view="audit"] .at-chain-detail { display: none; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-fdetail { margin-right: 4px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-chain-ev { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-chain-detail { display: none; }
 }
 @media (max-width: 620px) {
-  #main[data-view="audit"] .main-inner { padding: 20px 16px 44px; }
-  #main[data-view="audit"] .at-head-row { flex-direction: row !important; }
-  #main[data-view="audit"] .at-title { font-size: 22px; }
-  #main[data-view="audit"] .at-audit-id { font-size: 10px; }
-  #main[data-view="audit"] .at-bhead { margin-bottom: 22px; }
-  #main[data-view="audit"] .at-overview { margin-top: 13px; font-size: 11.5px; }
-  #main[data-view="audit"] .at-overview span + span::before { margin: 0 6px; }
-  #main[data-view="audit"] .at-section-heading > span { display: none; }
-  #main[data-view="audit"] .at-frow { min-height: 54px; }
-  #main[data-view="audit"] .at-ftitle { font-size: 12.5px; }
-  #main[data-view="audit"] .at-badge { padding: 0 5px; font-size: 10px; }
-  #main[data-view="audit"] .at-fdetail { margin-left: 14px; padding: 12px; }
-  #main[data-view="audit"] .at-kv,
-  #main[data-view="audit"] .at-kv-grid .at-kv { grid-template-columns: 78px minmax(0, 1fr); gap: 8px; }
-  #main[data-view="audit"] .at-secondary-body { padding-inline: 8px; }
-  #main[data-view="audit"] .at-secondary-summary { gap: 7px; }
-  #main[data-view="audit"] .at-chain-status { gap: 5px; }
-  #main[data-view="audit"] .at-chain-status .at-secondary-hint { display: none; }
-  #main[data-view="audit"] .at-secondary-hint { font-size: 10px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .main-inner { padding: 20px 16px 44px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-head-row { flex-direction: row !important; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-title { font-size: 22px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-audit-id { font-size: 10px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-bhead { margin-bottom: 22px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-overview { margin-top: 13px; font-size: 11.5px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-overview span + span::before { margin: 0 6px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-section-heading > span { display: none; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-frow { min-height: 54px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-ftitle { font-size: 12.5px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-badge { padding: 0 5px; font-size: 10px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-fdetail { margin-left: 14px; padding: 12px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-kv,
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-kv-grid .at-kv { grid-template-columns: 78px minmax(0, 1fr); gap: 8px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-body { padding-inline: 8px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary { gap: 7px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-chain-status { gap: 5px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-chain-status .at-secondary-hint { display: none; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-hint { font-size: 10px; }
 }
 @media (max-width: 390px) {
-  #main[data-view="audit"] .main-inner { padding-inline: 14px; }
-  #main[data-view="audit"] .at-frow { grid-template-columns: 6px minmax(0, 1fr) auto 10px; }
-  #main[data-view="audit"] .at-frow .at-sev { display: none; }
-  #main[data-view="audit"] .at-overview { font-size: 11px; }
-  #main[data-view="audit"] .at-overview span + span::before { margin-inline: 4px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .main-inner { padding-inline: 14px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-frow { grid-template-columns: 6px minmax(0, 1fr) auto 10px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-frow .at-sev { display: none; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-overview { font-size: 11px; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-overview span + span::before { margin-inline: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #main[data-view="audit"] .at-frow,
-  #main[data-view="audit"] .at-secondary-summary { transition: none; }
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-frow,
+  :is(#main[data-view="audit"], #gov-audit-pane) .at-secondary-summary { transition: none; }
+}
+
+/* UI-05: audit decisions and evidence stay distinct. */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit { min-width: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-layout{ min-width: 0; gap: var(--sp-4); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-head { flex-wrap: wrap; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-actions { max-width: 100%; justify-content: flex-start; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item.active { box-shadow: inset 2px 0 0 var(--accent); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-summary-line { min-width: 0; overflow-wrap: anywhere; background: transparent; border: 0; padding: var(--sp-2) 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-summary-session { min-width: 0; flex-wrap: wrap; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-findings-toolbar { gap: var(--sp-2); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-filters { flex-wrap: wrap; max-width: 100%; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-search { min-width: 0; flex: 1 1 120px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row { min-width: 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-row-root { white-space: normal; overflow-wrap: anywhere; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-sev.sev-unknown { color: var(--text-2); border: 1px solid var(--line); background: var(--panel); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-card { min-width: 0; border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: var(--sp-3); background: var(--raised); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-refs, :is(#main[data-view="audit"], #gov-audit-pane) .gov-detail-note { overflow-wrap: anywhere; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-disposition-note { font-size: var(--fs-1); color: var(--text-3); line-height: 1.5; margin: var(--sp-1) 0; }
+:is(#main[data-view="audit"], #gov-audit-pane) :is(.gov-fix-verification,.gov-fix-regression,.gov-fix-negative,.gov-fix-signal,.gov-fix-patch,.gov-disp) { max-width: 100%; min-width: 0; }
+@media(max-width: 560px) {
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row { grid-template-columns: 42px minmax(0,1fr) 14px; grid-template-areas: "sev id chev" "root root root" "disp disp disp"; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-row-id { white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* Size decisions follow the audit workspace, not the window plus sidebar. */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit { container-type: inline-size; container-name: audit-workspace; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-title { flex: 1 1 100%; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-actions { flex: 1 1 100%; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-path { word-break: normal; overflow-wrap: anywhere; }
+@container audit-workspace (max-width: 1100px) {
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-targets { position: static; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-list { flex-direction: row; overflow-x: auto; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item { flex: 0 0 min(220px, 90%); min-width: 0; }
+}
+@container audit-workspace (max-width: 700px) {
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-detail { position: static; }
+}
+@container audit-workspace (min-width: 701px) {
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row { grid-template-columns: 42px minmax(0,1fr) auto 14px; grid-template-areas: "sev id disp chev" "root root root chev"; row-gap: 5px; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row .gov-sev { grid-area: sev; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row .gov-row-id { grid-area: id; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row .gov-row-root { grid-area: root; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row .gov-disp-pill { grid-area: disp; }
+ :is(#main[data-view="audit"], #gov-audit-pane) .gov-finding-row .gov-row-chev { grid-area: chev; }
 }

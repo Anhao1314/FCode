@@ -73,6 +73,20 @@ export function approvalCommandHtml(preview) {
   </div>`;
 }
 
+/* spawn_subagents 审批：把派生出去的权限写在卡上。子代理免逐条审批运行，
+   写子代理还带 shell——操作员批准的必须是这个事实本身，而不只是 N 个目标。 */
+export function approvalSpawnHtml(preview) {
+  const shell = Array.isArray(preview.child_shell) ? preview.child_shell : [];
+  return `<div class="apv-impact">
+    <div class="apv-impact-head">派出子代理 · ${esc(String(preview.children ?? "?"))} 个 · ${preview.write_access ? "可写（各自的工作区副本）" : "只读"}</div>
+    <div class="kv">
+      <span class="k">审批</span><span class="v">${preview.child_approval === "off" ? "子代理内免逐条审批：你批准的是这次派生本身" : "子代理内按运行档位审批"}</span>
+      <span class="k">命令</span><span class="v">${shell.length ? esc(shell.join("、")) : "无（不启动进程）"}</span>
+      <span class="k">范围</span><span class="v">各自的隔离副本；改动须由父运行显式应用</span>
+    </div>
+  </div>`;
+}
+
 /* write_file / edit_file 审批：主机在执行前算好的真实 git diff，默认展开 */
 export function approvalDiffHtml(preview) {
   if (preview.error) {

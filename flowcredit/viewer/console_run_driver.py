@@ -18,12 +18,14 @@ from console_common import (
     merged_provider_env, settings_provider_env,
 )
 from flowagent.runtime.budget import find_budget_request, plan_adjustment, replay_limits
+from flowagent.core.contracts import AgentError
 from console_budget_extension import BudgetChannel
-from console_subagents import SubagentChannel
+from console_subagents import SubagentChannel, spawn_approval_preview
 from console_run_budget import budget_summary
 from console_runtime import LiveObserver, RunControl, ScopedPlanner, StopRequested, _run_crash, _watch
 from flowagent.capabilities.motion import build_motion_capability
 from flowagent.providers.prompt import GENERAL_FAST_INSTRUCTION, PROMPT_PROFILES
+from flowagent.task_contract import MOTION_PROFILES
 from flowagent.runtime.capability import HarnessCapabilityBridge
 from flowagent.tools.general.motion_quality import analyze_motion, merge_quality
 from motion_frames import HOST_VERIFY_TIMES_MS, MotionProbe
@@ -34,21 +36,49 @@ from project_instructions import (
 )
 
 
+def budget_channel_enabled(general: bool, spec: dict | None) -> bool:
+    """Only a top-level run may widen its own envelope.
+
+    A subagent's ceiling is the grant its parent already paid for; letting it
+    request an extension would create resources with no source.
+    """
+    return bool(general) and not bool((spec or {}).get("parent_run_id"))
+
+
+def budget_price_scaling_applies(model: str, fast: bool, spec: dict | None) -> bool:
+    """A child's approved grant is used verbatim; only top-level runs scale.
+
+    Price scaling may tighten a scenario envelope, but a family grant was
+    already sized and charged by the parent. Shrinking it silently would make
+    the effective ceiling differ from the authorized one.
+    """
+    return model != "mock" and not fast and not bool(
+        (spec or {}).get("family_grant"))
+
+
+def family_scope_for(run_id: str, spec: dict | None) -> str:
+    """Only a top-level run owns a task-family envelope.
+
+    A child's ceiling is its grant; giving it a family guard would count its
+    own grant as foreign commitment and block its first legitimate charge.
+    """
+    return "" if (spec or {}).get("parent_run_id") else f"family:{run_id}"
+
+
 def filter_toolset(spec: dict | None, allowed_tools: list[str]) -> tuple[list[str], list[str]]:
     """Narrow a run's tools to the task's requested toolset.
 
     A narrower schema is both a permission boundary and a token saving: every
-    tool schema is sent on every model call. An empty/absent request keeps the
-    full scenario set, so existing runs are unchanged. A requested name the
-    scenario does not grant is an error, never silently dropped.
+    tool schema is sent on every model call. Only an absent request keeps
+    the full scenario set. Explicit empty scopes cannot silently grant it.
     """
-    requested = [
-        str(name).strip()
-        for name in ((spec or {}).get("toolset") or [])
-        if str(name).strip()
-    ]
-    if not requested:
+    if "toolset" not in (spec or {}):
         return list(allowed_tools), []
+    requested = spec["toolset"]
+    if not isinstance(requested, list) or not requested or not all(
+        isinstance(name, str) and name.strip() for name in requested
+    ):
+        raise ValueError("toolset must be a non-empty list of tool names")
     missing = [name for name in requested if name not in allowed_tools]
     if missing:
         raise ValueError(f"toolset contains tools this run cannot use: {missing}")
@@ -171,8 +201,141 @@ class RunDriver:
 
     # --------------------------------------------------------------- assembly
 
+    def _verify_family_grant(self) -> None:
+        """A child may not spend before its parent's authorization is provable.
+
+        The grant is a committed ``family_grant`` row in the parent's ledger.
+        This check re-walks that ledger, matches the grant to *this* child and
+        requires the running budget to equal the authorized amounts. A missing,
+        foreign or mismatched grant is a refusal, not a default allowance.
+        """
+        spec = self.run.spec or {}
+        grant = spec.get("family_grant")
+        if not isinstance(grant, dict):
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_MISSING",
+                "child run has no family grant; refusing to consume resources",
+            )
+        parent_id = str(grant.get("parent_run_id") or "")
+        parent_task_id = str(grant.get("parent_task_id") or "")
+        grant_id = str(grant.get("grant_id") or "")
+        raw_limits = grant.get("limits")
+        if (
+            not parent_id or not parent_task_id or not grant_id
+            or not isinstance(raw_limits, dict)
+        ):
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_MISSING",
+                "family grant is incomplete; refusing to consume resources",
+            )
+        if parent_id != str(spec.get("parent_run_id") or ""):
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_INVALID",
+                "family grant names another parent",
+            )
+        values: dict[str, int] = {}
+        for field in ("max_calls", "max_reads", "max_cost_microusd", "max_tokens"):
+            value = raw_limits.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise AgentError(
+                    "SUBAGENT_AUTHORIZATION_INVALID",
+                    f"family grant {field} must be a non-negative integer",
+                )
+            values[field] = value
+        wanted = {
+            "maxCalls": values["max_calls"], "maxReads": values["max_reads"],
+            "maxCostMicrousd": values["max_cost_microusd"],
+            "maxTokens": values["max_tokens"],
+        }
+        budget = spec.get("budget")
+        if not isinstance(budget, dict) or any(
+            budget.get(key) != value for key, value in wanted.items()
+        ):
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_INVALID",
+                "child budget does not match its family grant",
+            )
+        family_scope = str(grant.get("family_scope") or "")
+        if family_scope != f"family:{parent_id}":
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_INVALID",
+                "family grant names another family scope",
+            )
+        db = self.manager.runs_dir / parent_id / "task.sqlite"
+        if not db.is_file():
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_MISSING",
+                f"parent ledger {db} is missing; refusing to consume resources",
+            )
+        store = self.rt.TaskStore(db)
+        try:
+            store.verify_budget_ledger(family_scope)
+            event = store.budget_event_get(
+                family_scope, f"familygrant-{grant_id}")
+        finally:
+            store.close()
+        if event is None:
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_MISSING",
+                f"family grant {grant_id!r} is not in the parent ledger",
+            )
+        meta = event.get("meta") or {}
+        expected_deltas = {
+            "calls": values["max_calls"], "reads": values["max_reads"],
+            "cost": values["max_cost_microusd"], "tokens": values["max_tokens"],
+        }
+        meta_limits = meta.get("limits") or {}
+        if (
+            str(meta.get("child_run_id") or "") != str(self.run.id)
+            or dict(event.get("deltas") or {}) != expected_deltas
+            or any(int(meta_limits.get(field) or 0) != values[field]
+                   for field in values)
+        ):
+            raise AgentError(
+                "SUBAGENT_AUTHORIZATION_INVALID",
+                "family grant does not match this child or these amounts",
+            )
+
+    def _make_provider_sink(self, provider):
+        """The transport-attempt sink for one run.
+
+        It lives on the driver (not inside ``_assemble``) so the exact object
+        the driver installs can be exercised against a real ``CompatClient``
+        and a loopback endpoint. ``attempt`` belongs to one transport request:
+        every logical model call starts again at 1 and is covered by its own
+        ``charge_call``; only attempts 2..N reserve extra headroom.
+        """
+        from flowagent.runtime.budget import Budget as _Budget
+
+        def sink(event: dict, _provider=provider) -> None:
+            # Resolve the live limits per event: an operator extension must
+            # apply to the next retry, and the family guard must use the same
+            # envelope as the harness.
+            budget = _Budget(
+                self.store, f"task:task-{self.run.id}", self.limits,
+                family_scope=self.family_scope,
+            )
+            if event.get("phase") == "started" and int(
+                event.get("attempt") or 1
+            ) > 1:
+                budget.reserve_provider_request(
+                    request_id=event["request_id"],
+                    model_call_id=getattr(_provider, "model_call_id", ""),
+                    tokens=int(getattr(_provider, "reserve_tokens", 0) or 0),
+                    cost_microusd=int(
+                        getattr(_provider, "reserve_cost_microusd", 0) or 0),
+                    source="work-retry",
+                )
+            budget.record_provider_request(
+                model_call_id=getattr(_provider, "model_call_id", ""), **event,
+            )
+
+        return sink
+
     def _assemble(self) -> None:
         rt = self.rt
+        if (self.run.spec or {}).get("parent_run_id"):
+            self._verify_family_grant()
         self.scenario = rt.get_scenario(self.run.template)
         self.run_dir = self.manager.runs_dir / self.run.id
         self.db = self.run_dir / "task.sqlite"
@@ -184,7 +347,11 @@ class RunDriver:
         self.subagent_channel = SubagentChannel(self.manager, self.run) if self.general else None
         # 预算延展通道(S2a):必须在 _build_world 之前存在(工具集在 limits
         # 定稿前构建);原始上限由下面的 base_limits 提供。
-        self.budget_channel = BudgetChannel(self) if self.general else None
+        # A subagent's envelope is the grant its parent already paid for. It
+        # must not be able to widen that envelope on its own; an operator
+        # request against a child is refused by the run routes instead.
+        self.budget_channel = BudgetChannel(self) if budget_channel_enabled(
+            self.general, self.run.spec) else None
         self.world = self._build_world()
         self.scope = list(((self.run.spec or {}).get("scope") or []))
         if self.scope and hasattr(self.world, "documents"):
@@ -207,7 +374,7 @@ class RunDriver:
         provider = self.manager._build_provider(
             rt, self.run, self.scenario, self.receipts, self._issue,
         )
-        if self.run.model != "mock" and not self.fast:
+        if budget_price_scaling_applies(self.run.model, self.fast, self.run.spec):
             price = getattr(provider, "price", None)
             max_completion = int(getattr(provider, "max_completion_tokens", 512) or 512)
             if price is not None:
@@ -215,6 +382,26 @@ class RunDriver:
         #: 延展封底参照的原始上限：Run 创建时价格缩放后的不可变值。
         self.base_limits = limits
         self.limits = limits
+        # Transport-attempt evidence: the provider reports each HTTP attempt to
+        # this run's resource ledger. The model_call_id is filled in by the
+        # harness when a logical call starts.
+        # A top-level run's own charges share the envelope with child grants.
+        # A child's envelope is the grant itself, so it has no family guard.
+        self.family_scope = family_scope_for(self.run.id, self.run.spec)
+
+        #: Retries beyond the first attempt get their own reservation, priced at
+        #: the same per-call estimate the first attempt used. The preflight runs
+        #: on ``started`` — before the request is written to the socket — so a
+        #: refusal means no dispatch happens at all.
+        _provider_sink = self._make_provider_sink(provider)
+
+        _client = getattr(provider, "client", None)
+        if _client is not None and hasattr(_client, "request_sink"):
+            _client.request_sink = _provider_sink
+        elif hasattr(provider, "request_sink"):
+            # Single-attempt providers (the local endpoint) expose the sink on
+            # themselves rather than on a CompatClient.
+            provider.request_sink = _provider_sink
         self._budget_diagnostics: list[dict[str, Any]] = []
         self._rounds_base = self._initial_rounds()
         self._resume_adjustment = None
@@ -228,9 +415,15 @@ class RunDriver:
         fast_profile = str((self.run.spec or {}).get("fastProfile") or "").strip()
         if fast_profile and fast_profile not in PROMPT_PROFILES:
             raise ValueError(f"unknown fastProfile {fast_profile!r}")
-        prompt_profile = (
-            fast_profile or "general-fast-native"
-        ) if (self.fast and self.general) else self.module.prompt_profile
+        if self.general and fast_profile in PROMPT_PROFILES:
+            # A named execution profile is part of the task contract, not of
+            # the operator's fast toggle: the same motion goal gets the same
+            # model contract whether it came from Work, Chat or a schedule.
+            prompt_profile = fast_profile
+        elif self.fast and self.general:
+            prompt_profile = "general-fast-native"
+        else:
+            prompt_profile = self.module.prompt_profile
         self.harness = rt.Harness(
             store=self.store,
             registry=registry,
@@ -238,6 +431,7 @@ class RunDriver:
             world=self.world,
             limits=self.limits,
             receipts=self.receipts,
+            family_scope=self.family_scope,
             verifier=lambda observation: self.module.verify(self.world, observation),
             state_fn=self.module.summarize_state,
             instruction=self._build_instruction(),
@@ -271,16 +465,23 @@ class RunDriver:
             classify_consequential=self._classify_consequential,
             persist=self.manager._write_meta,
             base_limits=self.base_limits,
+            workspace=str(self.sandbox.root) if self.sandbox is not None else "",
         )
         self.run.controller = self.control
         if self.general:
             self.ask_holder["control"] = self.control
 
     def _seed_workspace_copy(self) -> None:
-        """写子代理的隔离拷贝:从父工作区拷入自己的沙箱并写基线哈希。
+        """子代理的隔离拷贝:从父工作区拷入自己的沙箱并写基线哈希。
 
         源路径必须在 runs 目录之下（父运行工作区），否则拒绝——spec 来自
         API，不能让任意路径被拷进运行沙箱。
+
+        父工作区是惰性创建的：一个只做过规划、还没读写过任何文件的父运行
+        还没有 ``workspace/``。这不是错误——它的工作区此刻就是空的。拷贝
+        一个不存在的目录会让子运行在装配阶段崩掉，所以这里按空工作区播种。
+        基线文件保持"路径 → 哈希"的扁平形状（apply_child_changes 依赖它）；
+        "源目录不存在"这个事实由 spec 的 ``workspace_copy_absent`` 记录。
         """
         spec = self.run.spec or {}
         source = spec.get("workspace_copy_from")
@@ -289,6 +490,7 @@ class RunDriver:
         import shutil
 
         from console_subagents import snapshot_hashes
+        from flowagent.tools.general.project import DEPENDENCY_DIRS
 
         src = Path(str(source)).resolve()
         runs_root = Path(self.manager.runs_dir).resolve()
@@ -298,7 +500,18 @@ class RunDriver:
         if dest.exists() and any(dest.iterdir()):
             return
         dest.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src, dest, dirs_exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(
+                src, dest, dirs_exist_ok=True, symlinks=True,
+                ignore=shutil.ignore_patterns(*DEPENDENCY_DIRS),
+            )
+            # The parent's dependency links point at the operator's own installed
+            # packages; the copy gets its own links to the same targets rather
+            # than copies of a 500 MB tree.
+            for name in DEPENDENCY_DIRS:
+                link = src / name
+                if link.is_symlink() and link.exists() and not (dest / name).exists():
+                    (dest / name).symlink_to(os.readlink(link), target_is_directory=True)
         baseline = snapshot_hashes(dest)
         (self.run_dir / "workspace_baseline.json").write_text(
             json.dumps(baseline, ensure_ascii=False), encoding="utf-8",
@@ -343,6 +556,9 @@ class RunDriver:
                     )
                 else:
                     self.project = self.rt.import_project(project_spec["path"], self.sandbox)
+                    self.project["dependencyLinks"] = self.rt.link_dependency_dirs(
+                        project_spec["path"], self.sandbox,
+                    )
                     project_path.write_text(
                         json.dumps(self.project, ensure_ascii=False, indent=2), encoding="utf-8",
                     )
@@ -357,8 +573,8 @@ class RunDriver:
                 # 预算延展通道(S2a):长任务在批前申请加预算,审批门后生效
                 "budget_channel": self.budget_channel,
             }
-            if (self.run.spec or {}).get("fastProfile") == "motion-render":
-                # Model-in-the-loop geometry check plus a host-side final
+            if (self.run.spec or {}).get("fastProfile") in MOTION_PROFILES:
+                # Model-in-the-loop geometry/frame check plus a host-side final
                 # verdict. Frames live beside the run, never in the deliverable
                 # workspace; only their names/hashes enter project.json.
                 self.motion_probe = MotionProbe(
@@ -590,6 +806,10 @@ class RunDriver:
         spec = self.run.spec or {}
         if spec.get("project"):
             return max(60 if self.fast else 24, self.scenario.max_rounds)
+        if spec.get("fastProfile") in MOTION_PROFILES:
+            # Motion profiles can legitimately need more than the generic 12
+            # rounds; stage/tool budgets and max_tokens still bound them.
+            return max(20, self.scenario.max_rounds)
         return self.scenario.max_rounds
 
     def _replay_existing_budget(self) -> None:
@@ -720,16 +940,45 @@ class RunDriver:
                     max_tokens=max(300_000, scenario.limits.max_tokens),
                 )
         override = spec.get("budget")
-        if override:
+        if not override and spec.get("fastProfile") in MOTION_PROFILES and not spec.get("project"):
+            # A motion render is a multi-stage artifact build: scene, hooks,
+            # static animation, browser probe, delivery. Six calls already
+            # consumed 88k tokens in an observed run, so the generic 120k
+            # envelope stopped a still-improving artifact before delivery.
+            # Keep the operator's hard cost ceiling; this only removes the
+            # accidental token/round ceiling from the non-project fast path.
             limits = self.rt.BudgetLimits(
-                max_calls=int(override["maxCalls"]),
-                max_reads=int(override["maxReads"]),
-                max_cost_microusd=int(override["maxCostMicrousd"]),
-                max_tokens=limits.max_tokens,
+                max_calls=max(24, scenario.limits.max_calls),
+                max_reads=max(60, scenario.limits.max_reads),
+                max_cost_microusd=max(800_000, scenario.limits.max_cost_microusd),
+                max_tokens=max(300_000, scenario.limits.max_tokens),
+            )
+        if override:
+            # Every approved dimension is honoured, including tokens. A missing
+            # dimension keeps the scenario default (a partial override must not
+            # crash with KeyError and must not silently widen anything).
+            limits = self.rt.BudgetLimits(
+                max_calls=int(override.get("maxCalls", limits.max_calls)),
+                max_reads=int(override.get("maxReads", limits.max_reads)),
+                max_cost_microusd=int(
+                    override.get("maxCostMicrousd", limits.max_cost_microusd)),
+                max_tokens=int(override.get("maxTokens", limits.max_tokens)),
             )
         return limits
 
     def _approval_preview(self, tool: str, arguments: dict) -> dict | None:
+        if tool == "spawn_subagents":
+            # 派生出去的权限必须写在卡上：子代理免逐条审批运行，还会带 shell。
+            preview = spawn_approval_preview(
+                arguments, getattr(self.rt, "SCENARIOS", {}) or {},
+            )
+            if getattr(self, "subagent_channel", None) is not None:
+                try:
+                    preview["allocation"] = self.subagent_channel.preview_allocation(
+                        arguments)
+                except Exception as error:  # noqa: BLE001 — the card shows the refusal
+                    preview["allocation_error"] = str(error)[:300]
+            return preview
         if self.sandbox is None:
             return None
         if tool == "write_file":
@@ -988,7 +1237,9 @@ class RunDriver:
             )
             if self.manager.case_index is not None:
                 try:
-                    hits = self.manager.case_index.search(self.run.objective, limit=3)
+                    hits = self.manager.case_index.search(
+                        self.run.objective, limit=3, relevant_only=self.general,
+                    )
                     task = self.harness.record_recall(task, hits)
                 except Exception:  # noqa: BLE001 — memory must never kill a run
                     traceback.print_exc()
@@ -1119,6 +1370,78 @@ class RunDriver:
             "artifact_policy": "index.html is the primary artifact; FCODE_RESULT.md is only a delivery receipt",
         }
 
+    def _capability_payload(self, result):
+        """Terminal payload the chat thread can render as an answer.
+
+        The capability result is a control-plane object (stage, artifact,
+        quality, budget). It has no user-facing answer and no ``results``
+        list, so a successful run would otherwise end with a generic
+        ``任务已完成`` line and no artifact card. Bind the real artifact and
+        the model-written delivery report to the same durable terminal
+        payload the task records.
+        """
+        payload = result.to_dict()
+        quality = dict(self.capability_quality or payload.get("quality") or {})
+        # Frame metadata and per-foot geometry are evidence, not chat copy;
+        # dropping them keeps the terminal payload chain-sized. The contact
+        # sheet name stays so the answer can show the sampled frames.
+        quality.pop("frames", None)
+        quality.pop("foot_pedal_details", None)
+        payload["quality"] = quality
+
+        artifact = dict(payload.get("artifact") or {})
+        artifacts = []
+        if artifact.get("path"):
+            artifacts.append({
+                "path": str(artifact.get("path")),
+                "bytes": int(artifact.get("bytes") or 0),
+                "sha256": str(artifact.get("sha256") or ""),
+                "status": "已交付",
+            })
+        try:
+            report = self.sandbox.read("FCODE_RESULT.md")
+            artifacts.append({
+                "path": str(report.get("path") or "FCODE_RESULT.md"),
+                "bytes": int(report.get("bytes") or 0),
+                "sha256": str(report.get("sha256") or ""),
+                "status": "交付说明",
+            })
+            payload["report_path"] = "FCODE_RESULT.md"
+        except Exception:  # noqa: BLE001 — a missing report is optional, not a crash
+            pass
+        payload["results"] = artifacts
+        if result.succeeded:
+            payload["answer"] = self._capability_answer(artifact, quality, artifacts)
+        return payload
+
+    @staticmethod
+    def _capability_answer(artifact, quality, artifacts):
+        path = str(artifact.get("path") or "交付文件")
+        size = int(artifact.get("bytes") or 0)
+        score = int(quality.get("score") or 0)
+        coverage = quality.get("coverage") or {}
+        covered = len(coverage.get("covered") or [])
+        required = len(coverage.get("required") or [])
+        status = str(quality.get("status") or "unverified")
+        if status == "pass":
+            verdict = f"质量检查通过：{score}/100，覆盖 {covered}/{required}。"
+        elif status == "unverified":
+            verdict = f"质量未完全验证：覆盖 {covered}/{required}。"
+        else:
+            verdict = f"质量检查未通过：{score}/100。"
+        facts = []
+        if quality.get("max_foot_pedal_px") is not None:
+            facts.append(f"脚-踏板 {int(quality.get('max_foot_pedal_px') or 0)}px")
+        if quality.get("min_leg_length_px"):
+            facts.append(f"腿长 {int(quality.get('min_leg_length_px') or 0)}px")
+        if quality.get("frame_count"):
+            facts.append(f"{int(quality.get('frame_count') or 0)} 帧采样")
+        tail = f" {'，'.join(facts)}。" if facts else ""
+        report = " 完整交付说明见 `FCODE_RESULT.md`。" if any(
+            item.get("path") == "FCODE_RESULT.md" for item in artifacts
+        ) else ""
+        return f"已生成 `{path}`（{size:,} B）。{verdict}{tail}{report}"
+
     def _execute_capability(self, task):
         """Run motion.render as staged Work, with Harness-owned side effects."""
         if self.general and self.motion_probe is None:
@@ -1163,8 +1486,8 @@ class RunDriver:
         task = bridge.finish()
         self.capability_result = result
         self.capability_quality = dict(bridge.final_quality or result.quality or {})
+        payload = self._capability_payload(result)
         if task.status not in TERMINAL_STATUS:
-            payload = result.to_dict()
             task = self.harness.record(
                 task,
                 "capability_succeeded" if result.succeeded else "capability_failed",
@@ -1174,6 +1497,7 @@ class RunDriver:
             task = self.harness.finalize(
                 task,
                 target,
+                result=payload if result.succeeded else None,
                 failure=(
                     None if result.succeeded else {
                         "code": result.reason or "CAPABILITY_FAILED",
@@ -1185,7 +1509,7 @@ class RunDriver:
                 detail={"code": "CAPABILITY_PASSED" if result.succeeded else result.reason,
                         "stage": result.stage, "child_run_id": result.child_run_id},
             )
-        self.observer.terminal(task, result.to_dict())
+        self.observer.terminal(task, payload)
         return task
 
     def _execute_task(self, task) -> str:
@@ -1251,18 +1575,93 @@ class RunDriver:
                 delivery["capability"] = self.capability_result.to_dict()
                 if self.capability_quality:
                     delivery["quality"] = self.capability_quality
-            elif (self.run.spec or {}).get("fastProfile") == "motion-render" and self.sandbox is not None:
-                # Legacy rollback path: quality remains a best-effort publication
-                # observation and cannot repair the already settled task.
+            elif (self.run.spec or {}).get("fastProfile") in MOTION_PROFILES and self.sandbox is not None:
+                # Legacy rollback path: derive the artifact from the settled
+                # terminal verdict; never re-sample an arbitrary index.html.
                 try:
-                    record = self.sandbox.read("index.html")
-                    motion = analyze_motion(str(record.get("content") or ""))
-                    probe = getattr(self, "motion_probe", None)
-                    delivery["quality"] = merge_quality(
-                        motion,
-                        probe.probe("index.html", times=HOST_VERIFY_TIMES_MS)
-                        if probe is not None else None,
+                    terminal = final.get("terminal") if isinstance(final, dict) else {}
+                    result = (terminal or {}).get("result") if isinstance(terminal, dict) else {}
+                    result = result if isinstance(result, dict) else {}
+                    identity = None
+                    motion_result = result.get("motion_verification")
+                    artifacts = (
+                        motion_result.get("artifacts")
+                        if isinstance(motion_result, dict) else None
                     )
+                    if isinstance(artifacts, list):
+                        for item in artifacts:
+                            if isinstance(item, dict) and item.get("path") and item.get("sha256"):
+                                identity = {
+                                    "path": str(item["path"]),
+                                    "sha256": str(item["sha256"]),
+                                    "bytes": int(item.get("bytes") or 0),
+                                }
+                                break
+                    if identity is None:
+                        candidates: list[Any] = []
+                        if isinstance(result.get("results"), list):
+                            candidates.extend(result["results"])
+                        if isinstance(result.get("artifact"), dict):
+                            candidates.append(result["artifact"])
+                        for item in candidates:
+                            if not isinstance(item, dict):
+                                continue
+                            path = str(item.get("path") or "")
+                            if path.lower().endswith((".html", ".htm")):
+                                identity = {
+                                    "path": path,
+                                    "sha256": str(item.get("sha256") or ""),
+                                    "bytes": int(item.get("bytes") or 0),
+                                }
+                                break
+                    if identity is None:
+                        delivery["quality"] = {
+                            "status": "unverified",
+                            "score": 0,
+                            "issues": ["no bound HTML artifact identity in the terminal result"],
+                        }
+                    else:
+                        record = self.sandbox.read(identity["path"])
+                        artifact = {
+                            "path": record["path"],
+                            "sha256": record["sha256"],
+                            "bytes": record["bytes"],
+                        }
+                        if record["sha256"] != identity.get("sha256"):
+                            delivery["quality"] = {
+                                "status": "unverified",
+                                "score": 0,
+                                "artifact": artifact,
+                                "issues": [
+                                    "artifact changed after terminal verification: "
+                                    f"{str(identity.get('sha256'))[:12]} -> {record['sha256'][:12]}",
+                                ],
+                            }
+                        else:
+                            motion = analyze_motion(str(record.get("content") or ""))
+                            probe = getattr(self, "motion_probe", None)
+                            raw = probe.probe(
+                                record["path"], times=HOST_VERIFY_TIMES_MS,
+                            ) if probe is not None else None
+                            probe_sha = (
+                                str(raw.get("html_sha256") or "")
+                                if isinstance(raw, dict) else ""
+                            )
+                            if (isinstance(raw, dict) and raw.get("artifact_changed")) or (
+                                probe_sha and probe_sha != record["sha256"]
+                            ):
+                                delivery["quality"] = {
+                                    "status": "unverified",
+                                    "score": 0,
+                                    "artifact": artifact,
+                                    "issues": [
+                                        "probe observed different artifact bytes during publication",
+                                    ],
+                                }
+                            else:
+                                merged = merge_quality(motion, raw)
+                                merged["artifact"] = artifact
+                                delivery["quality"] = merged
                 except Exception as error:  # noqa: BLE001 — quality is best-effort, not a run failure
                     delivery["quality"] = {
                         "status": "unknown",
@@ -1308,6 +1707,15 @@ class RunDriver:
         if computer is not None:
             try:
                 computer.close()
+            except Exception:  # noqa: BLE001 — cleanup is best effort
+                pass
+        # Whatever the toolset left running — a dev server the model started
+        # as a background job, a watcher — stops with the run. Suspended runs
+        # returned above and keep their session for the resume.
+        world = getattr(self, "world", None)
+        if world is not None and hasattr(world, "teardown"):
+            try:
+                world.teardown()
             except Exception:  # noqa: BLE001 — cleanup is best effort
                 pass
         if self.store is not None:

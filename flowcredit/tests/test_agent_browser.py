@@ -12,6 +12,7 @@ CLI-backed tests auto-skip when the binary is absent.
 from __future__ import annotations
 
 import http.server
+import os
 import pathlib
 import shutil
 import sys
@@ -82,6 +83,15 @@ class ParseSnapshotTests(unittest.TestCase):
 
 
 class BackendSwitchTests(unittest.TestCase):
+    """后端选择：用显式授权的环回目标分辨两种 runner（授权先于能力探测）。"""
+
+    def setUp(self) -> None:
+        self._env = mock.patch.dict(
+            os.environ, {"FCODE_BROWSER_ALLOW_ORIGINS": "loopback"}, clear=False
+        )
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
     def test_env_switch_selects_agent_browser_runner(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sandbox = WorkspaceSandbox(pathlib.Path(tmp) / "ws")

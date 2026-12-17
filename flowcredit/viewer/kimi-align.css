@@ -1,0 +1,600 @@
+/* ============================================================ Kimi Code 对齐层
+   加载位置：governance-code.css 之后、theme-dark.css 之前（见 index.html）。
+   只覆盖几何 / 间距 / 字阶 / 状态表达 / 动效；颜色一律吃令牌，不写任何字面色
+   （design-tokens.test.js 的字面量门会拦）。
+
+   实测来源：/Applications/Kimi.app 3.2.32（2026-12-11 提取 app.asar）
+     out/renderer/assets/common-*.css            令牌与按钮
+     out/renderer/assets/kimi-agent-*.css       首页 / composer / 工具行
+     out/renderer/assets/MessageList-*.css      消息列与用户气泡
+     out/renderer/assets/ConversationView-*.css 右栏与分隔条
+
+   特异性说明：前五轮改造在 design.css / governance.css / governance-code.css 里
+   留下了 .gov-dialog-intro p、.gov-code-home .gov-home-title、
+   #main[data-view="gov"] .page-title 这类互相咬住的选择器。本层统一用
+   #app / #main[data-view] 前缀取得更高特异性，不使用 !important。 */
+
+/* ------------------------------------------------------------ 1 侧栏
+   Kimi：--work-sidebar-width: 240px；.sidebar padding 9px 8px 8px；
+   .nav-item height 36px / padding 8px / gap 6px / border-radius 12px，
+   hover 吃 --Fills-F1，active 吃 --Fills-F2。 */
+#app .sidebar { padding: 9px 8px 8px; }
+#app .side-head { height: 36px; padding: 0 4px; gap: 4px; margin-bottom: 4px; }
+#app .side-head .side-fold{
+  width: 32px; height: 32px; border-radius: 8px; color: var(--text-2);
+}
+#app .side-head .side-fold:hover{
+  background: var(--surface-hover); color: var(--text-1);
+}
+#app .shell-brand-name { font-size: var(--fs-3); font-weight: 600; letter-spacing: 0; }
+#app .side-flavor { border-radius: 6px; font-size: var(--fs-0); }
+
+#app .session, #app .nav-item, #app .side-new, #app .side-market,
+#app .gov-surface-btn, #app .side-search, #app .proj-row{
+  min-height: 36px; padding: 8px; gap: 6px; border-radius: 12px;
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+  border: 0; background: none; box-shadow: none;
+}
+#app .session:hover, #app .nav-item:hover, #app .side-new:hover,
+#app .side-market:hover, #app .gov-surface-btn:hover, #app .proj-row:hover{
+  background: var(--surface-hover); color: var(--text-1);
+}
+#app .session.active, #app .nav-item.active,
+#app .gov-surface-btn.active{
+  background: var(--surface-selected); color: var(--text-1); box-shadow: none;
+}
+/* 焦点：Kimi 只换底色；这里保留可见焦点环，键盘路径不能只靠颜色差表达 */
+#app .session:focus-visible, #app .nav-item:focus-visible,
+#app .side-new:focus-visible, #app .gov-surface-btn:focus-visible, #app .proj-row:focus-visible{
+  outline: var(--focus-ring); outline-offset: -2px;
+}
+#app .side-search { background: var(--surface-hover); }
+#app .side-search:focus-within { border-color: transparent; background: var(--surface-selected); }
+#app .side-section, #app .side-head-label {
+  padding: 4px 8px; font-size: 12px; line-height: 18px; font-weight: 400;
+  color: var(--text-3); letter-spacing: 0;
+}
+#app .side-count, #app .session .smeta { font-size: var(--fs-0); color: var(--text-3); }
+#app .side-foot { border-top: 0; margin-top: 4px; padding: 4px 0 0; }
+#app .side-user {
+  min-height: 36px; padding: 8px; border-radius: 12px;
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+}
+#app .foot-menu, #app .me-opts {
+  border: 1px solid var(--line); border-radius: 16px; background: var(--raised);
+  box-shadow: var(--shadow-menu); padding: 6px;
+}
+#app .foot-item {
+  min-height: 36px; padding: 8px; border-radius: 8px;
+  font-size: 14px; line-height: 20px; color: var(--text-1);
+}
+
+/* ------------------------------------------------------------ 2 分段控件
+   Kimi .segmented-tabs：height 36px / padding 2px / radius 10px / 底 --Fills-F2；
+   .segmented-tab：height 32px / padding 0 12px / radius 8px / 14-20，
+   选中态底 --Bg-Primary。 */
+#app .zone-switch, #app .mode-switch {
+  height: 36px; padding: 2px; gap: 0; border-radius: 10px;
+  background: var(--surface-selected); border: 0;
+}
+#app .zone-btn{
+  height: 32px; min-height: 32px; padding: 0 12px; border-radius: 8px;
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+  background: none; border: 0;
+}
+#app .zone-btn:hover{ color: var(--text-1); }
+#app .zone-btn.active, #app .zone-btn[aria-pressed="true"]{
+  background: var(--raised); color: var(--text-1);
+}
+
+/* 治理三面切换在侧栏里是纵向导航（.gov-surface-nav），按 Kimi nav-item 规格处理；
+   主区里若出现横向分段控件，则走上面的分段规格。 */
+#app .gov-surface-nav .gov-surface-switch {
+  display: flex; flex-direction: column; gap: 2px; width: 100%;
+  height: auto; padding: 0; background: none; border: 0; border-radius: 0;
+}
+#app .gov-surface-nav .gov-surface-btn {
+  width: 100%; height: auto; min-height: 36px; padding: 8px; gap: 6px;
+  display: flex; align-items: center; border-radius: 12px;
+  font-size: 14px; line-height: 20px; font-weight: 400; text-align: left;
+  color: var(--text-2); background: none;
+}
+#app .gov-surface-nav .gov-surface-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+#app .gov-surface-nav .gov-surface-btn.active {
+  background: var(--surface-selected); color: var(--text-1); font-weight: 400; box-shadow: none;
+}
+#app .gov-surface-nav .gov-surface-btn:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* ------------------------------------------------------------ 3 顶栏与主区
+   Kimi 会话头：36px、无下边框，标题直接浮在画布上。 */
+#app .topbar { height: var(--topbar-h); padding: 0 16px; gap: 8px; border-bottom: 0; }
+#app .statusline { height: 28px; padding: 0 16px; border-top: 0; color: var(--text-3); }
+#main .main-inner { max-width: calc(var(--reading-w) + 48px); padding: 24px 24px 40px; }
+
+/* ------------------------------------------------------------ 4 composer
+   Kimi .composer：--composer-radius 24px；border 1px --Separators-S1；
+   box-shadow 0 5px 16px -4px #00000012；padding 13px 9px 9px；
+   transition: border-color .15s ease, box-shadow .18s cubic-bezier(.2,0,0,1)；
+   hover/focus-within 描边换 --Fills-F4，focus 追加 0 4px 12px #00000008；
+   .composer-editor min-height 48px；.composer-toolbar margin-top 8px / gap 8px。 */
+#app .composer-wrap { padding: 0 24px 24px; }
+#app .composer { max-width: var(--composer-w); }
+#app .composer-box {
+  border: 1px solid var(--line); border-radius: var(--radius-composer);
+  background: var(--raised); box-shadow: var(--shadow-stage);
+  padding: 13px 9px 9px;
+  transition: border-color .15s ease, box-shadow .18s cubic-bezier(.2, 0, 0, 1);
+}
+#app .composer-box:hover { border-color: var(--line-strong); }
+#app .composer-box:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-stage), 0 4px 12px rgba(0, 0, 0, .03);
+}
+#app .composer-ta {
+  min-height: 48px; padding: 4px 8px 0; border: 0; background: none;
+  font-size: 16px; line-height: 24px; color: var(--text-1);
+}
+#app .composer-ta::placeholder { color: var(--text-3); }
+#app .composer-bar { margin-top: 8px; gap: 8px; padding: 0 2px; }
+#app .c-btn {
+  height: 32px; min-width: 32px; padding: 0 8px; border-radius: 16px;
+  color: var(--text-2); background: none; border: 0;
+}
+#app .c-btn:hover { background: var(--surface-hover); color: var(--text-1); }
+#app .send {
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--accent); color: var(--text-on-accent);
+}
+#app .send:disabled { background: var(--thumb); color: var(--text-3); }
+
+/* ------------------------------------------------------------ 5 舞台首页（Work）
+   Kimi 首页：居中一列 + wordmark + composer + 建议胶囊（r100）。 */
+#app .moonshot-title { font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -.02em; color: var(--text-1); }
+#app .moonshot-kicker { font-size: 12px; line-height: 18px; letter-spacing: .04em; color: var(--text-3); }
+#app .stage-note { font-size: 14px; line-height: 20px; color: var(--text-3); }
+#app .stage-suggestion {
+  min-height: 32px; padding: 6px 12px; border-radius: 100px;
+  border: 1px solid var(--line); background: var(--raised);
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+  transition: background-color .15s ease;
+}
+#app .stage-suggestion:hover { background: var(--surface-hover); color: var(--text-1); }
+
+/* ------------------------------------------------------------ 6 治理区标题体系
+   Kimi 页标题：17px/24px weight 600（--ui-C9-font-size / PageTitle）；
+   小标 12/18 三级灰；正文说明 14/20。 */
+#main[data-view] .page-title,
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-header .page-title {
+  font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: 0;
+}
+#main[data-view] .eyebrow {
+  font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: .04em;
+  color: var(--text-3);
+}
+#main[data-view] .page-meta { font-size: 14px; line-height: 20px; color: var(--text-3); }
+.gov-code-home .gov-home-title { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: 0; }
+#main .evo-page .evo-hero h2 { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: 0; }
+#main .evo-lede { font-size: 14px; line-height: 20px; color: var(--text-3); }
+#main .evo-note { font-size: 12px; line-height: 18px; color: var(--text-3); }
+
+/* ------------------------------------------------------------ 7 卡片语言
+   Kimi .personal-plugin-result-card：padding 16px / border .5px --Separators-S1 /
+   radius 16px / bg --Bg-Primary / hover --Fills-F1 / transition .15s ease；
+   标题 16-24 weight 500，描述 14-20 --Labels-Tertiary。 */
+#main .gov-bot-card,
+#main .gov-audit-evidence,
+#main .setpage-card{
+  border: 1px solid var(--line); border-radius: 16px; background: var(--raised);
+  padding: 16px; box-shadow: none; transition: background-color .15s ease;
+}
+#main .gov-bot-charter { font-size: 14px; line-height: 20px; color: var(--text-2); }
+#main .gov-bot-current, #main .gov-bot-card-foot { font-size: 12px; line-height: 18px; }
+
+/* ------------------------------------------------------------ 8 指标条
+   Kimi 没有指标盒：数字 20-28（T0），标签 12-18 三级灰，不画框。 */
+#main .gov-team-summary{
+  border: 0; background: none; border-radius: 0; padding: 0; gap: 24px;
+}
+#main .gov-team-metric b{ font: 600 20px/28px var(--font-ui); }
+#main .gov-team-metric span{ font-size: 12px; line-height: 18px; color: var(--text-3); }
+#main .gov-team-note, #main .gov-scope-note { font-size: 12px; line-height: 18px; color: var(--text-3); }
+
+/* ------------------------------------------------------------ 9 列表行与筛选
+   Kimi 行：min-height 44px / padding 8px / radius 8px，hover --Fills-F1，
+   选中 --Fills-F2；分段筛选与全局分段控件同规格。 */
+#main .gov-target-item, #main .gov-finding-row { min-height: 44px; padding: 8px; gap: 6px; border-radius: 8px; }
+#main .gov-target-item:hover, #main .gov-finding-row:hover { background: var(--surface-hover); }
+#main .gov-target-item.active, #main .gov-finding-row.active { background: var(--surface-selected); box-shadow: none; }
+#main .gov-target-label { font-size: 14px; line-height: 20px; }
+#main .gov-target-meta { font-size: 12px; line-height: 18px; color: var(--text-3); }
+#main .gov-target-list-head { font-size: 12px; line-height: 18px; color: var(--text-3); }
+#main .gov-audit-targets { border: 0; background: none; padding: 0; }
+#main .gov-filters { height: 36px; padding: 2px; gap: 0; border-radius: 10px; background: var(--surface-selected); }
+#main .gov-filter {
+  height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: none;
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+}
+#main .gov-filter.active { background: var(--raised); color: var(--text-1); }
+#main .gov-team-section-head span { font-size: 12px; line-height: 18px; color: var(--text-3); letter-spacing: .04em; }
+#main .gov-team-section-head b { font-size: 14px; line-height: 20px; font-weight: 600; }
+#main .gov-detail-empty, #main .gov-empty-state, #main .evo-empty {
+  border: 0; background: none; padding: 24px 8px; border-radius: 0;
+  font-size: 14px; line-height: 20px; color: var(--text-3); text-align: center;
+}
+
+/* ------------------------------------------------------------ 10 会话线程
+   Kimi .message-list-inner：max-width 800px / margin 0 auto / padding 16px 16px 30px 4px；
+   用户消息右对齐，max-width 80%，底色 --Others-BubbleGray_PC。 */
+#app .chat-thread { max-width: var(--reading-w); gap: 24px; }
+#app .th-item { padding: 0 4px; }
+#app .th-user { display: flex; flex-direction: column; align-items: flex-end; margin: 8px 0 16px; padding: 0; }
+#app .th-user-head { justify-content: flex-end; margin-bottom: 6px; }
+#app .th-user-text {
+  max-width: 80%; padding: 10px 14px; border-radius: 16px; background: var(--bubble);
+  font-size: 16px; line-height: 26px; color: var(--text-1);
+}
+#app .session-title { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+#app .session-head { margin: 0 0 24px; padding: 4px 0 16px; border-bottom: 0; }
+
+/* ------------------------------------------------------------ 11 工具行
+   Kimi .tool-row：flex / gap 8px / align-items flex-start；
+   非末行 padding-bottom 16px，并在左轨画 1px 虚线连接（--Separators-S1）；
+   .tool-rail 宽 20px、高 24px（T2 行高）；.tool-label 16-24 --Labels-Secondary，
+   hover 换 --Labels-Primary，transition color .15s ease；
+   .tool-group-body margin-top 12px。 */
+#app .chat-tool {
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+  overflow: visible; padding: 0; position: relative;
+}
+#app .chat-tool:not(:last-child) { padding-bottom: 16px; }
+#app .chat-tool:not(:last-child)::after {
+  content: ""; position: absolute; left: 17px; top: 28px; bottom: 0;
+  border-left: 1px dashed var(--line);
+}
+#app .chat-tool-head { min-height: 24px; padding: 4px 8px; gap: 8px; border-radius: 8px; }
+#app .chat-tool-head:hover { background: var(--surface-hover); }
+#app .chat-tool-dot { width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; flex: none; }
+#app .chat-tool-name {
+  font-family: var(--font-ui); font-size: 16px; line-height: 24px; font-weight: 400;
+  color: var(--text-2); transition: color .15s ease;
+}
+#app .chat-tool-head:hover .chat-tool-name { color: var(--text-1); }
+#app .chat-tool-args { font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--text-3); }
+#app .chat-tool-state { font-size: 12px; line-height: 18px; color: var(--text-3); }
+#app .chat-tool-result {
+  margin: 12px 0 0 28px; padding: 0; border: 0; background: none;
+  font-size: 14px; line-height: 20px; color: var(--text-3);
+}
+#app .chat-tool-detail { margin-left: 28px; border-top: 0; padding: 4px 0 0; }
+#app .chat-tool-detail summary { font-size: 12px; line-height: 18px; color: var(--text-3); }
+#app .chat-tool-approval {
+  margin-left: 28px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--raised); padding: 12px;
+}
+
+/* ------------------------------------------------------------ 12 右栏
+   Kimi .right-rail-slot 内容宽 --kimi-work-right-rail-content-width: 386px；
+   主区最小宽 420px。 */
+#app .rail { border-left: 1px solid var(--line); background: var(--raised); box-shadow: none; }
+#app.rail-open .rail { background: var(--raised); box-shadow: none; }
+#app .rail-head { padding: 12px 16px 8px; gap: 8px; }
+#app .rail-head .seg {
+  height: 36px; padding: 2px; gap: 4px; align-items: center;
+  background: var(--surface-selected); border: 0; border-radius: 10px;
+}
+#app .rail-head .seg button {
+  height: 32px; padding: 0 12px; border: 0; border-radius: 8px;
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+}
+#app .rail-head .seg button:hover { color: var(--text-1); }
+#app .rail-head .seg button.active {
+  background: var(--raised); color: var(--text-1); border-bottom-color: transparent;
+}
+
+/* ------------------------------------------------------------ 13 浮层
+   Kimi 菜单：radius 16px（--Radius-lg）、1px 描边、--shadow-menu。 */
+#app .palette, #app .gov-command-menu, #app .tpl-menu, #app .attach-panel,
+#app .composer-add-menu, #app .workspace-mention-menu {
+  border-radius: 16px; border: 1px solid var(--line); background: var(--raised);
+}
+#app .palette .pal-item:hover, #app .gov-picker-row:hover { background: var(--surface-hover); }
+#app .gov-picker-row.active { background: var(--surface-selected); }
+
+/* ------------------------------------------------------------ 14 按钮几何
+   Kimi .kimi-button：padding 8px 12px / min-width 80px / 14-20 weight 500 /
+   radius 8px / transition .3s ease-in-out。
+   填充与文字色不在这里动——主按钮的填充由 design-tokens.test.js 钉在
+   var(--accent) / var(--text-on-accent) 上。 */
+#main .a-btn, #main .gov-wb-button, #main .evo-btn, #main .chat-act,
+#main .sch-actions button, #main .proj-submit, #main .setpage-done,
+#main .th-btn{
+  min-height: 32px; height: auto; padding: 8px 12px; border-radius: 8px;
+  font-size: 14px; line-height: 20px; font-weight: 500;
+  transition: background-color .3s ease-in-out, box-shadow .3s ease-in-out,
+              color .3s ease-in-out, opacity .3s ease-in-out;
+}
+
+/* ------------------------------------------------------------ 15 流式 shimmer
+   Kimi .shimmer-text：90deg 渐变，底色 --Labels-Tertiary，40%–60% 之间提亮到
+   --Labels-Primary，background-size 200% 100%，background-clip: text，
+   animation 1.8s linear infinite；减少动态效果时退回静态 --Labels-Secondary。 */
+@keyframes kimi-shimmer-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+#app .chat-tool.running .chat-tool-name,
+#app .th-status.running .th-status-label,
+#main .gov-activity-state.active,
+#main .gov-response-pending{
+  background-image: linear-gradient(90deg,
+    var(--text-3) 0%, var(--text-3) 40%, var(--text-1) 50%,
+    var(--text-3) 60%, var(--text-3) 100%);
+  background-size: 200% 100%;
+  background-clip: text; -webkit-background-clip: text;
+  color: transparent; -webkit-text-fill-color: transparent;
+  animation: kimi-shimmer-sweep 1.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .chat-tool.running .chat-tool-name,
+  #app .th-status.running .th-status-label,
+  #main .gov-activity-state.active,
+  #main .gov-response-pending{
+    animation: none; background: none;
+    color: var(--text-2); -webkit-text-fill-color: currentcolor;
+  }
+}
+
+/* ------------------------------------------------------------ 16 设置页 */
+#app .settings-page, #app .setpage-body { background: var(--canvas); }
+#app .setpage-title { font-size: 17px; line-height: 24px; font-weight: 600; }
+#app .setpage-kicker { font-size: 12px; line-height: 18px; color: var(--text-3); letter-spacing: .04em; }
+#app .set-row { min-height: 44px; padding: 8px 0; }
+#app .set-seg { height: 36px; padding: 2px; border-radius: 10px; background: var(--surface-selected); border: 0; }
+#app .set-seg button { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 14px; line-height: 20px; }
+
+/* ------------------------------------------------------------ 17 断点
+   1920 / 1440 / 1024 / 375 四档都要成立：窄屏收 composer 圆角与内边距，
+   动作卡转单列，任何一档都不允许出现横向溢出。 */
+@media (max-width: 1440px) {
+  #app .rail { width: 340px; }
+  #app.rail-open .rail { flex-basis: 340px; width: 340px; }
+  #main .main-inner { padding: 20px 20px 36px; }
+}
+@media (max-width: 1024px) {
+  #app .topbar { padding: 0 12px; }
+  #main .main-inner { max-width: 100%; padding: 16px 16px 32px; }
+  #app .composer-wrap { padding: 0 16px 16px; }
+  #main .gov-action-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 375px) {
+  #app .composer-box { border-radius: 20px; padding: 12px 8px 8px; }
+  #app .composer-ta { min-height: 40px; font-size: 16px; }
+  #app .moonshot-title { font-size: 24px; line-height: 32px; }
+  #main[data-view] .page-title { font-size: 16px; line-height: 22px; }
+  #app .zone-btn{ padding: 0 8px; }
+  #app .rail { width: 100vw; }
+  #app.rail-open .rail { flex-basis: 100vw; width: 100vw; }
+}
+
+/* ------------------------------------------------------------ 18 治理区高特异性复写
+   以下规则必须与 governance.css / governance-code.css 的选择器同形
+   （#main[data-view=...] 前缀），否则会被前五轮叠加的规则压住。 */
+
+/* 指标条：去掉外框、底色与单元格分隔线，改成 Kimi 的裸数字 + 小标 */
+#main[data-view="gov"] .gov-team-summary{
+  border: 0; border-radius: 0; background: none; padding: 0; gap: 24px;
+}
+#main[data-view="gov"] .gov-team-metric{
+  border: 0; border-right: 0; border-bottom: 0; background: transparent;
+  padding: 0; min-width: 0;
+}
+#main[data-view="gov"] .gov-team-metric b{ font: 600 20px/28px var(--font-ui); }
+#main[data-view="gov"] .gov-team-metric span{ font-size: 12px; line-height: 18px; color: var(--text-3); }
+
+/* 目标列表：去掉外框，选中态只留 --Fills-F2，去掉墨色左轨 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-targets {
+  border: 0; border-radius: 0; background: none; padding: 0; box-shadow: none;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item {
+  min-height: 44px; padding: 8px; gap: 6px; border-radius: 8px;
+  border-color: transparent; background: transparent;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-item:hover { background: var(--surface-hover); }
+:is(#main[data-view="audit"], #gov-audit-pane) :is(.gov-target-item.active, .gov-finding-row.active) {
+  background: var(--surface-selected); border-color: transparent; box-shadow: none; color: var(--text-1);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-label { font: 400 14px/20px var(--font-ui); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-meta { font: 400 12px/18px var(--font-mono); color: var(--text-3); }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-target-list-head { font: 400 12px/18px var(--font-ui); letter-spacing: .04em; }
+
+/* 详情卡 / 证据卡：Kimi 卡片 r16 */
+:is(#main[data-view="audit"], #gov-audit-pane) :is(.gov-detail-card, .gov-audit-evidence, .gov-wb-detail .gov-detail-empty) {
+  border-radius: 16px; box-shadow: none;
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-audit-evidence { border: 1px solid var(--line); background: var(--raised); padding: 16px; }
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-detail .gov-detail-empty {
+  border: 0; background: none; padding: 24px 8px; font-size: 14px; line-height: 20px; color: var(--text-3);
+}
+
+/* 筛选分段：与全局分段控件同规格 */
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-filters {
+  height: 36px; padding: 2px; gap: 0; border: 1px solid transparent;
+  border-radius: 10px; background: var(--surface-selected);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-filter {
+  height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: none;
+  font-size: 14px; line-height: 20px; color: var(--text-2);
+}
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-filter.active { background: var(--raised); color: var(--text-1); }
+
+/* 按钮几何（复写 #main[data-view="gov"] .gov-wb-button 的 30px 定高） */
+#main[data-view] .gov-wb-button,
+#main[data-view] .a-btn,
+#main[data-view] .evo-btn {
+  min-height: 32px; height: auto; padding: 8px 12px; border-radius: 8px;
+  font-size: 14px; line-height: 20px; font-weight: 500;
+}
+
+/* 团队名册卡：Kimi 卡片规格 */
+#main[data-view="gov"] .gov-bot-card {
+  border: 1px solid var(--line); border-radius: 16px; background: var(--raised);
+  padding: 16px; box-shadow: none;
+}
+#main[data-view="gov"] .gov-bot-charter { font-size: 14px; line-height: 20px; color: var(--text-2); }
+#main[data-view="gov"] :is(.gov-bot-current, .gov-bot-card-foot) { font-size: 12px; line-height: 18px; }
+#main[data-view="gov"] .gov-team-section-head span { font-size: 12px; line-height: 18px; letter-spacing: .04em; }
+#main[data-view="gov"] .gov-team-section-head b { font-size: 14px; line-height: 20px; font-weight: 600; }
+
+/* 治理首页动作卡：复写 .gov-mission .gov-action-grid .gov-cmd（0,3,0） */
+
+/* 标题字阶（复写 #main[data-view="gov"] .page-title / .gov-code-home .gov-home-title） */
+#main[data-view="gov"] .page-title,
+:is(#main[data-view="audit"], #gov-audit-pane) .gov-wb-header .page-title,
+#main[data-view="gov"] .gov-wb-intro .page-title { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: 0; }
+.gov-code-home .gov-home-title { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: 0; }
+
+/* 进化台 */
+#main[data-view="gov"] .evo-hero h2 { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: 0; }
+#main[data-view="gov"] .evo-empty { border: 0; background: none; padding: 24px 8px; font-size: 14px; line-height: 20px; color: var(--text-3); }
+
+/* ------------------------------------------------------------ 19 任务线程（run 视图）
+   任务线程走 thread.css 的 .th-* 一族，且 codex.css 用 #main[data-view="run"] 做过
+   运行视图覆盖，所以这里必须用同前缀复写。
+   注意：codex.css 明确把运行视图的任务标题（.th-user-text）定为「标题态」而不是
+   用户气泡，本层不覆盖该决策——气泡只在对话视图（.chat-thread）生效。 */
+#main[data-view="run"] .task-thread .th-tool {
+  border-radius: 0; padding: 0; margin: 0; position: relative;
+}
+#main[data-view="run"] .task-thread .th-tool-head {
+  min-height: 24px; padding: 4px 8px; gap: 8px; border-radius: 8px;
+}
+#main[data-view="run"] .task-thread .th-tool-head:hover { background: var(--surface-hover); }
+#main[data-view="run"] .task-thread :is(.th-tool-call, .th-tool-id) {
+  font: 400 12px/18px var(--font-mono); color: var(--text-3);
+}
+#main[data-view="run"] .task-thread .th-tool-target { color: var(--text-3); }
+#main[data-view="run"] .task-thread .th-mark { width: 20px; font: 400 13px/20px var(--font-mono); color: var(--text-2); }
+#main[data-view="run"] .task-thread .th-result-line { padding: 0 8px 4px 36px; margin-top: 0; }
+#main[data-view="run"] .task-thread .th-result-text { font-size: 12px; line-height: 18px; color: var(--text-3); }
+#main[data-view="run"] .task-thread .th-tool-group { border-radius: 0; }
+#main[data-view="run"] .task-thread .th-tool-group > .th-tool-head { min-height: 28px; }
+#main[data-view="run"] .task-thread .th-group-body { padding: 12px 0 0 20px; }
+/* 非末行：Kimi 的 16px 下留白 + 左轨 1px 虚线连接；分组内部收紧，避免连线叠两层 */
+#main[data-view="run"] .task-thread .th-tool:not(:last-child) { padding-bottom: 16px; }
+#main[data-view="run"] .task-thread .th-tool:not(:last-child)::after {
+  content: ""; position: absolute; left: 17px; top: 28px; bottom: 0;
+  border-left: 1px dashed var(--line);
+}
+#main[data-view="run"] .task-thread .th-group-body .th-tool:not(:last-child) { padding-bottom: 8px; }
+#main[data-view="run"] .task-thread .th-group-body .th-tool:not(:last-child)::after { content: none; }
+/* 线程宽度对齐 Kimi .message-list-inner 的 800px */
+#app .project-work-layout .task-thread { max-width: 800px; }
+
+/* ------------------------------------------------------------ 20 委托模型卡片
+   Kimi 3.2.32 的模型浮层（kimi-agent-*.css）：
+     .model-picker-menu   fixed / width min(260px, 100vw - 48px) / padding 8
+                          / radius 16 / .5px 描边 / Bg-Tertiary
+     .model-option        flex space-between gap 12 / padding 8 / radius 10
+                          / hover 吃 Fills-F1 / Labels-Primary
+     .model-option-title  14px/20px nowrap + 省略
+     .model-option-tag    padding 1px 4px / radius 4 / Fills-F1 底 / 12px/18px
+     .model-option-desc   Labels-Tertiary / 12px/18px / 允许折行
+     .model-menu-divider  margin 8 / border-top .5px Separators-S1
+     .thinking-trigger    「标签 … 值 ›」下钻行：space-between gap 16 /
+                          padding 8 / radius 10 / hover 与 aria-expanded=true
+                          都吃 Fills-F1；右侧值用 Labels-Tertiary
+     .thinking-option     min-height 36 / padding 8 / radius 10 / 14px/20px
+   Kimi 的卡片没有标题行、没有选中底色：选中靠右侧 18px 的 moon 槽位标记，
+   那是 Kimi 自己的品牌贴图，我们没有对应资源，改用同款 .model-option-tag
+   写「当前」。模型 id 并进描述行首，治理脚注保留。
+
+   特异性：#work-model-menu 被 placeModelMenu 移到 document.body（body portal），
+   #app 前缀匹配不到；而 codex.css / design.css 里
+   :is(#chat-model-menu, #work-model-menu) .tpl-item .t 这类规则是 (1,2,0)。
+   这里把 id 写两遍把特异性抬到 (2,0,x)，不靠加载顺序、也不用 !important。 */
+#work-model-menu#work-model-menu {
+  width: min(260px, calc(100vw - 48px)); padding: 8px; border-radius: 16px;
+  border: 1px solid var(--line); background: var(--raised); box-shadow: var(--shadow-menu);
+}
+#work-model-menu#work-model-menu .model-item {
+  display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; padding: 8px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--text-1); text-align: left; cursor: pointer;
+}
+#work-model-menu#work-model-menu .model-item:hover { background: var(--surface-hover); }
+#work-model-menu#work-model-menu .model-item.active { background: transparent; }
+#work-model-menu#work-model-menu .model-item.active:hover { background: var(--surface-hover); }
+#work-model-menu#work-model-menu .model-item.disabled { opacity: 1; cursor: not-allowed; }
+#work-model-menu#work-model-menu .model-item.disabled .model-option-title { color: var(--text-3); }
+#work-model-menu#work-model-menu .model-option-main {
+  display: flex; flex: 1 1 auto; flex-direction: column; flex-wrap: nowrap; gap: 4px;
+  width: 0; min-width: 0;
+}
+#work-model-menu#work-model-menu .model-option-title-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%;
+}
+#work-model-menu#work-model-menu .model-option-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14px; line-height: 20px; font-weight: 400; color: var(--text-1);
+}
+#work-model-menu#work-model-menu .model-option-tag {
+  flex: none; padding: 1px 4px; border-radius: 4px;
+  background: var(--accent-soft); color: var(--text-3);
+  font-size: 12px; line-height: 18px; white-space: nowrap;
+}
+#work-model-menu#work-model-menu .model-option-desc {
+  display: block; color: var(--text-3); font-size: 12px; line-height: 18px;
+  white-space: normal; word-break: break-word; overflow: visible;
+}
+/* 分隔线只留一条：模型行与下钻行之间（Kimi 也只有一条） */
+#work-model-menu#work-model-menu .model-menu-divider { margin: 8px; border-top: 1px solid var(--line-soft); }
+#work-model-menu#work-model-menu .model-effort {
+  display: block; margin: 0; padding: 0; border: 0; border-radius: 0; background: none;
+}
+#work-model-menu#work-model-menu .me-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  width: 100%; margin: 0; padding: 8px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--text-1);
+  font: 400 14px/20px var(--font-ui); text-align: left; cursor: pointer;
+}
+#work-model-menu#work-model-menu .me-head:hover,
+#work-model-menu#work-model-menu .me-head[aria-expanded="true"] { background: var(--surface-hover); }
+/* 「管理模型配置…」：与思考强度同为 .thinking-trigger 形状，
+   把卡片接到设置 > 模型与工具那份配置上。 */
+#work-model-menu#work-model-menu .model-menu-action {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  width: 100%; margin: 0; padding: 8px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--text-1);
+  font: 400 14px/20px var(--font-ui); text-align: left; cursor: pointer;
+}
+#work-model-menu#work-model-menu .model-menu-action:hover { background: var(--surface-hover); }
+#work-model-menu#work-model-menu .thinking-trigger-right {
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  color: var(--text-3); white-space: nowrap;
+}
+#work-model-menu#work-model-menu .me-value { margin-left: 0; color: var(--text-3); font-weight: 400; }
+#work-model-menu#work-model-menu .me-chev {
+  color: var(--text-3); font-size: 14px; line-height: 1; transition: transform .15s ease;
+}
+#work-model-menu#work-model-menu .model-effort.open .me-chev { transform: rotate(90deg); }
+#work-model-menu#work-model-menu .model-effort:not(.open) .me-opts { display: none; }
+#work-model-menu#work-model-menu .me-opts {
+  display: flex; flex-direction: column; gap: 0;
+  padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+#work-model-menu#work-model-menu .me-opt {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  width: 100%; min-height: 36px; padding: 8px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--text-1);
+  font: 400 14px/20px var(--font-ui); text-align: left; cursor: pointer;
+  transition: none;
+}
+#work-model-menu#work-model-menu .me-opt:hover { background: var(--surface-hover); color: var(--text-1); }
+#work-model-menu#work-model-menu .me-opt.active { background: transparent; color: var(--text-1); font-weight: 400; }
+#work-model-menu#work-model-menu .me-opt.active::after { content: "✓"; color: var(--text-3); font-size: 14px; line-height: 20px; }
+/* 治理脚注：Kimi 卡片没有脚注，这里用同一种安静字号保留「对新任务生效」承诺 */
+#work-model-menu#work-model-menu .tpl-note {
+  display: block; margin: 8px 8px 0; padding: 8px 0 0;
+  border-top: 1px solid var(--line-soft);
+  color: var(--text-3); font-size: 12px; line-height: 18px;
+}

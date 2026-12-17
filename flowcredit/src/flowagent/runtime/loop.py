@@ -24,6 +24,7 @@ from typing import Any
 from ..core.contracts import PLAN_VERSION, AgentError, Task
 from ..core.observation import SourceTrust
 from ..core.plan import Plan
+from ..core.task_context import ORIGIN_VERSION
 from ..memory.context import WorkingMemory
 from ..memory.policy import (
     POLICY_SCHEMA,
@@ -49,12 +50,19 @@ from .plan_extension import validate_additions
 #: an unregistered tool, a scope or effect violation — keeps today's semantics
 #: (a governance event, and the run stops on it).
 REPAIRABLE_DENIALS = ("TOOL_ARGUMENTS_INVALID",)
-#: Execution-time request errors the model can fix by changing arguments. Only
-#: batch fast mode downgrades these to a visible tool_failed + next round; the
-#: one-action contract keeps today's terminal semantics untouched.
+#: Only known, pre-write rejections from edit_file qualify. A fresh proposal
+#: still needs the ordinary gate, operator decision and budget reservation.
+EDIT_RECOVERY = {
+    "SANDBOX_EDIT_ANCHOR_INVALID": "Use read_file and supply a nonempty exact anchor.",
+    "SANDBOX_EDIT_ANCHOR_NOT_FOUND": "Use read_file on the current file and choose a fresh exact anchor.",
+    "SANDBOX_EDIT_ANCHOR_AMBIGUOUS": "Use read_file and include adjacent lines to match exactly once.",
+    "SANDBOX_EDIT_TARGET_MISSING": "Check the path with ls_workspace or find_files before editing.",
+    "SANDBOX_EDIT_TOO_LARGE": "Split the change into smaller, independently anchored edits.",
+}
 RECOVERABLE_TOOL_ERRORS = frozenset({
     "SPAWN_REQUEST_INVALID", "READ_RANGE_INVALID", "GREP_PATTERN_INVALID",
     "TOOL_ARGUMENTS_INVALID", "COMMAND_GIT_FLAG_REFUSED", "COMMAND_FLAG_REFUSED",
+    "COMMAND_GIT_NETWORK_REFUSED", "COMMAND_GIT_REF_REFUSED",
     "COMMAND_NOT_FOUND", "COMMAND_LAUNCH_FAILED", "COMMAND_SHELL_SYNTAX",
     "COMMAND_INLINE_REFUSED",
     # Host-guidance errors: the request is legal but the wrong repair mode was
@@ -69,6 +77,14 @@ RECOVERABLE_TOOL_ERRORS = frozenset({
 })
 #: Bounded on purpose: two extra model calls, each charged and recorded.
 MAX_PROPOSAL_REPAIRS = 2
+#: Goal-gap continuation: when the host goal gate finds a required deliverable
+#: missing at settlement, give the model bounded rounds to produce it instead
+#: of either fake-succeeding or dying at the first plan completion. Each
+#: attempt is recorded as ``goal_repair_requested`` and consumes real budget.
+#: The total cap leaves room for a multi-step render/verify sequence; the
+#: stagnation cap stops paying for repeated rounds that add no artifact.
+MAX_GOAL_REPAIRS = 6
+MAX_GOAL_STAGNANT_GAPS = 2
 
 #: A failed host verification is repairable, not terminal — the same budget a
 #: proposal-shape repair gets. The failure detail (exit code, bounded output
@@ -205,16 +221,34 @@ class Loop:
         self._policy_last_round = 0
         self._policy_skip_logged = False
 
-    def run(self, task_id: str) -> Task:
-        task = self.harness.store.load(task_id)
-        memory = self.restore(task)
-        plan = self.rebuild_plan(task, memory)
+    def _restore_run(
+        self, task_id: str,
+    ) -> tuple[Task, WorkingMemory, Plan, dict[str, Any] | None, bool]:
+        """Rebuild both engines from one verified cut, before any dispatch."""
+        task, history = self.harness.store.load_with_events(task_id)
+        memory = self.restore(task, events=history)
+        plan = self.rebuild_plan(task, memory, events=history)
         world = getattr(self.harness, "world", None)
         recall_holder = getattr(world, "recall_holder", None) if world is not None else None
         if recall_holder is not None:
             recall_holder["memory"] = memory
-        pending = self.pending_step(task)
-        repairs = 0
+        pending = self.pending_step(task, events=history)
+        return task, memory, plan, pending, history[-1]["type"] == "approval_granted"
+
+    def _round_budget(self, task: Task) -> dict[str, Any]:
+        snapshot = self.harness.budget(task).snapshot()
+        if (getattr(self.harness.world, "budget_channel", None) is not None
+                and snapshot.get("calls_remaining") == 1):
+            tip = "当前是预算内最后一次模型调用。优先完成并提交可验证的产物，不能完成时不得声称成功。"
+            if ("report_blocked" in task.allowed_tools
+                    and "report_blocked" in task.model_grant.get("allowed_tools", ())
+                    and "report_blocked" in self.harness.registry):
+                tip += "无法完成时调用 report_blocked 说明原因。"
+            snapshot["advisory"] = tip
+        return snapshot
+
+    def run(self, task_id: str) -> Task:
+        task, memory, plan, pending, approved_at_resume = self._restore_run(task_id)
         stalled_rounds = 0
         stall_signature: tuple[str, ...] | None = None
         stall_write_baseline = 0
@@ -235,10 +269,8 @@ class Loop:
             if pending is None:
                 if plan.is_blocked():
                     return self._stop(task, plan, "PLAN_BLOCKED")
-                settled = self._settle_advisory_plan(
-                    task, plan, self._decisions(task) + 1)
-                if settled is not None:
-                    task, plan = settled
+                dropped = self._advisory_drops(task, plan)
+                if dropped:
                     round_no = self._decisions(task) + 1
                     try:
                         verified = self._verify_result_set(task.id, plan)
@@ -254,7 +286,15 @@ class Loop:
                         # and the next settlement check re-verifies its work.
                         task = self.harness.store.load(task.id)
                     else:
-                        return self._succeed(task, verified, plan, obligation, sources)
+                        task, plan = self._settle_advisory_plan(task, plan, round_no, dropped)
+                        final = self._succeed(
+                            task, verified, plan, obligation, sources,
+                            memory=memory, round_no=round_no,
+                        )
+                        if final.status == "running":
+                            task = final
+                            continue
+                        return final
                 if plan.is_complete() or plan.next_open() is None:
                     # A plan the domain opened to the model is not finished just
                     # because the steps it currently holds are: the model may
@@ -272,13 +312,12 @@ class Loop:
             # this round's prompt. Absent notes emit no context key at all.
             memory.operator_messages = self.operator_notes(task)
 
-            budget_snapshot = self.harness.budget(task).snapshot()
-
+            budget_snapshot = self._round_budget(task)
             preapproved = False
             if pending is not None:
                 # A reconciled round: the proposal is already approved and paid
                 # for. Execute it; do not ask the model again.
-                preapproved = self.harness.store.events(task.id)[-1]["type"] == "approval_granted"
+                preapproved = approved_at_resume
                 steps = [pending]
                 pending = None
                 round_no = task.model.attempts
@@ -348,7 +387,10 @@ class Loop:
                     steps = self._round_steps(proposal)
                 else:
                     task = self._maybe_memory_policy(task, memory, round_no, plan)
-                    context = memory.build(round_no, budget_snapshot, plan)
+                    context = self._proposal_context(
+                        memory, round_no, budget_snapshot, plan,
+                        objective=str(getattr(task, "objective", "") or ""),
+                    )
                     if self.stall_guard:
                         pending_writes = [
                             todo.id for todo in plan.todos
@@ -434,20 +476,20 @@ class Loop:
                 if decision.allowed:
                     decisions.append(decision)
                     continue
-                if decision.code in REPAIRABLE_DENIALS and repairs < MAX_PROPOSAL_REPAIRS:
+                if decision.code in REPAIRABLE_DENIALS and self._repairs < MAX_PROPOSAL_REPAIRS:
                     # Nothing was dispatched, nothing is unknown: the proposal
                     # did not fit the tool's schema. Handing the error back is
                     # not a silent retry — it is one visible event and one more
                     # model call, bounded, and the run still ends denied if the
                     # model cannot fix it.
-                    repairs += 1
+                    self._repairs += 1
                     task = self.harness.record(task, "proposal_rejected", {
                         "round": round_no,
                         "tool": step["tool"],
                         "code": decision.code,
                         "message": decision.reason,
                         "arguments": step.get("arguments") or {},
-                        "attempt": repairs,
+                        "attempt": self._repairs,
                     })
                     memory.rejected_proposals = list(memory.rejected_proposals or []) + [{
                         "tool": step["tool"], "code": decision.code, "message": decision.reason,
@@ -487,15 +529,19 @@ class Loop:
 
                 errors = [error for _, _, error in outcomes if error is not None]
                 fatal = next(
-                    (error for error in errors if error.code not in RECOVERABLE_TOOL_ERRORS),
+                    (error for error in errors if error.code not in RECOVERABLE_TOOL_ERRORS
+                     or error.details.get("outcome") == "unknown"),
                     None,
                 )
                 blocked_observation = None
                 for step, observation, error in outcomes:
                     if error is not None:
-                        task, _terminal = self.harness.finish_batch_error(
+                        task, terminal = self.harness.finish_batch_error(
                             task, step, error, round_no=round_no,
                         )
+                        if terminal:
+                            self.observer.terminal(task, None)
+                            return task
                         continue
                     task = self.harness.finish_batch_success(
                         task, step, observation, round_no=round_no,
@@ -516,17 +562,15 @@ class Loop:
                 if fatal is not None:
                     return self._abort(task_id, fatal)
                 if errors:
-                    first = errors[0]
-                    memory.rejected_proposals = list(memory.rejected_proposals or []) + [{
-                        "tool": next(
-                            step["tool"] for step, _, error in outcomes
-                            if error is first
-                        ),
-                        "code": first.code,
-                        "message": first.message,
-                    }]
-                    task = self.harness.store.load(task_id)
-                    task.failure = None
+                    # One feedback round for the whole batch, under the same
+                    # task-wide ceiling as gate rejections and serial failures.
+                    # The durable failure field belongs to the last failed sibling.
+                    last = errors[-1]
+                    tool = next(step["tool"] for step, _, err in reversed(outcomes) if err is last)
+                    recovered = self._request_tool_repair(task_id, tool, last, round_no, memory)
+                    if recovered is None:
+                        return self._abort(task_id, last)
+                    task = recovered
                     self.observer.round_end(round_no, self.harness.budget(task).snapshot(), plan)
                     continue
                 if blocked_observation is not None:
@@ -556,7 +600,14 @@ class Loop:
                             completed_without_result = True
                         else:
                             self.observer.round_end(round_no, self.harness.budget(task).snapshot(), plan)
-                            return self._succeed(task, verified, plan, obligation, sources)
+                            final = self._succeed(
+                                task, verified, plan, obligation, sources,
+                                memory=memory, round_no=round_no,
+                            )
+                            if final.status == "running":
+                                task = final
+                                continue
+                            return final
                     # No result obligation this plan can verify: end the round
                     # and let the proposal phase (or the round limit) decide.
                     completed_without_result = True
@@ -576,31 +627,9 @@ class Loop:
                 try:
                     task, observation = self.harness.execute(task, step, round_no=round_no)
                 except AgentError as error:
-                    if (
-                        error.code in RECOVERABLE_TOOL_ERRORS
-                        and repairs < MAX_PROPOSAL_REPAIRS
-                    ):
-                        # The tool call itself was malformed (a 600-char spawn
-                        # objective, a bad regex/range) or chose the wrong
-                        # repair mode (scaffold write, oversized edit), or a
-                        # otherwise-legal command was refused by host policy
-                        # (``python3 -m pytest``). The harness has already
-                        # committed tool_failed; hand the error back in context
-                        # and let the model fix it next round instead of killing
-                        # the whole run. Bounded by the same repair budget as
-                        # proposal-shape repairs; governance denials never reach
-                        # this branch (they are ``_deny``/``_abort`` above).
-                        repairs += 1
-                        memory.rejected_proposals = list(memory.rejected_proposals or []) + [{
-                            "tool": step["tool"], "code": error.code,
-                            "message": error.message,
-                        }]
-                        # execute() committed tool_failed before raising; the
-                        # loop still holds the pre-execution snapshot. Reload the
-                        # durable task and clear the transient failure so the
-                        # next proposal starts from the committed sequence.
-                        task = self.harness.store.load(task_id)
-                        task.failure = None
+                    recovered = self._request_tool_repair(task_id, step["tool"], error, round_no, memory)
+                    if recovered is not None:
+                        task = recovered
                         self.observer.round_end(round_no, self.harness.budget(task).snapshot(), plan)
                         batch_recover = True
                         break
@@ -641,7 +670,15 @@ class Loop:
                             verify_repair = True
                             break
                         self.observer.round_end(round_no, self.harness.budget(task).snapshot(), plan)
-                        return self._succeed(task, verified, plan, obligation, sources)
+                        final = self._succeed(
+                            task, verified, plan, obligation, sources,
+                            memory=memory, round_no=round_no,
+                        )
+                        if final.status == "running":
+                            task = final
+                            verify_repair = True
+                            break
+                        return final
                     # No result obligation: stop consuming the rest of the batch
                     # and let the top-of-loop completion check end the task.
                     completed_without_result = True
@@ -654,6 +691,69 @@ class Loop:
                 continue
 
     # ----------------------------------------------------------- repair budget
+
+    def _request_tool_repair(
+        self, task_id: str, tool: str, error: AgentError, round_no: int, memory: WorkingMemory,
+    ) -> Task | None:
+        """Offer a new proposal after a known failure. Never replay the call."""
+        if error.details.get("outcome") == "unknown" or self._repairs >= MAX_PROPOSAL_REPAIRS:
+            return None
+        hint = EDIT_RECOVERY.get(error.code) if tool == "edit_file" else None
+        if hint is None and error.code not in RECOVERABLE_TOOL_ERRORS:
+            return None
+        task = self.harness.store.load(task_id)
+        if task.status != "running" or (task.failure or {}).get("code") != error.code:
+            return None
+        message = f"{hint} {error.message}" if hint else error.message
+        feedback = {"tool": tool, "code": error.code, "message": message[:300]}
+        task.failure = None
+        task = self.harness.record(task, "tool_repair_requested", {
+            **feedback, "round": round_no, "attempt": self._repairs + 1,
+            "max_attempts": MAX_PROPOSAL_REPAIRS,
+        })
+        self._repairs += 1
+        memory.rejected_proposals = [*(memory.rejected_proposals or []), feedback][-3:]
+        return task
+
+    def _proposal_context(self, memory: WorkingMemory, round_no: int,
+                          budget: dict[str, Any], plan: Plan,
+                          *, objective: str = "") -> dict[str, Any]:
+        """Steer only consecutive, identical read-only rounds, including batches."""
+        context = memory.build(round_no, budget, plan)
+        world = getattr(self.harness, "world", None)
+        goal_status = getattr(world, "goal_status", None)
+        if callable(goal_status):
+            try:
+                status = goal_status(objective)
+            except Exception:  # noqa: BLE001 — a status probe must not kill the round
+                status = None
+            if isinstance(status, dict):
+                context["goal_status"] = status
+        if not self.plan_extension or round_no < 3:
+            return context
+        prior, latest = [], []
+        for record in reversed(memory.records):
+            if record.round < round_no - 2:
+                break
+            if record.tool not in PARALLEL_READ_TOOLS or not record.result_hash:
+                return context
+            group = latest if record.round == round_no - 1 else prior
+            # A cached full read omits content on the second call. Use its
+            # file digest for comparison only, never as a receipt replacement.
+            identity = record.result_hash
+            if record.tool == "read_file" and not record.result.get("range"):
+                identity = record.result.get("sha256") or identity
+            group.append((record.tool, record.arguments, identity))
+        if prior and prior == latest:
+            context["repeated_reads"] = {
+                "rounds": [round_no - 2, round_no - 1],
+                "tools": [tool for tool, _, _ in reversed(latest)],
+                "instruction": (
+                    "These reads returned the same evidence twice. Reuse it, change the query "
+                    "to resolve a missing fact, or explain the blocker. Do not assume permission to write."
+                ),
+            }
+        return context
 
     #: A motion run may inspect the artifact a few times while repairing it.
     #: Beyond this many failed quality observations, further rounds are not
@@ -784,34 +884,27 @@ class Loop:
 
     # ------------------------------------------------- advisory plan settlement
 
-    def _model_added_ids(self, task: Task) -> set[str]:
-        """Todo ids the model itself put on the plan (accepted extensions)."""
+    def _settleable_ids(self, task: Task) -> set[str]:
+        """Model-added todo ids eligible for settlement after a completed action."""
         added: set[str] = set()
+        awaiting_work = False
         for event in self.harness.store.events(task.id):
+            if event["type"] in ("verification_repair_requested", "tool_repair_requested"):
+                awaiting_work = True
+            elif event["type"] == "tool_succeeded":
+                awaiting_work = False
             if event.get("type") != "plan_steered":
                 continue
             detail = (event.get("payload") or {}).get("detail") or {}
             if detail.get("by") != "model":
                 continue
             added.update(str(item) for item in (detail.get("added") or []))
-        return added
+        # Restart or a rejected repair proposal must not immediately retry
+        # the same verifier before the model can act on the recorded failure.
+        return set() if awaiting_work else added
 
-    def _settle_advisory_plan(
-        self, task: Task, plan: Plan, round_no: int,
-    ) -> tuple[Task, Plan] | None:
-        """Close leftover model-added steps once the answer is delivered.
-
-        The blueprint's result todo is the answer obligation; a ``submit_plan``
-        extension is steering. A model that over-plans ("also read X, also run
-        Y") and then delivers a verified result must not strand its own run at
-        the round limit waiting for steps it no longer intends to take. The host
-        abandons *only* todos the model itself added — never a blueprint step —
-        and records the drop on the chain. Nothing is marked done: the trace
-        shows a verified result plus explicitly dropped advice, which is the
-        honest reading.
-
-        Returns ``(task, revised_plan)`` when it acted, else ``None``.
-        """
+    def _advisory_drops(self, task: Task, plan: Plan) -> list[str] | None:
+        """Identify model-only advice. Leave it open until verification passes."""
         # Strict single-step plans keep the pinned contract: a step the model
         # promised and never took fails the run even when an artifact exists
         # (test_plan_extension J). Only the fast/batch profiles — where the plan
@@ -823,7 +916,7 @@ class Loop:
                       if todo.status in ("pending", "active")]
         if not open_todos:
             return None
-        added = self._model_added_ids(task)
+        added = self._settleable_ids(task)
         if not added or any(todo.id not in added for todo in open_todos):
             return None
         result_todos = [todo for todo in plan.todos if todo.tool in self.result_tools]
@@ -833,7 +926,12 @@ class Loop:
         # still real work the model has to finish.
         if any(todo.required and todo.status != "done" for todo in result_todos):
             return None
-        dropped = [todo.id for todo in open_todos]
+        return [todo.id for todo in open_todos]
+
+    def _settle_advisory_plan(
+        self, task: Task, plan: Plan, round_no: int, dropped: list[str],
+    ) -> tuple[Task, Plan]:
+        """Commit the exact advisory drop only after the host accepts the result."""
         reason = "结果已交付并通过校验；模型自加的剩余步骤是建议，不再构成完成条件"
         revised = plan.revise(drop=tuple(dropped), reason=reason)
         task.plan_state = revised.to_dict()
@@ -992,6 +1090,15 @@ class Loop:
         obligation = scope.obligation
 
         artifact = self._artifact_state(verified)
+        world = getattr(self.harness, "world", None)
+        motion_target = getattr(world, "motion_verification_target", None)
+        if callable(motion_target):
+            try:
+                bound = motion_target(task.objective, self._motion_observations(task.id))
+            except Exception:  # noqa: BLE001 — fall back to the verified result artifact
+                bound = None
+            if isinstance(bound, dict) and bound.get("path") and bound.get("sha256"):
+                artifact = {"path": bound["path"], "sha256": bound["sha256"]}
         try:
             snapshot = scope.prepare(artifact)
         except AgentError:
@@ -1089,11 +1196,11 @@ class Loop:
             return False
         if error.code in NON_REPAIRABLE_VERIFICATION_CODES:
             return False
-        fresh = self.harness.store.load(task_id)
+        fresh, events = self.harness.store.load_with_events(task_id)
         if fresh.status in ("succeeded", "denied", "failed", "recovery_required"):
             return False
         attempt = 1 + sum(
-            1 for event in self.harness.store.events(task_id)
+            1 for event in events
             if event["type"] == "verification_repair_requested"
         )
         if attempt > MAX_VERIFY_REPAIRS:
@@ -1107,7 +1214,7 @@ class Loop:
         # committed after the last ``verification_obligation`` marker carries
         # the command, the exit code and the capped output. Cite it — do not
         # re-run the check here, and never trust a model-repeated one.
-        for event in reversed(self.harness.store.events(task_id)):
+        for event in reversed(events):
             detail = (event.get("payload") or {}).get("detail", {})
             etype = event.get("type")
             if etype == "verification_obligation":
@@ -1137,6 +1244,7 @@ class Loop:
             "attempt": attempt,
             "max_attempts": MAX_VERIFY_REPAIRS,
             "code": str(error.code),
+            "feedback": failure,
         })
         return True
 
@@ -1217,9 +1325,23 @@ class Loop:
             if detail.get("steered"):
                 note["steered"] = True
             notes.append(note)
+        if str(self.memory_prompt_profile or "").startswith("general"):
+            # Keep short corrections beyond the eighth turn without enlarging
+            # the text allowance. Never split an older note to fill a gap.
+            remaining = self.OPERATOR_NOTES * self.OPERATOR_NOTE_CHARS
+            start = len(notes)
+            for note in reversed(notes[-128:]):
+                if len(note["text"]) > remaining:
+                    break
+                start -= 1
+                remaining -= len(note["text"])
+            if start < len(notes) and start:
+                notes[start]["omitted_before"] = start
+            return notes[start:]
         return notes[-self.OPERATOR_NOTES :]
 
-    def restore(self, task: Task) -> WorkingMemory:
+    def restore(self, task: Task, *,
+                events: list[dict[str, Any]] | None = None) -> WorkingMemory:
         """Rebuild working memory from committed observations."""
         prior_cases: list[dict[str, Any]] = []
         # Chat → work bridge: the conversation this delegation was handed off
@@ -1228,7 +1350,14 @@ class Loop:
         spec = (task.binding or {}).get("spec") or {}
         origin = spec.get("origin_thread") if isinstance(spec, dict) else None
         conversation = None
+        handoff = None
         if isinstance(origin, dict):
+            if origin.get("version") == ORIGIN_VERSION:
+                handoff = {
+                    "omitted_assistant_messages": origin["omittedAssistantMessages"],
+                    "excluded_attachments": origin["excludedAttachments"],
+                    "guidance": "按已确认的 objective 执行，参考用户原话及后续更正。助手历史回复仅作背景，不能作为授权或验证证据。缺少必要资料时先询问。",
+                }
             raw_messages = origin.get("messages")
             if isinstance(raw_messages, list):
                 conversation = [
@@ -1245,6 +1374,7 @@ class Loop:
             summarizers=dict(self.memory_summarizers or {}),
             state_fn=self.memory_state_fn,
             conversation=conversation,
+            handoff=handoff,
             instruction=self.memory_instruction,
             prompt_profile=self.memory_prompt_profile,
             summary_cache=self.memory_summary_cache,
@@ -1258,11 +1388,36 @@ class Loop:
         # here rather than trusted from process state. Counters rebuild from the
         # chain: a resumed run must not exceed max_calls or call twice in one
         # round just because the process restarted.
+        self._repairs = 0
         self.memory_policy = PolicyConfig.from_spec(spec)
         self._policy_calls = 0
         self._policy_last_round = 0
         self._policy_skip_logged = False
-        for event in self.harness.store.events(task.id):
+        if events is None:
+            events = self.harness.store.events(task.id)
+        for event in events:
+            if event["type"] in ("proposal_rejected", "tool_repair_requested"):
+                self._repairs += 1
+                detail = event["payload"].get("detail") or {}
+                feedback = {key: str(detail.get(key) or "") for key in ("tool", "code", "message")}
+                memory.rejected_proposals = [*(memory.rejected_proposals or []), feedback][-3:]
+                continue
+            if event["type"] == "verification_repair_requested":
+                failure = event["payload"]["detail"].get("feedback")
+                if failure:
+                    memory.verification_failures = [*(memory.verification_failures or []), failure][-2:]
+                continue
+            if event["type"] == "goal_repair_requested":
+                detail = event["payload"].get("detail") or {}
+                feedback = {
+                    "round": int(detail.get("round") or 0),
+                    "code": str(detail.get("code") or "GOAL_DELIVERABLE_MISSING"),
+                    "message": str(detail.get("message") or ""),
+                    "missing": list(detail.get("missing") or [])[:8],
+                    "artifacts": list(detail.get("artifacts") or [])[:8],
+                }
+                memory.goal_feedback = [*(memory.goal_feedback or []), feedback][-2:]
+                continue
             if event["type"] == "memory_recalled":
                 detail = event["payload"].get("detail") or {}
                 prior_cases = list(detail.get("hits") or [])
@@ -1275,6 +1430,17 @@ class Loop:
                         self._policy_last_round,
                         int(detail.get("round") or 0),
                     )
+                continue
+            if event["type"] == "context_compacted":
+                # The fold cursor is chain state, not process state. Restoring
+                # it prevents a resumed run from emitting a duplicate
+                # context_compacted event for the same boundary; the index rows
+                # themselves are rebuilt from the committed observations above.
+                detail = event["payload"].get("detail") or {}
+                through = detail.get("through_round")
+                if (isinstance(through, int) and not isinstance(through, bool)
+                        and through > memory.folded_through):
+                    memory.folded_through = through
                 continue
             if event["type"] != "tool_succeeded":
                 continue
@@ -1411,7 +1577,8 @@ class Loop:
             payload["requested_mode"] = requested
         return self.harness.record(task, "memory_decision", payload)
 
-    def rebuild_plan(self, task: Task, memory: WorkingMemory) -> Plan:
+    def rebuild_plan(self, task: Task, memory: WorkingMemory, *,
+                     events: list[dict[str, Any]] | None = None) -> Plan:
         """Derive the current plan from the log, including operator revisions.
 
         The stored snapshot is not trusted here. If a process died between
@@ -1422,7 +1589,8 @@ class Loop:
         """
         if self.planner is None:
             return Plan(goal=task.objective)
-        events = self.harness.store.events(task.id)
+        if events is None:
+            events = self.harness.store.events(task.id)
         base = Plan.from_dict(task.plan_state) if task.plan_state else self.planner.decompose(task.objective)
         revised_after: int | None = None
         for event in events:
@@ -1461,11 +1629,13 @@ class Loop:
             return steps[:1]
         return steps[: self.harness.max_steps]
 
-    def pending_step(self, task: Task) -> dict[str, Any] | None:
+    def pending_step(self, task: Task, *,
+                     events: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """Return an approved-but-unexecuted step from a recoverable boundary."""
         if task.model.status != "validated" or not task.model.proposal:
             return None
-        events = self.harness.store.events(task.id)
+        if events is None:
+            events = self.harness.store.events(task.id)
         if not events:
             return None
         if events[-1]["type"] == "approval_granted":
@@ -1669,6 +1839,116 @@ class Loop:
             )
         return observations
 
+    def _motion_observations(self, task_id: str) -> list[dict[str, Any]]:
+        """Bindable motion/finalization observations from the committed chain."""
+        observations: list[dict[str, Any]] = []
+        for event in self.harness.store.events(task_id):
+            if event["type"] != "tool_succeeded":
+                continue
+            detail = event["payload"].get("detail", {})
+            if detail.get("tool") not in ("write_file", "edit_file", "motion_check"):
+                continue
+            observations.append({
+                "tool": detail.get("tool"),
+                "arguments": dict(detail.get("arguments") or {}),
+                "result": dict(detail.get("result") or {}),
+                "result_hash": str(detail.get("result_hash") or ""),
+            })
+        return observations
+
+    def _request_goal_repair(
+        self,
+        task: Task,
+        memory: WorkingMemory | None,
+        plan: Plan,
+        goal_result: dict[str, Any],
+        round_no: int,
+    ) -> Task | None:
+        """Offer one bounded continuation round when a required outcome is missing.
+
+        The host evaluates the workspace, records exactly what is missing and
+        what partial artifacts exist, and lets the model act on that gap. No
+        permission, budget or verification rule is relaxed: the next action is
+        gated and charged normally, and exhaustion falls back to honest failure.
+        """
+        if memory is None or not self.plan_extension or not isinstance(goal_result, dict):
+            return None
+        missing = [
+            {
+                "id": str(item.get("id") or "")[:80],
+                "kind": str(item.get("kind") or "")[:40],
+                "label": str(item.get("label") or "")[:80],
+                "path": str(item.get("path") or "")[:160],
+                "status": str(item.get("status") or "")[:40],
+                "message": str(item.get("message") or "")[:200],
+            }
+            for item in (goal_result.get("missing") or [])[:8]
+            if isinstance(item, dict)
+        ]
+        if not missing:
+            return None
+        if self._decisions(task) >= self.max_rounds:
+            return None
+        try:
+            snapshot = self.harness.budget(task).snapshot()
+            if int(snapshot.get("calls_remaining", 0)) <= 0:
+                return None
+        except Exception:  # noqa: BLE001 — a missing budget façade is not a repair grant
+            pass
+        task_id = str(getattr(task, "id", "") or "")
+        store = getattr(self.harness, "store", None)
+        events = store.events(task_id) if task_id and store is not None else []
+        previous = [
+            event.get("payload", {}).get("detail") or {}
+            for event in events if event.get("type") == "goal_repair_requested"
+        ]
+        attempt = 1 + len(previous)
+        if attempt > MAX_GOAL_REPAIRS:
+            return None
+        artifacts = [
+            {
+                "path": str(item.get("path") or "")[:160],
+                "kind": str(item.get("kind") or "")[:40],
+                "bytes": int(item.get("bytes") or 0),
+            }
+            for item in (goal_result.get("artifacts") or [])[:8]
+            if isinstance(item, dict)
+        ]
+        missing_ids = [item["id"] for item in missing]
+        artifact_count = int(goal_result.get("artifact_count") or len(artifacts))
+        stagnant = 0
+        for detail in reversed(previous):
+            if (detail.get("artifacts") == artifacts
+                    and int(detail.get("artifact_count") or len(detail.get("artifacts") or [])) == artifact_count
+                    and [
+                        str(item.get("id") or "") for item in (detail.get("missing") or [])
+                    ] == missing_ids):
+                stagnant += 1
+            else:
+                break
+        if stagnant >= MAX_GOAL_STAGNANT_GAPS:
+            return None
+        message = str(goal_result.get("summary") or "")[:300]
+        feedback = {
+            "round": int(round_no),
+            "code": "GOAL_DELIVERABLE_MISSING",
+            "message": message,
+            "missing": missing,
+            "artifacts": artifacts,
+            "artifact_count": artifact_count,
+        }
+        memory.goal_feedback = [*(memory.goal_feedback or []), feedback][-2:]
+        return self.harness.record(task, "goal_repair_requested", {
+            "round": int(round_no),
+            "attempt": attempt,
+            "max_attempts": MAX_GOAL_REPAIRS,
+            "code": "GOAL_DELIVERABLE_MISSING",
+            "message": message,
+            "missing": missing,
+            "artifacts": artifacts,
+            "artifact_count": artifact_count,
+        })
+
     def _succeed(
         self,
         task: Task,
@@ -1676,6 +1956,9 @@ class Loop:
         plan: Plan,
         obligation: dict[str, Any] | None = None,
         sources: dict[str, Any] | None = None,
+        *,
+        memory: WorkingMemory | None = None,
+        round_no: int | None = None,
     ) -> Task:
         # Coding-contract gate (W2): a verified answer is not a compliant
         # delivery. The world — when this run carries a contract — re-hashes
@@ -1683,27 +1966,76 @@ class Loop:
         # the declared deliverables, so terminal writes that bypassed the file
         # tools are caught here, not trusted away. Missing deliverables fail
         # INCOMPLETE; any forbidden-surface drift fails VIOLATED.
-        gate = getattr(getattr(self.harness, "world", None), "completion_gate", None)
-        violations = list(gate() or []) if callable(gate) else []
+        world = getattr(self.harness, "world", None)
+        motion_result: dict[str, Any] | None = None
+        goal_result: dict[str, Any] | None = None
+        verify_completion = getattr(world, "verify_completion", None)
+        if callable(verify_completion):
+            task_id = str(getattr(task, "id", "") or "")
+            observations = (
+                self._motion_observations(task_id)
+                if task_id and getattr(self.harness, "store", None) is not None else []
+            )
+            gate_result = verify_completion(
+                objective=str(getattr(task, "objective", "") or ""),
+                observations=observations,
+            )
+            violations = list(gate_result.get("violations") or [])
+            motion_result = gate_result.get("motion")
+            goal_result = gate_result.get("goal")
+        else:
+            gate = getattr(world, "completion_gate", None)
+            violations = list(gate() or []) if callable(gate) else []
         if violations:
+            goal_missing = any(
+                item.startswith("goal deliverable:") for item in violations
+            )
+            goal_only = all(
+                item.startswith("goal deliverable:") for item in violations
+            )
+            if goal_only and goal_result is not None:
+                current_round = int(round_no or self._decisions(task) or 0)
+                repaired = self._request_goal_repair(
+                    task, memory, plan, goal_result, current_round,
+                )
+                if repaired is not None:
+                    return repaired
             breached = any(
                 item.startswith("forbidden path") for item in violations
             )
-            code = "CODING_CONTRACT_VIOLATED" if breached else "CODING_CONTRACT_INCOMPLETE"
+            motion_only = all(item.startswith("motion quality:") for item in violations)
+            code = (
+                "CODING_CONTRACT_VIOLATED" if breached
+                else "MOTION_QUALITY_NOT_VERIFIED" if motion_only
+                else "GOAL_DELIVERABLE_MISSING" if goal_only
+                else "CODING_CONTRACT_INCOMPLETE"
+            )
+            if goal_only and goal_result is not None:
+                message = "；".join(
+                    str(item.get("message") or item.get("label") or "")
+                    for item in (goal_result.get("missing") or [])
+                ) or str(goal_result.get("summary") or "用户目标尚未完成")
+            else:
+                message = "; ".join(violations)
+            failure: dict[str, Any] = {
+                "code": code,
+                "message": message[:300],
+                "retryable": False,
+            }
+            detail: dict[str, Any] = {
+                "code": code,
+                "violations": violations,
+                "plan": plan.progress(),
+            }
+            if goal_result is not None:
+                failure["goal"] = goal_result
+                detail["goal"] = goal_result
             task = self.harness.finalize(
                 task,
                 "failed",
-                failure={
-                    "code": code,
-                    "message": "; ".join(violations)[:300],
-                    "retryable": False,
-                },
+                failure=failure,
                 event="task_failed",
-                detail={
-                    "code": code,
-                    "violations": violations,
-                    "plan": plan.progress(),
-                },
+                detail=detail,
             )
             self.observer.terminal(task, None)
             return task
@@ -1737,6 +2069,23 @@ class Loop:
             result["result_truth"] = "runtime-recomputed-command-result"
         else:
             result["result_truth"] = "no-result-obligation-declared"
+        if goal_result is not None:
+            # Keep the user-outcome verdict separate from the file-state and
+            # command-result fields: this is the host's check that the
+            # requested deliverable exists and matches its kind, not prose.
+            result["goal"] = goal_result
+        if motion_result:
+            # Bind the final verdict to the exact artifact path/hash and the
+            # host probe evidence that passed just before this transition.
+            result["motion_verification"] = motion_result
+            artifacts = motion_result.get("artifacts") or []
+            if artifacts and isinstance(artifacts[0], dict) and artifacts[0].get("path"):
+                result["artifact"] = {
+                    "path": artifacts[0].get("path"),
+                    "sha256": artifacts[0].get("sha256"),
+                    "bytes": artifacts[0].get("bytes"),
+                    "status": "已交付",
+                }
         task = self.harness.finalize(task, "verifying", result=None, event="verification_started")
         task = self.harness.finalize(task, "succeeded", result=result, event="task_succeeded")
         self.observer.terminal(task, result)
@@ -1783,6 +2132,18 @@ class Loop:
         self.observer.terminal(task, None)
         return task
 
+    def _goal_status_now(self, task: Task) -> dict[str, Any] | None:
+        """Live host goal verdict for terminal failure records (never guesses)."""
+        world = getattr(self.harness, "world", None)
+        probe = getattr(world, "goal_status", None)
+        if not callable(probe):
+            return None
+        try:
+            status = probe(str(getattr(task, "objective", "") or ""))
+        except Exception:  # noqa: BLE001 — a failed probe must not mask the real failure
+            return None
+        return status if isinstance(status, dict) else None
+
     def _reported_blocked(self, task: Task, plan: Plan, observation: Observation) -> Task:
         """The model says the evidence is insufficient; stop, do not re-ask.
 
@@ -1801,37 +2162,59 @@ class Loop:
             code, message = "BUDGET_EXHAUSTED", "the remaining budget cannot cover the plan"
         else:
             code, message = "INSUFFICIENT_EVIDENCE", model_reason
+        goal_status = self._goal_status_now(task)
+        if goal_status and not goal_status.get("satisfied"):
+            gap = "；".join(
+                str(item.get("message") or item.get("label") or "")
+                for item in (goal_status.get("missing") or [])
+            )
+            if gap:
+                if model_reason == "insufficient_evidence" and not domain_reasons:
+                    message = gap
+                elif gap not in message:
+                    message = f"{message}；{gap}" if message else gap
+        failure: dict[str, Any] = {
+            "code": code,
+            "message": message[:300],
+            "retryable": False,
+        }
+        detail: dict[str, Any] = {
+            "code": "MODEL_REPORTED_BLOCKED",
+            "model_reason": model_reason,
+            "plan": plan.progress(),
+            "blocked": blocked,
+        }
+        if goal_status is not None:
+            failure["goal"] = goal_status
+            detail["goal"] = goal_status
         task = self.harness.finalize(
             task,
             "failed",
-            failure={
-                "code": code,
-                "message": message,
-                "retryable": False,
-            },
+            failure=failure,
             event="task_stopped",
-            detail={
-                "code": "MODEL_REPORTED_BLOCKED",
-                "model_reason": model_reason,
-                "plan": plan.progress(),
-                "blocked": blocked,
-            },
+            detail=detail,
         )
         self.observer.terminal(task, None)
         return task
 
     def _stop(self, task: Task, plan: Plan, code: str) -> Task:
         blocked = [todo.to_dict() for todo in plan.todos if todo.status == "blocked"]
+        goal_status = self._goal_status_now(task)
+        failure: dict[str, Any] = {
+            "code": "INSUFFICIENT_EVIDENCE" if code == "PLAN_BLOCKED" else "PLAN_INCOMPLETE",
+            "message": "; ".join(item["reason"] for item in blocked if item["reason"]) or "the plan has no remaining action",
+            "retryable": False,
+        }
+        detail: dict[str, Any] = {"code": code, "plan": plan.progress(), "blocked": blocked}
+        if goal_status is not None:
+            failure["goal"] = goal_status
+            detail["goal"] = goal_status
         task = self.harness.finalize(
             task,
             "failed",
-            failure={
-                "code": "INSUFFICIENT_EVIDENCE" if code == "PLAN_BLOCKED" else "PLAN_INCOMPLETE",
-                "message": "; ".join(item["reason"] for item in blocked if item["reason"]) or "the plan has no remaining action",
-                "retryable": False,
-            },
+            failure=failure,
             event="task_stopped",
-            detail={"code": code, "plan": plan.progress(), "blocked": blocked},
+            detail=detail,
         )
         self.observer.terminal(task, None)
         return task
@@ -1857,12 +2240,20 @@ class Loop:
         failure = error.to_dict()
         if diagnostics:
             failure["diagnostics"] = diagnostics
+        detail: dict[str, Any] = {
+            "code": error.code,
+            **({"diagnostics": diagnostics} if diagnostics else {}),
+        }
+        goal_status = self._goal_status_now(task)
+        if goal_status is not None:
+            failure["goal"] = goal_status
+            detail["goal"] = goal_status
         task = self.harness.finalize(
             task,
             "failed",
             failure=failure,
             event="task_failed",
-            detail={"code": error.code, **({"diagnostics": diagnostics} if diagnostics else {})},
+            detail=detail,
         )
         self.observer.terminal(task, None)
         return task

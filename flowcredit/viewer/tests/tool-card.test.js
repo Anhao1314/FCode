@@ -88,6 +88,32 @@ test("browser_inspect 的截图作为证据预览，且 URL 转义", () => {
   assert.match(html, /Preview/);
 });
 
+test("browser_inspect 接受运行内截图，拒绝跨运行或额外参数", () => {
+  const scoped = toolCardHtml({
+    type: "tool", call_id: "c4b", name: "browser_inspect",
+    arguments: '{"url":"http://127.0.0.1:8665/"}', status: "ok",
+    result: {
+      title: "Preview",
+      screenshot: { url: "/api/browser/artifact?run=run-20261211-aa&path=a%2Fshot.png" },
+    },
+  });
+  assert.match(scoped, /chat-browser-shot/);
+  assert.match(scoped, /src="\/api\/browser\/artifact\?run=run-20261211-aa&amp;path=a%2Fshot\.png"/);
+
+  for (const url of [
+    "/api/browser/artifact?run=..%2Fother&path=a%2Fshot.png",
+    "/api/browser/artifact?run=run-20261211-aa&path=a%2Fshot.png&extra=1",
+    "/api/runs/r1/computer-frame?run=run-20261211-aa&path=before.png",
+  ]) {
+    const html = toolCardHtml({
+      type: "tool", call_id: "c4c", name: "browser_inspect",
+      arguments: '{"url":"http://127.0.0.1:8665/"}', status: "ok",
+      result: { title: "Preview", screenshot: { url } },
+    });
+    assert.doesNotMatch(html, /chat-browser-shot/, url);
+  }
+});
+
 test("computer_act 展示电脑截图与应用上下文", () => {
   const html = toolCardHtml({
     type: "tool", call_id: "c6", name: "computer_act",

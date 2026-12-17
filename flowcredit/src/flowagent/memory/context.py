@@ -27,8 +27,9 @@ from ..core.observation import Observation, SourceTrust, VALID_SUMMARY_POLICIES
 
 __all__ = [
     "DEFAULT_INSTRUCTION", "DEFAULT_SUMMARY_MAX_DEPTH", "DEFAULT_SUMMARY_HEAD",
-    "DEFAULT_SUMMARY_TAIL", "RAW_MAX_CHARS", "ObservationRecord", "SourceTrust",
-    "WorkingMemory", "default_summarize", "detailed_summarize", "raw_summarize",
+    "DEFAULT_SUMMARY_TAIL", "RAW_MAX_CHARS", "OBSERVATION_ARGUMENTS_MAX_CHARS",
+    "ObservationRecord", "SourceTrust", "WorkingMemory", "default_summarize",
+    "detailed_summarize", "raw_summarize", "summarize_observation_arguments",
     "summarizer_for",
 ]
 
@@ -40,6 +41,17 @@ DEFAULT_SUMMARY_HEAD = 200
 DEFAULT_SUMMARY_TAIL = 200
 #: "raw" 策略的单条截断上限:不做结构化压缩,只防失控。
 RAW_MAX_CHARS = 4_000
+
+#: 观测参数投影:参数是工具调用的输入证据,不是模型输出。小参数原样保留;
+#: 超过该字符数(规范化 JSON 计)时按字段保留头尾与哈希,避免一次超长
+#: write_file/edit_file 让整个观测行压过上下文预算,导致同轮所有观测被折叠。
+OBSERVATION_ARGUMENTS_MAX_CHARS = 1_200
+OBSERVATION_ARGUMENT_STRING_HEAD = 160
+OBSERVATION_ARGUMENT_STRING_TAIL = 120
+OBSERVATION_ARGUMENT_MAX_KEYS = 24
+OBSERVATION_ARGUMENT_MAX_ITEMS = 12
+OBSERVATION_ARGUMENT_MAX_DEPTH = 4
+OBSERVATION_ARGUMENT_FALLBACK_MAX_CHARS = 4_000
 
 #: The kernel's default protocol wording. Read-only by construction, which is
 #: exactly what the finance reference workload is: the frozen v10 prompt was
@@ -54,9 +66,129 @@ DEFAULT_INSTRUCTION = (
 )
 
 
+def _short_argument_value(value: Any, limit: int = 24) -> str:
+    """Bounded scalar preview for index rows without materialising big values."""
+    if isinstance(value, str):
+        return value[:limit]
+    if isinstance(value, dict):
+        keys = list(value)[:4]
+        return "{" + ",".join(str(key) for key in keys) + "}"[:limit]
+    if isinstance(value, (list, tuple)):
+        return f"[{len(value)} items]"[:limit]
+    return str(value)[:limit]
+
+
 def _arguments_head(arguments: dict[str, Any], limit: int = 80) -> str:
-    flat = " ".join(f"{key}={str(value)[:24]}" for key, value in arguments.items())
+    if not isinstance(arguments, dict):
+        return _short_argument_value(arguments, limit)
+    flat = " ".join(
+        f"{key}={_short_argument_value(value)}" for key, value in arguments.items()
+    )
     return flat[:limit]
+
+
+def _argument_digest(value: Any) -> tuple[int, str]:
+    text = canonical_json(value)
+    return len(text), hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _project_argument_value(value: Any, depth: int = 0) -> Any:
+    """Project one argument value into a bounded, hash-linked preview.
+
+    Small values are returned unchanged. Long strings keep a head/tail plus
+    length and SHA-256 of the exact original string; oversized containers keep
+    a bounded prefix/suffix and a hash of the exact original container.
+    """
+    if isinstance(value, str):
+        if len(value) <= (OBSERVATION_ARGUMENT_STRING_HEAD
+                          + OBSERVATION_ARGUMENT_STRING_TAIL):
+            return value
+        return {
+            "truncated": True,
+            "chars": len(value),
+            "head": value[:OBSERVATION_ARGUMENT_STRING_HEAD],
+            "tail": value[-OBSERVATION_ARGUMENT_STRING_TAIL:],
+            "sha256": hashlib.sha256(value.encode("utf-8")).hexdigest(),
+        }
+    if isinstance(value, dict):
+        if depth >= OBSERVATION_ARGUMENT_MAX_DEPTH:
+            chars, digest = _argument_digest(value)
+            return {
+                "truncated": True,
+                "chars": chars,
+                "keys": [str(key) for key in list(value)[:12]],
+                "key_count": len(value),
+                "sha256": digest,
+            }
+        items = list(value.items())
+        projected: dict[str, Any] = {
+            str(key): _project_argument_value(item, depth + 1)
+            for key, item in items[:OBSERVATION_ARGUMENT_MAX_KEYS]
+        }
+        if len(items) > OBSERVATION_ARGUMENT_MAX_KEYS:
+            projected["__omitted_keys__"] = len(items) - OBSERVATION_ARGUMENT_MAX_KEYS
+        return projected
+    if isinstance(value, (list, tuple)):
+        if len(value) > OBSERVATION_ARGUMENT_MAX_ITEMS:
+            chars, digest = _argument_digest(value)
+            return {
+                "truncated": True,
+                "chars": chars,
+                "count": len(value),
+                "head": [
+                    _project_argument_value(item, depth + 1)
+                    for item in value[:6]
+                ],
+                "tail": [
+                    _project_argument_value(item, depth + 1)
+                    for item in value[-3:]
+                ],
+                "sha256": digest,
+            }
+        return [_project_argument_value(item, depth + 1) for item in value]
+    return value
+
+
+def summarize_observation_arguments(
+    arguments: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return ``(prompt_arguments, evidence_metadata)`` for an observation row.
+
+    The durable record and chain event keep the full arguments. When the
+    projection is lossy, the row carries ``arguments_truncated``,
+    ``arguments_chars`` and ``arguments_sha256`` so the model and later
+    recovery/recall can tell the preview is not the whole evidence and can
+    point at the original argument payload. Arguments at or below the cap are
+    returned byte-identical with empty metadata.
+    """
+    chars, digest = _argument_digest(arguments)
+    if chars <= OBSERVATION_ARGUMENTS_MAX_CHARS:
+        return arguments, {}
+    metadata = {
+        "arguments_truncated": True,
+        "arguments_chars": chars,
+        "arguments_sha256": digest,
+    }
+    if isinstance(arguments, dict):
+        projected: Any = {
+            str(key): _project_argument_value(value)
+            for key, value in list(arguments.items())[:OBSERVATION_ARGUMENT_MAX_KEYS]
+        }
+        if len(arguments) > OBSERVATION_ARGUMENT_MAX_KEYS:
+            projected["__omitted_keys__"] = (
+                len(arguments) - OBSERVATION_ARGUMENT_MAX_KEYS
+            )
+        if len(canonical_json(projected)) <= OBSERVATION_ARGUMENT_FALLBACK_MAX_CHARS:
+            return projected, metadata
+    original = canonical_json(arguments)
+    fallback = {
+        "truncated": True,
+        "chars": chars,
+        "head": original[:1_600],
+        "tail": original[-800:],
+        "sha256": digest,
+    }
+    return fallback, metadata
 
 
 def _clip(value: str) -> str:
@@ -77,12 +209,15 @@ _CACHE_CONTEXT_ORDER = (
     "instruction",
     "tools",
     "objective",
+    "handoff",
     "conversation",
     "prior_cases",
     "observations",
     "observation_index",
     "plan",
     "state",
+    "goal_status",
+    "goal_feedback",
     "operator_messages",
     "rejected_proposals",
     "verification_failures",
@@ -150,7 +285,8 @@ def default_summarize(result: dict[str, Any]) -> dict[str, Any]:
             scalars = [item for item in value if isinstance(item, (str, int, float, bool))]
             entry: dict[str, Any] = {"count": len(value)}
             if scalars:
-                entry["first"] = scalars[0]
+                first = scalars[0]
+                entry["first"] = first[:240] if isinstance(first, str) else first
             out[key] = entry
         elif isinstance(value, dict):
             out[key] = {"keys": sorted(value)[:8]}
@@ -170,15 +306,34 @@ def detailed_summarize(result: dict[str, Any]) -> dict[str, Any]:
             for key, value in result.items()}
 
 
+def _raw_bound(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        if len(value) > RAW_MAX_CHARS:
+            return {"head": value[:RAW_MAX_CHARS], "chars": len(value)}
+        return value
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        if depth >= 4:
+            return {"keys": [str(key)[:120] for key in list(value)[:8]]}
+        items = list(value.items())
+        out = {str(key)[:120]: _raw_bound(child, depth + 1) for key, child in items[:60]}
+        if len(items) > 60:
+            out["…"] = f"+{len(items)-60} keys omitted"
+        return out
+    if isinstance(value, (list, tuple)):
+        if depth >= 4:
+            return {"count": len(value)}
+        items = [_raw_bound(child, depth + 1) for child in list(value)[:60]]
+        if len(value) > 60:
+            items.append(f"…[+{len(value)-60} items]")
+        return items
+    return str(value)[:RAW_MAX_CHARS]
+
+
 def raw_summarize(result: dict[str, Any]) -> dict[str, Any]:
-    """"raw" 策略:不做结构化压缩,仅单条截断保护(RAW_MAX_CHARS)。"""
-    out: dict[str, Any] = {}
-    for key, value in result.items():
-        if isinstance(value, str) and len(value) > RAW_MAX_CHARS:
-            out[key] = {"head": value[:RAW_MAX_CHARS], "chars": len(value)}
-        else:
-            out[key] = value
-    return out
+    """"raw" 策略:不做结构化压缩,但递归限制任何嵌套字符串/列表。"""
+    return {str(key)[:120]: _raw_bound(value) for key, value in result.items()}
 
 
 def summarizer_for(spec) -> Callable[[dict[str, Any]], dict[str, Any]]:
@@ -347,6 +502,10 @@ class WorkingMemory:
     #: the model fixes the cause instead of the run dying on the first failed
     #: check — emitted only when non-empty, same byte-stability rule as above.
     verification_failures: list[dict[str, Any]] | None = None
+    #: Host goal-gate feedback from earlier rounds: which user-requested
+    #: deliverables are still missing and which intermediate artifacts exist.
+    goal_feedback: list[dict[str, Any]] | None = None
+    handoff: dict[str, Any] | None = None
 
     def record(self, round_no: int, observation: Observation,
                source_trust: "SourceTrust | None" = None,
@@ -495,6 +654,12 @@ class WorkingMemory:
 
         无 pin_policy 时语义与改动前等价:全部观测按非 pinned 处理,
         索引行内容一致(round/tool/arguments_head/result_hash)。
+
+        观测参数投影:durable 记录与链事件保留完整 arguments;进入 prompt 的
+        全量/摘要行在参数超过 OBSERVATION_ARGUMENTS_MAX_CHARS 时只保留有界
+        头尾与 arguments_chars/arguments_sha256,小参数原样不变。折叠可以把
+        全部非 pinned 观测（甚至全部观测）降为索引行:此时 inline 为空，
+        pending_compaction.inlined_from_round 记为 None，绝不访问 inline[-1]。
         """
         # P0-2:trust 字段只在选择了非默认 profile 的上下文中输出——
         # finance 参考负载的字节冻结(SFT 金色哈希)依赖缺省键的缺席语义;
@@ -526,23 +691,31 @@ class WorkingMemory:
                 # 后缀和 ≤ budget_left(等价于旧循环的首次下穿)。
                 threshold = used - budget_left
                 keep_from = bisect.bisect_left(self._np_prefix, threshold) + 1
-                if keep_from > len(np_rows):
-                    keep_from = len(np_rows)
-                inline = pinned_rows + np_rows[keep_from:]
+                keep_from = max(0, min(keep_from, len(np_rows)))
+                inline_non_pinned = np_rows[keep_from:]
+                inline = pinned_rows + inline_non_pinned
                 index_rows = [entry["index_row"]
                               for entry in self._prepared if not entry["pinned"]][:keep_from]
                 if index_rows:
                     last_folded = index_rows[-1]["round"]
                     if last_folded > self.folded_through:
+                        # All non-pinned observations can be folded (no inline
+                        # summary rows, and possibly no pinned rows either).
+                        # Never dereference inline[-1] here: record the honest
+                        # first still-inline non-pinned round, or None when the
+                        # index covers every non-pinned observation.
+                        first_inline = (
+                            inline_non_pinned[0].get("round")
+                            if inline_non_pinned else None
+                        )
                         self.pending_compaction = {
                             "from_round": index_rows[0]["round"],
                             "through_round": last_folded,
-                            "inlined_from_round": inline[-1].get("round",
-                                                                 round_no),
+                            "inlined_from_round": first_inline,
                             "folded_count": len(index_rows),
                             "pinned_count": len(pinned_rows),
                             "levels": {"full": len(pinned_rows),
-                                       "summary": len(inline) - len(pinned_rows),
+                                       "summary": len(inline_non_pinned),
                                        "index": len(index_rows)},
                         }
                         self.folded_through = last_folded
@@ -564,6 +737,8 @@ class WorkingMemory:
             context["prompt_profile"] = self.prompt_profile
         if index_rows:
             context["observation_index"] = index_rows
+        if self.handoff:
+            context["handoff"] = dict(self.handoff)
         if self.conversation:
             context["conversation"] = [
                 {"role": item.get("role"), "text": item.get("text")}
@@ -575,6 +750,7 @@ class WorkingMemory:
                 "round": int(item.get("round") or 0),
                 "text": str(item.get("text") or "")[:600],
                 **({"steered": True} if item.get("steered") else {}),
+                **({"omitted_before": item["omitted_before"]} if item.get("omitted_before") else {}),
             }
             for item in (self.operator_messages or [])
             if str(item.get("text") or "").strip()
@@ -606,6 +782,36 @@ class WorkingMemory:
                     "message": str(item.get("message") or "")[:200],
                 }
                 for item in self.verification_failures[-2:]
+            ]
+        if self.goal_feedback:
+            context["goal_feedback"] = [
+                {
+                    "round": int(item.get("round") or 0),
+                    "code": str(item.get("code") or "")[:100],
+                    "message": str(item.get("message") or "")[:300],
+                    "missing": [
+                        {
+                            "id": str(entry.get("id") or "")[:80],
+                            "kind": str(entry.get("kind") or "")[:40],
+                            "label": str(entry.get("label") or "")[:80],
+                            "path": str(entry.get("path") or "")[:160],
+                            "status": str(entry.get("status") or "")[:40],
+                            "message": str(entry.get("message") or "")[:200],
+                        }
+                        for entry in (item.get("missing") or [])[:8]
+                        if isinstance(entry, dict)
+                    ],
+                    "artifacts": [
+                        {
+                            "path": str(entry.get("path") or "")[:160],
+                            "kind": str(entry.get("kind") or "")[:40],
+                            "bytes": int(entry.get("bytes") or 0),
+                        }
+                        for entry in (item.get("artifacts") or [])[:8]
+                        if isinstance(entry, dict)
+                    ],
+                }
+                for item in self.goal_feedback[-2:]
             ]
         if self.prior_cases:
             context["prior_cases"] = [
@@ -660,10 +866,13 @@ class WorkingMemory:
             pinned = bool(self.pin_policy and self.pin_policy.should_pin(record))
             trust = ({"trust": record.source_trust.value}
                      if include_trust else {})
+            arguments, argument_meta = summarize_observation_arguments(
+                record.arguments)
             full = {
                 "round": record.round,
                 "tool": record.tool,
-                "arguments": record.arguments,
+                "arguments": arguments,
+                **argument_meta,
                 "result": raw_summarize({"result": record.result})["result"],
                 "result_hash": record.result_hash,
                 **trust,
@@ -671,7 +880,8 @@ class WorkingMemory:
             summary_row = {
                 "round": record.round,
                 "tool": record.tool,
-                "arguments": record.arguments,
+                "arguments": arguments,
+                **argument_meta,
                 "summary": self._summarise(record),
                 **trust,
             }

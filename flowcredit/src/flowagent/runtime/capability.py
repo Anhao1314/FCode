@@ -264,7 +264,17 @@ class HarnessCapabilityBridge:
                 stage=stage,
                 result_written=self.store.result_exists(),
             )
-            self.checks.prime_motion(after_context, observation.result)
+            observed_artifact = (
+                observation.result.get("artifact")
+                if isinstance(observation.result.get("artifact"), dict) else {}
+            )
+            observed_path = str(observed_artifact.get("path") or "")
+            observed_sha = str(observed_artifact.get("sha256") or "")
+            # Never prime a stale verdict under a newer artifact revision: the
+            # observation must name both the same path and the same bytes.
+            if ((not observed_path or observed_path == revision.path)
+                    and (not observed_sha or observed_sha == revision.sha256)):
+                self.checks.prime_motion(after_context, observation.result)
         self._finish_round()
         return revision
 
@@ -292,7 +302,25 @@ class HarnessCapabilityBridge:
                 path,
                 **({"times": self.host_verify_times_ms} if self.host_verify_times_ms else {}),
             )
+            probe_sha = str(raw.get("html_sha256") or "") if isinstance(raw, dict) else ""
+            changed = bool(isinstance(raw, dict) and raw.get("artifact_changed"))
+            after_revision = self.store.snapshot()
+            if after_revision.sha256 != revision.sha256:
+                changed = True
+            if probe_sha and probe_sha != revision.sha256:
+                changed = True
+            if changed:
+                return {
+                    "ok": False,
+                    "error": "HOST_QUALITY_ARTIFACT_CHANGED",
+                    "detail": {
+                        "expected_sha256": revision.sha256,
+                        "probe_sha256": probe_sha,
+                        "current_sha256": after_revision.sha256,
+                    },
+                }
             quality = merge_quality(analyze_motion(revision.content), raw)
+            quality["artifact"] = {"path": revision.path, "sha256": revision.sha256}
             self.final_quality = quality
             if self.checks is not None:
                 self.checks.record_quality(revision.sha256, quality)

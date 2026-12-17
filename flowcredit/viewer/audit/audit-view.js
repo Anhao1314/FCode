@@ -1,3 +1,4 @@
+import { integrityState } from "../core/gov-integrity.js";
 /* 审计台（发现账本）的纯渲染层 + 数据接线。
 
    四条 UI 原则在这里落地（与 mockup 一致）：
@@ -12,7 +13,7 @@
    直接覆盖；init() 只做 fetch 与事件接线。 */
 
 import { esc } from "../core/format.js";
-import { auditHashTarget } from "../core/work-surface.js";
+import { auditHashTarget } from "../core/work-surface.js?v=2";
 import { DISPOSITION_LABELS } from "../core/gov-cards.js";
 
 const OUTCOME_MAP = {
@@ -398,16 +399,48 @@ export function renderDisposition(finding, dir) {
   </div>`;
 }
 
+export function findingEvidenceHtml(finding, records = [], dir = "") {
+  if (!finding) return "";
+  const byId = new Map((records || []).map((record) => [record.poc_id, record]));
+  const refs = (finding.poc_refs || []).filter(Boolean);
+  if (!refs.length) {
+    return `<div class="gov-finding-evidence"><p class="dim">该发现没有 PoC 证据引用。</p></div>`;
+  }
+  const rows = refs.map((ref) => {
+    const record = byId.get(ref);
+    const replay = (record || {}).replay || {};
+    const outcome = record ? (replay.outcome || "finding") : "__evidence_missing__";
+    const runs = replay.runs;
+    const runsText = typeof runs === "string" ? runs : JSON.stringify(runs || {});
+    return `<details class="at-fevidence gov-fevidence">
+      <summary class="at-frow">
+        <span class="at-ftitle">${esc(ref)}</span>
+        ${outcomeBadge(outcome)}
+        <span class="grow"></span>
+        <span class="at-mono dim">${esc(String((record || {}).rule_id || "").slice(0, 40))}</span>
+      </summary>
+      <div class="at-fdetail">
+        <div class="at-kv"><span class="k">oracle</span><span class="v">${esc(record && record.oracle ? record.oracle.spec || "—" : "—")}</span></div>
+        <div class="at-kv"><span class="k">负对照</span><span class="v">${esc(record && record.negative_control ? record.negative_control.result || "—" : "—")}</span></div>
+        ${record && record.notes ? `<div class="at-kv"><span class="k">证据摘要</span><span class="v">${esc(String(record.notes).slice(0, 600))}</span></div>` : ""}
+        <div class="at-kv"><span class="k">重放</span><span class="v">${esc(runsText)} · 阈值 ${esc(replay.threshold || "—")}</span></div>
+        <div class="at-caps">${capabilityChips(record ? (record.capability_manifest || {}).declared : undefined)}</div>
+        <div class="at-kv"><span class="k">记录</span><span class="v mono">${esc(ref)}</span></div>
+      </div>
+    </details>`;
+  }).join("");
+  return `<div class="gov-finding-evidence" data-gov-evidence-for="${esc(finding.finding_id || "")}">
+    <div class="gov-evidence-head"><span>PoC 证据</span><span>${refs.length} 条</span></div>
+    ${rows}
+  </div>`;
+}
+
 export function renderChain(chain) {
   if (!chain || typeof chain !== "object") return "";
-  const events = chain.events || [];
-  if (!events.length) return "";
-  const status = chain.chain_intact
-    ? `<span class="at-badge at-ok">🔗 链完整</span>${
-        chain.verification === "link-only"
-          ? ' <span class="at-badge at-dim">仅链接校验</span>' : ""}`
-    : `<span class="at-badge at-bad">⚠ 链断裂</span>${
-        chain.tamper ? ` <span class="at-mono dim">${esc(String(chain.tamper).slice(0, 120))}</span>` : ""}`;
+  const events=Array.isArray(chain.events)?chain.events:[];
+  const state=integrityState(chain);
+  const status='<span class="at-badge at-'+state.tone+'">'+esc(state.text)+'</span>'+
+    (state.tone==="bad"&&chain.tamper?' <span class="at-mono dim">'+esc(String(chain.tamper).slice(0,120))+'</span>':"");
   const rows = events.map((event) => {
     const detail = event.payload && typeof event.payload === "object"
       ? Object.entries(event.payload)
@@ -456,7 +489,7 @@ export function renderSpecGap(report) {
 export function renderRegression(reg) {
   if (!reg || typeof reg !== "object") return "";
   const has = (key) => Array.isArray(reg[key]) && reg[key].length > 0;
-  if (!has("known") && !has("new") && !has("fixed") && !has("unverified") && !has("regressed")) return "";
+  if (!has("known") && !has("new") && !has("fixed") && !has("not_detected") && !has("unverified") && !has("regressed")) return "";
   const badge = (label, tone) => `<span class="at-badge at-${tone}">${esc(label)}</span>`;
   const fp = (f) => {
     const value = f.fingerprint || f.semantic_fingerprint;
@@ -473,12 +506,13 @@ export function renderRegression(reg) {
     ? `<div class="at-kv"><span class="k">prior audit</span><span class="v">${esc(reg.prior_audit_id)}</span></div>`
     : "";
   return `<details class="at-reg at-secondary">
-    <summary class="at-secondary-summary"><span>回归对比</span><span class="at-secondary-hint">${["known", "new", "fixed", "unverified", "regressed"].reduce((total, key) => total + (reg[key] || []).length, 0)} 项</span></summary>
+    <summary class="at-secondary-summary"><span>回归对比</span><span class="at-secondary-hint">${["known", "new", "fixed", "not_detected", "unverified", "regressed"].reduce((total, key) => total + (reg[key] || []).length, 0)} 项</span></summary>
     <div class="at-secondary-body">
       ${prior}
       ${section("known", "known", "dim")}
       ${section("new", "new", "warn")}
-      ${section("fixed", "fixed", "ok")}
+      ${section("fixed", "已验收修复", "ok")}
+      ${section("not_detected", "未再次检出", "dim")}
       ${section("unverified", "unverified", "warn")}
       ${section("regressed", "regressed", "bad")}
     </div>

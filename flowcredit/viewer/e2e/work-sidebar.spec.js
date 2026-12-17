@@ -72,7 +72,7 @@ test("Work 侧栏：项目创建 → 运行嵌套 → 刷新 → 归档", async 
     await archiveBtn.click();
     await expect(page.locator("[data-proj-toggle]").filter({ hasText: "E2E 侧栏项目" })).toHaveCount(0);
     await expect(page.locator("#composer-ta")).toHaveAttribute(
-      "placeholder", "从项目开始，或直接描述任务…");
+      "placeholder", "描述你想完成的任务…");
     await expect.poll(() => page.evaluate(() => {
       const saved = JSON.parse(localStorage.getItem("fa.workProject") || "{}");
       return saved.projectId || "";
@@ -129,6 +129,33 @@ test("Work：已删除的项目目录在建 run 前拒绝，清绑定并保留�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     if (project) await request.post("/api/projects/archive", { data: { id: project.id } });
+  }
+});
+
+test("侧栏最小宽度 200px：Work/Governance 切换器不越界", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("fa.sidebarW", "200"));
+  await page.goto("/");
+  await page.waitForSelector('body[data-booted="1"]');
+  const metrics = await page.evaluate(() => {
+    const sidebar = document.querySelector(".sidebar");
+    const seg = document.querySelector("#zone-switch");
+    const buttons = [...seg.querySelectorAll(".zone-btn")];
+    const right = element => element.getBoundingClientRect().right;
+    return {
+      sidebarWidth: getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w").trim(),
+      sidebarRight: right(sidebar),
+      segRight: right(seg),
+      buttonRights: buttons.map(right),
+      buttonOverflow: buttons.map(button => button.scrollWidth - button.clientWidth),
+    };
+  });
+  expect(metrics.sidebarWidth).toBe("200px");
+  expect(metrics.segRight).toBeLessThanOrEqual(metrics.sidebarRight + 0.5);
+  for (const right of metrics.buttonRights) {
+    expect(right).toBeLessThanOrEqual(metrics.sidebarRight + 0.5);
+  }
+  for (const overflow of metrics.buttonOverflow) {
+    expect(overflow).toBeLessThanOrEqual(1);
   }
 });
 

@@ -42,6 +42,7 @@ from .contracts import AgentError
 __all__ = [
     "MAX_VERIFICATION_ARGS",
     "MAX_VERIFICATION_NAME_CHARS",
+    "VERIFICATION_MAX_TIMEOUT_SECONDS",
     "VERIFICATION_SOURCE_SPEC",
     "VERIFICATION_TOOL",
     "VerificationObligation",
@@ -60,6 +61,10 @@ VERIFICATION_SOURCE_SPEC = "delegation-spec"
 
 MAX_VERIFICATION_NAME_CHARS = 200
 MAX_VERIFICATION_ARGS = 32
+#: The longest deadline a declared verification command may name. It is the
+#: command policy's own ceiling, restated here because core does not import
+#: the tools layer; ``tests/test_command_policy.py`` pins the two together.
+VERIFICATION_MAX_TIMEOUT_SECONDS = 900
 #: A declaration must not be able to name a program by path: the command policy
 #: resolves bare names against the host's allowlist, and a path would sidestep
 #: that lookup. Same rule the policy itself applies to model proposals.
@@ -177,11 +182,14 @@ def build_obligation(
                 "verification.timeoutSeconds must be an integer",
             )
         # The tool schema bounds it too; refusing here keeps the failure at
-        # declaration time instead of at dispatch.
-        if not 1 <= timeout <= 120:
+        # declaration time instead of at dispatch. The ceiling is the command
+        # policy's (``tools.general.exec.MAX_TIMEOUT_SECONDS``); a drift test
+        # in tests/test_command_policy.py pins the two numbers together, since
+        # core does not import the tools layer.
+        if not 1 <= timeout <= VERIFICATION_MAX_TIMEOUT_SECONDS:
             raise AgentError(
                 "VERIFICATION_DECLARATION_INVALID",
-                "verification.timeoutSeconds must be 1-120 seconds",
+                f"verification.timeoutSeconds must be 1-{VERIFICATION_MAX_TIMEOUT_SECONDS} seconds",
             )
         arguments["timeout_seconds"] = timeout
     name = str(raw.get("name") or " ".join([command, *args])).strip()

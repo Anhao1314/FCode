@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openTeamTab } from "./open-audit.js";
 
 /* 目标级 fan-out：一个蜂群把两个目标排入队列，宿主按并发启动独立 run；
    蜂群卡显示进度与目标运行图，频道里的子运行来源为「蜂群」。 */
@@ -9,6 +10,8 @@ test("治理蜂群:多目标 fan-out、进度完成与频道来源", async ({ pa
   await page.locator('#zone-switch [data-zone="gov"]').click();
   await page.locator('[data-gov-mode="team"]').click();
 
+  // 蜂群收在分段控件的「目标蜂群」段：选中它，表单才展开。
+  await openTeamTab(page, "swarm");
   await expect(page.locator("#gov-swarm-form")).toBeVisible();
   await page.locator("#gov-swarm-targets").fill(
     "fixtures/demo-target\nfixtures/demo-target/mini_agent");

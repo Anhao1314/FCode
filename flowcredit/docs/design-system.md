@@ -2,9 +2,9 @@
 
 产品理念与证据边界：`flowcredit/docs/philosophy.md`。
 
-FixAccept 的视觉基准是 Codex 式任务工作台：大输入框、近黑主行动、紧凑线程、轻量工具卡、
+FCode 的视觉基准是 Codex 式任务工作台：大输入框、近黑主行动、紧凑线程、轻量工具卡、
 低干扰中性色和即时反馈。这里借鉴的是信息层级与交互节奏，不复制品牌资产，也不引入营销页
-渐变。FixAccept 仍保持中文、本机运行、主机门控、操作员判断、签名链和证据边界。
+渐变。FCode 仍保持中文、本机运行、主机门控、操作员判断、签名链和证据边界。
 
 在线样式页：`flowcredit/viewer/design.html`。
 Agent 面向的架构与交互约束：`.agents/skills/fcode-design/SKILL.md`。
@@ -125,7 +125,7 @@ Agent 面向的架构与交互约束：`.agents/skills/fcode-design/SKILL.md`。
 
 1. 新颜色或尺寸先登记在 `app.css`，组件只消费 token。
 2. 新呈现规则写入 `codex.css`，不新增框架、外部字体或运行时依赖。
-3. 至少复核：首页、成功线程、失败线程、审批、事件 rail、治理对话／团队／工作台、
+3. 至少复核：首页、成功线程、失败线程、审批、事件 rail、治理对话／团队／审计台、
    审计库、设置、模型菜单、命令面板。
 4. 每轮改动后运行 Node、Playwright、文档检查；Python 基线失败必须单独如实报告。
 5. 改后截图保存到 `docs/showcase/redesign-after`，不得覆盖改前证据。

@@ -35,3 +35,7 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# ZCode Sites staging (never commit the deploy package)
+.zcode-site/
+.zcode-site.json

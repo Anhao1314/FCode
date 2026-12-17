@@ -53,7 +53,7 @@ test("Work 入口让问候变体、普通问答和歧义输入先进入真实 Ch
 test("只有明确执行或交付意图才进入 Work，包括问候后的混合任务", () => {
   for (const text of [
     "你好，帮我写一个脚本", "谢谢，继续修改 report.md", "运行 npm test", "审计这个目录",
-    "修一个 bug", "整理项目结构", "调研并整理成 research.md", "为 FixAccept 设计动画角色",
+    "修一个 bug", "整理项目结构", "调研并整理成 research.md", "为 FCode 设计动画角色",
     "读取 src/app.js", "Create a landing page", "Fix the parser and run tests",
     "怎么修这个问题？请直接修改", "如何部署这个项目？请直接执行",
   ]) {

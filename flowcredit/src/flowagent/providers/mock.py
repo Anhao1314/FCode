@@ -133,8 +133,8 @@ class MockProvider:
             path = str(arguments.get("path") or "")
             if path.endswith(".py"):
                 arguments["content"] = self._first_draft()
-            elif path.endswith(".md"):
-                # Open/project delegations require a real Markdown artifact too.
+            elif path.endswith((".md", ".txt")):
+                # Open/project delegations require a real text artifact too.
                 # Previously only Python received authored content, so the mock
                 # repeatedly proposed an invalid write and could never succeed.
                 arguments["content"] = (

@@ -50,6 +50,22 @@ class ConfigMigrationTests(unittest.TestCase):
             self.assertEqual(migrated.read_text(encoding="utf-8"), payload)
             self.assertEqual(stat.S_IMODE(migrated.stat().st_mode), 0o600)
 
+    def test_skip_flag_prevents_migration_for_isolated_test_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            legacy = self._legacy_dir(home)
+            (legacy / "chat-config.json").write_text('{"real": true}', encoding="utf-8")
+
+            target = pathlib.Path(tmp) / "new-config"
+            with mock.patch.dict(os.environ, {
+                "FCODE_CONFIG_DIR": str(target),
+                "FCODE_SKIP_LEGACY_CONFIG_MIGRATION": "1",
+            }), mock.patch("pathlib.Path.home", return_value=home):
+                base = console_common.app_config_dir()
+
+            self.assertFalse((base / "chat-config.json").exists(),
+                             "an isolated config dir must not import real provider keys")
+
     def test_existing_target_is_never_overwritten(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"

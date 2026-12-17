@@ -1,0 +1,7 @@
+id: vibe-silent-catch-js
+language: JavaScript
+rule:
+  pattern: |
+    try { $$$ } catch ($E) { }
+message: empty catch block
+severity: warning

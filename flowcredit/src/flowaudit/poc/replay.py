@@ -403,6 +403,9 @@ _ORACLE_POC = {
     ("rea_fact_evidence", "RULE-VIBE05-003"): _oracle_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE06-001"): _oracle_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE01-003"): _oracle_rea_vibe_generic,
+    ("rea_fact_evidence", "RULE-VIBE01-004"): _oracle_rea_vibe_generic,
+    ("rea_fact_evidence", "RULE-VIBE01-005"): _oracle_rea_vibe_generic,
+    ("rea_fact_evidence", "RULE-VIBE05-004"): _oracle_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE07-001"): _oracle_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE07-002"): _oracle_rea_vibe_generic,
 }
@@ -429,6 +432,9 @@ _ORACLE_CONTROL = {
     ("rea_fact_evidence", "RULE-VIBE04-001"): _control_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE06-001"): _control_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE01-003"): _control_rea_vibe_generic,
+    ("rea_fact_evidence", "RULE-VIBE01-004"): _control_rea_vibe_generic,
+    ("rea_fact_evidence", "RULE-VIBE01-005"): _control_rea_vibe_generic,
+    ("rea_fact_evidence", "RULE-VIBE05-004"): _control_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE07-001"): _control_rea_vibe_generic,
     ("rea_fact_evidence", "RULE-VIBE07-002"): _control_rea_vibe_generic,
 }

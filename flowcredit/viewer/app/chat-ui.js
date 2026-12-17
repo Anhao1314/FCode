@@ -1,6 +1,10 @@
 "use strict";
 
 import { applyChatEvent, createChatStreamRegistry } from "../core/chat-streams.js";
+import { chatVisibleText } from "../core/chat-format.js";
+import { messageDisplayLimit } from "../core/render-budget.js";
+import { patchChatLiveMessage } from "../core/chat-live.js";
+import { reconcileChat, invalidateChatMessage } from "../core/chat-reconcile.js";
 
 /* /audit <target> 斜杠命令:在唯一对话框里触发审计管线。
    解析是纯函数,node --test 直接覆盖;执行走 POST /api/audit/run,
@@ -27,6 +31,10 @@ export function createChatUI(deps) {
   const { chat, chatModelChoice } = d;
   const streams = createChatStreamRegistry();
   let openChatSeq = 0;
+  let mountedChatThread = null;
+  const HISTORY_PAGE_SIZE = 60;
+  let historyStart = 0;
+  let firstVisibleId = null;
   let pendingSeq = 0;
   // 侧栏分页状态：baselineVersion 只在 reset 开始/结束时推进；append 必须
   // 绑定发起时的基线版本。serverRows 只统计已接受的服务端行，不含
@@ -299,7 +307,7 @@ export function createChatUI(deps) {
       syncActiveStream();
       paintChatChrome(true);
       const ta = document.getElementById("composer-ta");
-      if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FixAccept 发消息…"; }
+      if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FCode 发消息…"; }
       paintSendState();
     } else newChat();
   }
@@ -340,12 +348,12 @@ export function createChatUI(deps) {
     openChatSeq += 1;
     leaveChat();
     resetForChat();
-    d.renderMain(d.stageEmptyHtml("向 FixAccept 提问，或让 FixAccept 帮你整理思路", { chat: true }), { mode: "empty" });
+    d.renderMain(d.stageEmptyHtml("向 FCode 提问，或让 FCode 帮你整理思路", { chat: true }), { mode: "empty" });
     paintChatChrome(true);
-    document.getElementById("tb-title").textContent = "FixAccept";
+    document.getElementById("tb-title").textContent = "FCode";
     document.getElementById("tb-chips").innerHTML = "";
     const ta = document.getElementById("composer-ta");
-    if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FixAccept 发消息…"; ta.focus(); }
+    if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FCode 发消息…"; ta.focus(); }
     renderChatAttachChips();
     paintSendState();
     d.paintCtxRing?.();
@@ -372,7 +380,7 @@ export function createChatUI(deps) {
       syncActiveStream();
       d.renderNav();
       const ta = document.getElementById("composer-ta");
-      if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FixAccept 发消息…"; ta.focus(); }
+      if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FCode 发消息…"; ta.focus(); }
       paintSendState();
       d.paintCtxRing?.();
       return;
@@ -399,22 +407,64 @@ export function createChatUI(deps) {
     renderChat({ forceBottom: true });
     d.renderNav();
     const ta = document.getElementById("composer-ta");
-    if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FixAccept 发消息…"; ta.focus(); }
+    if (ta) { ta.value = ""; d.autosize(ta); ta.placeholder = "给 FCode 发消息…"; ta.focus(); }
     paintSendState();
     d.paintCtxRing?.();
   }
 
-  function renderChat({ forceBottom = false } = {}) {
-    // 后台线程/镜像流不得把对话内容画到当前其他页面。
+  function renderChat({ forceBottom = false, revealOlder = false } = {}) {
     if (!chat.active) return;
     const thread = chat.current;
-    if (!thread || !(thread.messages || []).length) {
-      d.renderMain(`<div class="chat-empty">${d.aiAvatarHtml("idle", 64)}<div class="chat-empty-mark">FixAccept</div><p>开始一段对话。对话只回答，不执行工具；需要读写文件或运行命令时，用「委托运行」。</p></div>`, { mode: "chat" });
+    const messages = thread?.messages || [];
+    if (!messages.length) {
+      mountedChatThread = null;
+      firstVisibleId = null;
+      d.renderMain(`<div class="chat-empty">${d.aiAvatarHtml("idle", 64)}<div class="chat-empty-mark">FCode</div><p>开始一段对话。对话只回答，不执行工具；需要读写文件或运行命令时，用「委托运行」。</p></div>`, { mode: "chat" });
       return;
     }
-    const stick = forceBottom || d.nearMainBottom();
-    d.renderMain(`<div class="chat-thread" aria-live="polite">${thread.messages.map(message => d.chatMessageHtml(d.withRunStatus(message), chat.editing, d.chatCardHtml(message))).join("")}</div>`, { mode: "chat" });
-    if (stick) requestAnimationFrame(d.scrollMainBottom);
+    const stick = !revealOlder && (forceBottom || d.nearMainBottom());
+    let container = document.querySelector("#main[data-view=chat] > .chat-thread");
+    if (!container || mountedChatThread !== thread) {
+      d.renderMain('<div class="chat-history-control" hidden><button class="chat-act" type="button" id="chat-load-older"></button></div><div class="chat-thread" aria-live="polite"></div>', { mode: "chat" });
+      container = document.querySelector("#main > .chat-thread");
+      if (!container) return;
+      mountedChatThread = thread;
+      historyStart = Math.max(0, messages.length - HISTORY_PAGE_SIZE);
+      firstVisibleId = messages[historyStart]?.id ?? null;
+      document.getElementById("chat-load-older").addEventListener("click", () => renderChat({ revealOlder: true }));
+    } else {
+      const anchorIndex = firstVisibleId === null ? -1 : messages.findIndex(m => m.id === firstVisibleId);
+      if (anchorIndex >= 0) historyStart = anchorIndex;
+      else historyStart = Math.min(historyStart, Math.max(0, messages.length - HISTORY_PAGE_SIZE));
+    }
+    const anchor = revealOlder ? container.firstElementChild : null;
+    const scroller = revealOlder ? document.querySelector(".main") : null;
+    // Disable native scroll anchoring only for this controlled prepend.
+    // Otherwise Chromium can apply its own adjustment after our explicit one.
+    const oldAnchorStyle = scroller?.style.overflowAnchor;
+    if (scroller) scroller.style.overflowAnchor = "none";
+    const anchorTop = anchor?.getBoundingClientRect().top;
+    if (revealOlder) historyStart = Math.max(0, historyStart - HISTORY_PAGE_SIZE);
+    firstVisibleId = messages[historyStart]?.id ?? null;
+    const control = document.getElementById("chat-load-older");
+    if (control) {
+      control.parentElement.hidden = historyStart === 0;
+      control.textContent = historyStart ? `加载更早消息（剩余 ${historyStart} 条）` : "";
+    }
+    reconcileChat(container, messages.slice(historyStart), {
+      project: d.withRunStatus, card: d.chatCardHtml, render: d.chatMessageHtml, editingId: chat.editing,
+    });
+    if (scroller) {
+      if (anchor?.isConnected && Number.isFinite(anchorTop)) {
+        scroller.scrollTo({ top: scroller.scrollTop + anchor.getBoundingClientRect().top - anchorTop, behavior: "instant" });
+      }
+      // Commit layout before restoring the browser's regular anchoring.
+      void scroller.scrollTop;
+      scroller.style.overflowAnchor = oldAnchorStyle || "";
+    }
+    if (stick) requestAnimationFrame(() => {
+      if (visible(thread) && container.isConnected) d.scrollMainBottom();
+    });
   }
 
   function renderChatAttachChips() {
@@ -502,30 +552,25 @@ export function createChatUI(deps) {
   function paintStreamingAssistant(assistant) {
     if (!assistant || !chat.current) return;
     if (!(chat.current.messages || []).some(message => message === assistant)) return;
-    const node = document.querySelector(`.chat-msg[data-msg-id="${String(assistant.id)}"]`);
+    const node = [...document.querySelectorAll(".chat-msg[data-msg-id]")]
+      .find(el => el.dataset.msgId === String(assistant.id));
     if (!node) { renderChat(); return; }
-    const stick = d.nearMainBottom();
-    const bodies = node.querySelectorAll(".chat-md");
-    const body = bodies[bodies.length - 1];
-    if (body) {
-      const blocks = Array.isArray(assistant.blocks) ? assistant.blocks : null;
-      const lastText = blocks && blocks.length
-        ? [...blocks].reverse().find(block => block.type === "text")
-        : null;
-      body.innerHTML = d.renderMarkdown(lastText ? lastText.text : assistant.text);
+    const limit = messageDisplayLimit(assistant);
+    if (limit || node.querySelector(".chat-render-limit")) {
+      // In the limited state text-only deltas cannot add approvals; structural
+      // events use renderChat normally. Rebuild only upon entering/leaving it.
+      if (!limit || !node.querySelector(".chat-render-limit")) renderChat();
+      return;
     }
-    const typing = node.querySelector(".chat-typing");
-    if (typing && assistant.text) typing.remove();
-    let wait = node.querySelector(".chat-wait");
-    if (assistant.waiting) {
-      if (!wait) {
-        wait = document.createElement("div");
-        wait.className = "chat-wait";
-        const actions = node.querySelector(".chat-msg-actions");
-        node.insertBefore(wait, actions || null);
-      }
-      wait.textContent = `等待 ${assistant.waiting} 秒额度窗口…`;
-    } else if (wait) wait.remove();
+    const stick = d.nearMainBottom();
+    if (!patchChatLiveMessage(node, assistant, d.renderMarkdown)) {
+      // A new reasoning/body/tool phase changes the message structure. Mount it
+      // once; subsequent deltas in that phase stay incremental.
+      renderChat();
+      return;
+    }
+    const container = node.closest(".chat-thread");
+    if (container) invalidateChatMessage(container, assistant.id);
     if (stick) d.scrollMainBottom();
   }
 
@@ -574,6 +619,14 @@ export function createChatUI(deps) {
 
   function pushOptimisticAnswer() {
     chat.current.messages.push({ id: pendingId("pending-assistant"), role: "assistant", text: "", reasoning: "", status: "streaming", usage: {}, error: {} });
+  }
+
+  function chatEffortFields() {
+    const entry = (d.getChatModels ? d.getChatModels() : []).find(
+      model => model && model.key === chatModelChoice.key && model.available);
+    return entry && entry.supportsEffort
+      ? { effort: chatModelChoice.effort || "medium" }
+      : {};
   }
 
   async function sendChatFromComposer() {
@@ -626,7 +679,7 @@ export function createChatUI(deps) {
       return;
     }
     await streamChat("/api/chat/send", {
-      threadId, text, attachments, model,
+      threadId, text, attachments, model, ...chatEffortFields(),
       approval: d.getApprovalMode ? d.getApprovalMode() : "consequential",
     });
   }
@@ -742,7 +795,7 @@ export function createChatUI(deps) {
     pushOptimisticAnswer();
     renderChat({ forceBottom: true });
     setChatStreaming(true);
-    streamChat(`/api/chat/threads/${encodeURIComponent(chat.current.id)}/edit`, { messageId, text, model: chatModelChoice.key || "mock" });
+    streamChat(`/api/chat/threads/${encodeURIComponent(chat.current.id)}/edit`, { messageId, text, model: chatModelChoice.key || "mock", ...chatEffortFields() });
   }
 
   function regenerateChat(messageId) {
@@ -753,14 +806,14 @@ export function createChatUI(deps) {
     pushOptimisticAnswer();
     renderChat({ forceBottom: true });
     setChatStreaming(true);
-    streamChat(`/api/chat/threads/${encodeURIComponent(chat.current.id)}/regenerate`, { messageId, model: chatModelChoice.key || "mock" });
+    streamChat(`/api/chat/threads/${encodeURIComponent(chat.current.id)}/regenerate`, { messageId, model: chatModelChoice.key || "mock", ...chatEffortFields() });
   }
 
   function copyChatMessage(messageId) {
     if (!chat.current) return;
     const message = chat.current.messages.find(item => item.id === messageId);
     if (!message) return;
-    d.copyText(message.text).then(ok => d.toast(ok ? "已复制回答" : "复制失败"));
+    d.copyText(chatVisibleText(message.text)).then(ok => d.toast(ok ? "已复制回答" : "复制失败"));
   }
 
   /* 操作员长期记忆（M1）:/remember 写入、设置页列表与删除。 */
@@ -828,7 +881,9 @@ export function createChatUI(deps) {
     if (!chat.current) return;
     const message = chat.current.messages.find(item => item.id === messageId);
     if (!message || message.role !== "user") return;
-    d.startIntake(message.text, { origin: d.threadOrigin(chat.current) });
+    // Send a reference, not a truncated transcript. The host checks the active branch.
+    const origin = { version: "fcode.chat-origin/v2", threadId: chat.current.id, messageId };
+    d.startIntake(message.text, { origin });
   }
 
   return {

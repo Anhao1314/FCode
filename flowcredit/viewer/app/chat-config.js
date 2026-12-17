@@ -1,12 +1,18 @@
 "use strict";
 
+const CHAT_EFFORT_OPTIONS = ["medium", "high"];
+
+export function chatEffortLabel(effort) {
+  return effort === "high" ? "极致" : "标准";
+}
+
 /* 对话模型目录与 Provider 设置；主应用通过访问器共享最新配置。 */
 export function createChatConfig(deps) {
   const {
     esc, num, chat, chatModelChoice, saveChatModelChoice, paintModelBadge, toast,
     adoptDefaultWorkModel,
     getHealth, getChatModels, setChatModels, getChatConfig, setChatConfig,
-    getChatConfigSource, setChatConfigSource, getChatModelTouched,
+    getChatConfigSource, setChatConfigSource, getChatModelTouched, getWorkModelChoice,
   } = deps;
   const CHATCFG_FIELDS = {
     kimi: [
@@ -92,7 +98,15 @@ export function createChatConfig(deps) {
     adoptDefaultWorkModel(defaultKey);
     if (getChatModelTouched()) return;
     const models = getChatModels();
-    const preferred = models.find(m => m.key === defaultKey && m.available);
+    /* 一个 composer、一个模型胶囊：工作区菜单里已经显式选过模型时，对话区跟随它，
+       而不是回落到宿主 default_model。否则「我在工作区选了 DeepSeek，
+       切到对话区发一条却走离线 mock」。显式设置全局默认走 setDefaultChatModel，
+       不经过这里，所以那条路径仍然以用户刚设的默认值为准。 */
+    const workChoice = typeof getWorkModelChoice === "function" ? getWorkModelChoice() : null;
+    const inherited = workChoice && workChoice.touched
+      ? models.find(m => m.key === workChoice.key && m.available)
+      : null;
+    const preferred = inherited || models.find(m => m.key === defaultKey && m.available);
     if (preferred && chatModelChoice.key !== preferred.key) {
       chatModelChoice.key = preferred.key;
       saveChatModelChoice();
@@ -114,21 +128,78 @@ export function createChatConfig(deps) {
     try {
       const data = await fetch("/api/chat/models", { cache: "no-store" }).then(r => r.ok ? r.json() : null);
       if (data && Array.isArray(data.models)) {
+        const catalogChanged = JSON.stringify(getChatModels()) !== JSON.stringify(data.models);
+        const previousKey = chatModelChoice.key;
         setChatModels(data.models);
         adoptDefaultChatModel(data.default);
         if (chat.active) paintModelBadge();
+        return catalogChanged || chatModelChoice.key !== previousKey;
       }
     } catch { /* 菜单打开时会重试 */ }
+  }
+
+  let chatModelEffortOpen = false;
+
+  function chatEffortSupported() {
+    return getChatModels().some(model =>
+      model && model.key === chatModelChoice.key && model.available && model.supportsEffort);
+  }
+
+  function toggleChatModelEffort() {
+    if (!chatEffortSupported()) return false;
+    chatModelEffortOpen = !chatModelEffortOpen;
+    renderChatModelMenu();
+    return chatModelEffortOpen;
+  }
+
+  function pickChatModelEffort(level) {
+    if (!CHAT_EFFORT_OPTIONS.includes(level) || !chatEffortSupported()) return;
+    chatModelChoice.effort = level;
+    chatModelEffortOpen = false;
+    saveChatModelChoice();
+    renderChatModelMenu();
+    paintModelBadge();
+  }
+
+  function closeChatModelEffort() {
+    chatModelEffortOpen = false;
   }
 
   function renderChatModelMenu() {
     const menu = document.getElementById("chat-model-menu");
     if (!menu) return;
-    const items = getChatModels().map(m => {
-      const current = m.available && m.key === chatModelChoice.key;
-      return `<button class="tpl-item model-item${current ? " active" : ""}${m.available ? "" : " disabled"}" data-chatmodel-pick="${esc(m.key)}"${m.available ? "" : " disabled"}><span class="t"><span>${esc(m.label)}</span><span class="m">${esc(m.model)}</span>${current ? '<span class="model-current-dot" aria-label="当前模型"></span>' : ""}</span><span class="d">${m.available ? (m.remote && m.price ? `${num(m.price.inputMicrousdPerMtok)} / ${num(m.price.outputMicrousdPerMtok)} µUSD·MTok⁻¹` : "离线 · 不产生外部计费") : esc(m.reason)}</span></button>`;
+    const rows = getChatModels().map(model => {
+      const active = model.available && model.key === chatModelChoice.key;
+      const title = model.key === "mock" ? "offline-mock" : (model.model || model.label);
+      const description = !model.available ? model.reason
+        : model.key === "mock" ? "离线演示与回归"
+        : model.key === "local" ? "本地推理"
+        : model.label;
+      return `<button class="chat-model-option" type="button" data-chatmodel-pick="${esc(model.key)}" aria-pressed="${active}"${model.available ? "" : " disabled"}>
+        <span class="chat-model-main">
+          <span class="chat-model-title">${esc(title)}</span>
+          <span class="chat-model-desc">${esc(description || "")}</span>
+        </span>
+        ${active ? '<span class="chat-model-current" aria-hidden="true">当前</span>' : ""}
+      </button>`;
     }).join("");
-    menu.innerHTML = items + `<div class="tpl-note">对话与委托运行共用同一模型目录与全局默认值</div><button class="tpl-item" type="button" data-chatmodel-settings><span class="t"><span>管理模型配置…</span></span><span class="d">设置 → 全局模型目录：填写 API Key 与价格</span></button>`;
+    const effortOpen = chatModelEffortOpen && chatEffortSupported();
+    const effort = chatModelChoice.effort === "high" ? "high" : "medium";
+    const effortSection = chatEffortSupported() ? `
+      <div class="chat-model-effort">
+        <button class="chat-model-action" type="button" data-chatmodel-effort-toggle aria-expanded="${effortOpen}" aria-controls="chat-effort-options">
+          <span>思考强度</span>
+          <span class="chat-effort-value">${chatEffortLabel(effort)} <span class="chat-model-chevron" aria-hidden="true">⌄</span></span>
+        </button>
+        <div class="chat-effort-options" id="chat-effort-options" role="group" aria-label="思考强度"${effortOpen ? "" : " hidden"}>
+          ${CHAT_EFFORT_OPTIONS.map(level => `<button class="chat-effort-option" type="button" data-chatmodel-effort-pick="${level}" aria-pressed="${effort === level}">${chatEffortLabel(level)}</button>`).join("")}
+        </div>
+      </div>` : "";
+    menu.innerHTML = `<div class="chat-model-card">
+      <div class="chat-model-list" role="group" aria-label="对话模型">${rows}</div>
+      ${effortSection}
+      <button class="chat-model-action chat-model-settings" type="button" data-chatmodel-settings><span>管理模型配置…</span><span aria-hidden="true">›</span></button>
+    </div>`;
   }
 
   async function syncChatConfig() {
@@ -331,7 +402,9 @@ export function createChatConfig(deps) {
       adoptDefaultWorkModel?.(key);
       if (!getChatModelTouched()) {
         const entry = getChatModels().find(m => m.key === key && m.available);
-        if (entry) { chatModelChoice.key = key; saveChatModelChoice(); }
+        /* 显式改全局默认 = 一次明确选择：标记 touched，避免后续刷新时被
+           「工作区已选模型」的继承规则悄悄改回。 */
+        if (entry) { chatModelChoice.key = key; saveChatModelChoice(true); }
       }
       renderChatConfig(true);
       paintModelBadge();
@@ -382,5 +455,6 @@ export function createChatConfig(deps) {
     renderChatConfig, saveChatConfig, clearChatConfigKey, setDefaultChatModel,
     addChatConfigProvider, deleteChatConfigProvider,
     testChatConfig, deleteVisionConfig,
+    toggleChatModelEffort, pickChatModelEffort, closeChatModelEffort,
   };
 }

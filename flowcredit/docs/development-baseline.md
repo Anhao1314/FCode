@@ -1,0 +1,26 @@
+# FCode 开发基线 BASE-01
+
+唯一主开发树为仓库根目录，运行项目在 `flowcredit/`。BASE-01 固定 2026-12-13 主树的磁盘内容，包含在途源码与测试。Git 的父提交只能说明起点。当前服务版本、研究候选、上线资格各自独立。
+
+## 核验和恢复
+
+在主仓库的 `flowcredit/` 下运行。使用 Python 3.11 以上版本。先从仓库根目录 AGENTS.md 的 BASE-01 记录核对 SHA-256，再把它填入环境变量 `PIN`。本地留存的 `SHA256SUMS` 可用于复核。
+
+```sh
+D=work/development-baselines/BASE-01
+S=scripts/development_baseline.py
+python3 -B "$S" verify "$D/source.zip" "${PIN:?请先设置 PIN}"
+python3 -B "$S" compare "$D/source.zip" "$PIN"
+python3 -B "$S" restore "$D/source.zip" "$PIN" "$D/review"
+```
+
+`verify` 校验归档和每个文件。主树后续开发不影响它。`compare` 比对当前主树与封存内容的新增、移除、改动（含执行位），有差异返回 1。恢复时选一个不存在的目录，父目录需已存在且使用物理路径。恢复目录只含源码，进入其中的 `flowcredit/` 后再运行测试。测试使用临时 HOME、FCODE_CONFIG_DIR 和 FCODE_RUNS_DIR。保留主服务和真实配置。
+
+维护者需要另存新版本时，可用 `python3 -B scripts/development_baseline.py capture 新目录/source.zip`。目录应在源码范围之外且已存在。核实输出摘要、恢复和测试结果后再由负责人更新基线指针，保留旧版。
+
+## 范围与研究候选
+
+- 清单来自 Git 跟踪文件和未忽略的新文件。收录开发目录中允许的源码、测试、固定样例、配置示例、依赖和锁文件、文档、桌面端、站点和 CI，保留可执行位。另带文档引用的 DR06 历史补丁。具体路径及摘要见压缩包内的 `manifest.json`。
+- 不恢复 Git 历史或暂存区、协作账本、原型归档、基准运行产物、数据库、模型配置、依赖安装目录及整套研究副本。路径筛选无法识别写进源码的敏感内容。归档只在本机留存，不随 Git 分发。
+- `candidates.json` 给出本次研究目录索引和源码差异。仅比较同口径路径。候选缺失文件可能来自裁剪，不能直接据此删除主树内容。Governance R5、认知 R2-B 和 Coding 05C 分别保留，集成前逐项审查交集并在隔离副本复测。
+- 同目录 `validation.md` 记录本轮实际验证。恢复出的快照和项目克隆不自带本机证据目录。

@@ -149,6 +149,42 @@ test("a finished run drops the stop button and shows the outcome", () => {
   assert.ok(!html.includes("data-run-stop"));
   assert.ok(html.includes('data-run-open="run-1"'));
   assert.ok(!html.includes("需要授权"));
+  assert.match(html, /<details class="run-card-process" data-run-process>/);
+});
+
+test("a live run keeps its process visible by default", () => {
+  const mirror = mirrorFrom(snapshot, { status: "running", finished: false });
+  const html = runMirrorHtml({ id: "a1" }, mirror, { run: { id: "run-1" } });
+  assert.match(html, /<details class="run-card-process" data-run-process open>/);
+});
+
+test("a capability terminal answer and artifact appear in the chat mirror", () => {
+  const mirror = mirrorFrom(
+    {
+      rounds: [],
+      terminal: {
+        status: "succeeded",
+        result: {
+          kind: "motion.render",
+          answer: "已生成 `index.html`（7,594 B）。质量检查通过：100/100，覆盖 9/9。",
+          artifact: { path: "index.html", bytes: 7594 },
+          results: [{ path: "index.html", bytes: 7594, status: "已交付" }],
+        },
+      },
+    },
+    { status: "succeeded", finished: true },
+  );
+  assert.equal(mirror.answer, "已生成 `index.html`（7,594 B）。质量检查通过：100/100，覆盖 9/9。");
+  assert.deepEqual(mirror.artifacts, [{ path: "index.html", bytes: 7594 }]);
+  const html = runMirrorHtml({ id: "a1", action: { mode: "script" } }, mirror, { run: { id: "run-1" } });
+  assert.ok(html.includes("run-card-answer"));
+  assert.ok(html.includes("7,594 B"));
+  assert.ok(html.includes("index.html"));
+  const fallback = mirrorFrom({
+    rounds: [],
+    terminal: { status: "succeeded", result: { artifact: { path: "index.html", bytes: 6859 } } },
+  });
+  assert.equal(fallback.answer, "已生成 index.html（6,859 B）。");
 });
 
 test("a run without rounds yet still renders, and its failure is shown", () => {
@@ -214,4 +250,54 @@ test("a submitted decision only disables the gate it was submitted for", () => {
   assert.ok(!next.includes("已允许 · 等待继续…"));
   assert.ok(!next.includes("disabled"));
   assert.ok(next.includes("30 秒后按默认处理"));
+});
+
+
+test("a failed run without terminal.result still mirrors its recorded artifact as unverified", () => {
+  const trace = {
+    rounds: [
+      { index: 1, observation: { tool: "write_file", result: {
+        path: "index.html", bytes: 12574, sha256_after: "abc", changed: true,
+      } } },
+      { index: 2, observation: { tool: "motion_check", result: { status: "pass" } } },
+    ],
+    terminal: {
+      status: "failed",
+      failure: { code: "BUDGET_EXCEEDED", message: "call budget exhausted" },
+      result: null,
+    },
+  };
+  const mirror = mirrorFrom(trace, { status: "failed", finished: true });
+  assert.deepEqual(mirror.artifacts, [{ path: "index.html", bytes: 12574 }]);
+  assert.equal(mirror.artifactsUnverified, true);
+  assert.equal(mirror.verified, false);
+  const html = runMirrorHtml({ id: "a1", action: { mode: "script" } }, mirror, {
+    run: { id: "run-failed-1" },
+  });
+  assert.ok(html.includes("index.html"));
+  assert.ok(html.includes("未验收"));
+  assert.ok(html.includes('data-artifact-path="index.html"'));
+  assert.ok(html.includes('data-artifact-run="run-failed-1"'));
+  assert.ok(html.includes("BUDGET_EXCEEDED"));
+  assert.ok(html.includes("失败"));
+});
+
+test("deleted files cannot reappear in a failed mirror from stale results or edits", () => {
+  const removed = { path: "index.html", bytes: 42 };
+  const trace = {
+    terminal: { status: "failed", result: { results: [removed], artifact: removed } },
+    project: { filesChanged: [{ status: "D", path: removed.path }] },
+    rounds: [{ observation: { tool: "edit_file", result: removed } }],
+  };
+  const mirror = mirrorFrom(trace);
+  assert.deepEqual(mirror.artifacts, []);
+  assert.equal(mirror.answer, "");
+  const survivor = { path: "notes.md", bytes: 16 };
+  trace.terminal.result.results.push(survivor);
+  const partial = mirrorFrom(trace);
+  assert.deepEqual(partial.artifacts, [survivor]);
+  const html = runMirrorHtml(proposal, partial, { run: { id: "run-23" } });
+  assert.match(html, /未验收/);
+  assert.match(html, /data-artifact-path="notes\.md"/);
+  assert.doesNotMatch(html, /index\.html/);
 });

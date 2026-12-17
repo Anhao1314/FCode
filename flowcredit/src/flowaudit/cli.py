@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,11 @@ from . import bundle as bundle_mod
 from . import jsonschema_lite
 from . import spec_gap
 from .poc import replay as replay_mod
+from .rea.quality_tools import (
+    merge_external_facts,
+    neutralize_external_facts,
+    scan_external_quality,
+)
 from .targets import repo as repo_adapter
 from .vulns import engine
 
@@ -60,6 +66,24 @@ def _is_web_snapshot(root: Path) -> bool:
     return any((Path(root) / name).is_file() for name in _WEB_SNAPSHOT_MARKERS)
 
 
+def _quality_toolchain(rea_snapshot, vibe_facts: dict) -> list[dict]:
+    """Compact, reproducible tool provenance for the audit bundle."""
+    if rea_snapshot is not None:
+        host = (getattr(rea_snapshot, "facts", None) or {}).get("host") or {}
+        vibe_facts = host.get("vibe_scan") or vibe_facts
+    tools = vibe_facts.get("external_tools") if isinstance(vibe_facts, dict) else []
+    return [
+        {
+            "name": str(tool.get("name") or ""),
+            "version": str(tool.get("version") or ""),
+            "status": str(tool.get("status") or ""),
+            "reason": str(tool.get("reason") or "")[:200],
+        }
+        for tool in tools or []
+        if isinstance(tool, dict)
+    ]
+
+
 def _neutralize_web_facts(facts: dict) -> dict:
     """Negative control for WEB rules: every fact row list is emptied."""
     control = json.loads(json.dumps(facts, ensure_ascii=False))
@@ -78,10 +102,16 @@ def cmd_audit(args: argparse.Namespace) -> int:
     rules_dir = Path(args.rules).resolve()
     workdir = repo_adapter.new_workdir()
     audit_id = _audit_id(target)
-    # 默认落盘到 flowcredit/work/audit/<audit_id>/——viewer 的发现账本从
-    # 这里读取;显式 --out 仍然优先。
-    out_dir = Path(args.out).resolve() if args.out \
-        else DEFAULT_RULES.parent / "work" / "audit" / audit_id
+    quality_tools = bool(
+        getattr(args, "quality_tools", False)
+        or str(os.environ.get("FCODE_QUALITY_TOOLS", "")).strip().lower()
+        in ("1", "true", "yes", "on")
+    )
+    # A viewer job writes into the same ledger the launching service reads.
+    # Standalone CLI callers retain their checkout default and --out precedence.
+    configured = os.environ.get("FCODE_AUDIT_DIR", "").strip()
+    ledger = Path(configured).expanduser().resolve() if configured else DEFAULT_RULES.parent / "work" / "audit"
+    out_dir = Path(args.out).resolve() if args.out else ledger / audit_id
     out_dir.mkdir(parents=True, exist_ok=True)
 
     rea_snapshot = None
@@ -105,6 +135,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             binary=args.rea_bin or None,
             timeout=args.rea_timeout,
             evidence_dir=out_dir / "rea-evidence",
+            quality_tools=quality_tools,
         )
         target_copy = rea_snapshot.snapshot_root
         manifest_sha256 = rea_snapshot.manifest_sha256
@@ -156,6 +187,15 @@ def cmd_audit(args: argparse.Namespace) -> int:
     from .rea.facts import _json_safe
     vibe_facts = _json_safe(scan_code_quality(target_copy))
 
+    # Optional external quality facts. These are separate collectors: the
+    # native scan still runs when a tool is absent, and the rule coverage then
+    # says `not_applicable` instead of pretending the tree was clean. For REA
+    # snapshots the adapter already collected them against the pinned app tree.
+    external_extras: dict = {}
+    if quality_tools and rea_snapshot is None:
+        external = _json_safe(scan_external_quality(target_copy))
+        external_extras = merge_external_facts(vibe_facts, external)
+
     # Web scan: only for a governed web snapshot. The facts are pinned into the
     # same facts.json the replay worker re-reads, so WEB findings have the same
     # evidence chain as VIBE/REA facts.
@@ -164,7 +204,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
         from .rea.web import scan_web_surface
         web_facts = _json_safe(scan_web_surface(target_copy))
 
-    facts_host = {"vibe_scan": vibe_facts}
+    facts_host = {"vibe_scan": vibe_facts, **external_extras}
     if web_facts is not None:
         facts_host["web_scan"] = web_facts
     facts_doc = {"schema_version": "fcode.rea-facts/v1",
@@ -185,6 +225,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
                     "constant_conflicts", "duplicate_functions",
                     "placeholder_stubs", "ai_residue",
                     "import_cycles", "complex_functions",
+                    "god_functions", "silent_catches",
                     "secrets_in_source", "unpinned_dependencies"):
             neutralized[key] = []
         for issue in neutralized.get("issue_files", []):
@@ -194,6 +235,9 @@ def cmd_audit(args: argparse.Namespace) -> int:
                     if key in issues:
                         issues[key] = []
         control_host = {"vibe_scan": neutralized}
+        if external_extras:
+            control_host.update(json.loads(json.dumps(external_extras, default=str)))
+            neutralize_external_facts(control_host)
         if web_facts is not None:
             control_host["web_scan"] = _neutralize_web_facts(web_facts)
         control_file.write_text(json.dumps(
@@ -333,6 +377,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     from .episodes import (
         EpisodeStore, finding_identity, regression as compute_regression,
     )
+    from .acceptance.store import verified_finding_ids
     ledgers = session.ledgers()
     cand_by_id = {c["candidate_id"]: c for c in ledgers["candidates"]}
     findings = []
@@ -359,7 +404,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     # 时间线按 target identity(路径)而不是 manifest 哈希:修复会改哈希,
     # 而那正是需要基线的时刻。manifest 哈希仍是内容版本,留在 episode 里。
     episodes_db = Path(args.episodes_db).resolve() if args.episodes_db \
-        else DEFAULT_RULES.parent / "work" / "audit" / "episodes.sqlite"
+        else ledger / "episodes.sqlite"
     episode_store = EpisodeStore(episodes_db)
     timeline = [e for e in episode_store.episodes_for_identity(str(target))
                 if e["audit_id"] != audit_id]
@@ -377,12 +422,17 @@ def cmd_audit(args: argparse.Namespace) -> int:
     prior_findings = prior["findings"] if prior else []
     # 无 prior 情景(首次审计)不产生回归判断——判定是 CLI 的职责,
     # 纯函数只对给定两方诚实(prior 空=干净靶子,发现即 new)。
+    verified = set()
+    if prior:
+        fixes_root = ledger.parent / "fixes"
+        verified = verified_finding_ids(fixes_root, prior["audit_id"])
     regression = compute_regression(
         prior_findings, findings,
         earlier=[e["findings"] for e in timeline[:-1]],
-        coverage=coverage) if prior else {
+        coverage=coverage,
+        verified_finding_ids=verified) if prior else {
             "known": [], "new": [], "fixed": [],
-            "unverified": [], "regressed": []}
+            "not_detected": [], "unverified": [], "regressed": []}
     (out_dir / "regression.json").write_text(
         json.dumps({
             "prior_audit_id": (prior or {}).get("audit_id"),
@@ -405,6 +455,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             "replayer": "flowaudit.poc.replay/v1",
             "oracle_version": "1",
             "ruleset_version": ruleset["version"],
+            "quality_tools": _quality_toolchain(rea_snapshot, vibe_facts),
         },
         poc_records=poc_records,
         findings=findings,
@@ -637,6 +688,10 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--out", default=None)
     p_audit.add_argument("--operator", default="operator")
     p_audit.add_argument("--profile", default="static", choices=["static"])
+    p_audit.add_argument("--quality-tools", action="store_true",
+                         help="also collect multi-language quality facts from "
+                              "lizard/jscpd/ast-grep when installed "
+                              "(env: FCODE_QUALITY_TOOLS=1)")
     p_audit.add_argument("--adapter", default="repo", choices=["repo", "rea"],
                          help="repo: source tree; rea: shipped artifact via REA")
     p_audit.add_argument("--rea-bin", default=None,

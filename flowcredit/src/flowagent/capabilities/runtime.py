@@ -1018,6 +1018,16 @@ class CapabilityRuntime:
                 artifact_check_failed = False
                 repair_by_code = {}
                 last_repair_ticket = None
+                # A passing check belongs to the stage that declared it. A
+                # draft artifact that merely has a non-empty scene is not a
+                # better candidate than a later structure revision that fixed
+                # hooks and raised the static score; carrying the draft's 100
+                # forward both stalls real progress and makes a failure restore
+                # an earlier stage's bytes. Each stage selects its own best.
+                best_content = None
+                best_sha = ""
+                best_quality = None
+                best_rank = quality_rank(None)
                 continue
 
             reason = stop_reason()

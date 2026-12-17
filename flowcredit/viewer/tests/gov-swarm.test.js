@@ -27,7 +27,7 @@ test("蜂群表单:多行目标、并发上限与取消语义提示", () => {
   assert.match(html, /取消只停止排队/);
 });
 
-test("蜂群卡:进度、并发状态、目标运行图与工作台出口", () => {
+test("蜂群卡:进度、并发状态、目标运行图与审计台出口", () => {
   const html = govSwarmCardHtml(swarm);
   assert.match(html, /data-swarm-id="sw-1"/);
   assert.match(html, /1 \/ 3 完成/);
