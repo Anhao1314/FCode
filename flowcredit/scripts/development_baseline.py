@@ -11,12 +11,23 @@ import sys
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
-ROOT_FILES = {".gitignore", "AGENTS.md", "LICENSE", "README.md", "mcp.json.example"}
+ROOT_FILES = {".gitignore", "AGENTS.md", "CONTRIBUTING.md", "LICENSE", "README.md",
+              "README.en.md", "mcp.json.example"}
 PROJECT = set(""".github .gitignore GOVERNANCE.md README.md audit-rules audit.py
 computer.json.example config demo.py desktop docs fixtures labs pyproject.toml
 requirements-computer.txt scripts sft src tests viewer""".split())
 # A historical relative link checked by check_docs.py, even in a restored tree.
 DOC_PATCH = "flowcredit/work/chatgpt-dr06-20261209/FCode-UI-01-06-DR06-cumulative.patch"
+# Public docs referenced by the root README; the historical prototype under
+# archive/ and the committed benchmark evidence under flowcredit/artifacts/
+# stay out of the snapshot except for these explicitly public entries.
+PUBLIC_PATHS = {"archive/README.md", "flowcredit/artifacts/README.md"}
+PUBLIC_PATHS.update("flowcredit/artifacts/runtime-benchmark/latest/" + name for name in (
+    "summary.md", "summary.json", "run_manifest.json",
+    "tasks/single-file-modify/workspace.diff", "tasks/single-file-modify/verifier.json",
+    "tasks/model-success-verifier-reject/workspace.diff",
+    "tasks/model-success-verifier-reject/verifier.json",
+))
 EXTENSIONS = set(""".css .example .html .js .json .md .mjs .patch .plist .png .py
 .sh .spec .svg .toml .ts .txt .yaml .yml""".split())
 
@@ -30,7 +41,7 @@ def allowed(name):
     if (path.is_absolute() or not path.parts or ".." in path.parts or "\\" in name
             or path.as_posix() != name or ":" in name):
         return False
-    if name in ROOT_FILES or name == DOC_PATCH:
+    if name in ROOT_FILES or name == DOC_PATCH or name in PUBLIC_PATHS:
         return True
     if not (path.parts[0] in {"desktop", "site", ".github"} or
             (len(path.parts) > 1 and path.parts[0] == "flowcredit" and path.parts[1] in PROJECT)):

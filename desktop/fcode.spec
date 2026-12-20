@@ -16,42 +16,28 @@ STAGE = DESKTOP / "_stage"
 if STAGE.exists():
     shutil.rmtree(STAGE)
 
-viewer_src = ROOT / "flowcredit" / "viewer"
-repo_dir = STAGE / "repo" / "flowcredit"
-repo_dir.mkdir(parents=True)
-shutil.copytree(ROOT / "flowcredit" / "src", repo_dir / "src")
+sys.path[:0] = [str(DESKTOP), str(ROOT / "flowcredit" / "viewer")]
+from bundle_assets import stage_repo, stdlib_imports, windows_version
+from runtime_identity import numeric_version, read_product_version
 
-viewer_dir = repo_dir / "viewer"
-viewer_dir.mkdir()
-# Copy every root-level runtime asset instead of a hand-maintained list: a new
-# stylesheet or ES module is then part of the bundle the moment index.html
-# references it. Runtime data (runs/, memory/, *.sqlite) and docs stay out.
-for item in sorted(viewer_src.iterdir()):
-    if item.is_file() and item.suffix in {".html", ".css", ".js", ".py"}:
-        shutil.copy2(item, viewer_dir / item.name)
-for name in ("core", "brand", "icons", "traces"):
-    directory = viewer_src / name
-    if directory.exists():
-        shutil.copytree(directory, viewer_dir / name)
+repo = STAGE / "repo"
+stage_repo(ROOT, repo)
+version = read_product_version(repo)
+numeric = numeric_version(version)
+if not numeric:
+    raise ValueError("Missing or invalid flowagent.__version__")
+win_meta = {}
+if sys.platform == "win32":
+    resource = STAGE / "version.txt"
+    resource.write_text(windows_version(version), encoding="utf-8")
+    win_meta["version"] = str(resource)
 
 a = Analysis(
     [str(DESKTOP / "app.py")],
     pathex=[str(DESKTOP)],
     binaries=[],
     datas=[(str(STAGE / "repo"), "repo")],
-    hiddenimports=[
-        # server.py and the flowagent package are loaded from disk at runtime,
-        # so PyInstaller cannot see their imports. C extensions must be named.
-        "sqlite3",
-        "_sqlite3",
-        "hashlib",
-        "_hashlib",
-        "hmac",
-        "zlib",
-        "binascii",
-        "ssl",
-        "_ssl",
-    ] + (["webview.platforms.cocoa"] if sys.platform == "darwin" else []),
+    hiddenimports=stdlib_imports(repo) + (["webview.platforms.cocoa"] if sys.platform == "darwin" else []),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -75,6 +61,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    **win_meta,
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="FCode")
 
@@ -87,8 +74,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "FCode",
             "CFBundleDisplayName": "FCode",
-            "CFBundleShortVersionString": "0.3.0",
-            "CFBundleVersion": "0.3.0",
+            "CFBundleShortVersionString": numeric,
+            "CFBundleVersion": numeric,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

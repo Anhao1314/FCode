@@ -51,8 +51,28 @@ def _check_commit(folder, trace, head):
             or row[3] != len(trace["events"])):
         raise ValueError("任务快照不一致")
     fields = ("status", "sequence", "failure", "result")
-    if digest({k: body.get(k) for k in fields}) != digest(
-            {k: trace["terminal"].get(k) for k in fields}):
+    expected = {k: body.get(k) for k in fields}
+    events = trace["events"]
+    # Older drivers exported the failure payload but persisted it only in
+    # the event immediately preceding task_failed. Require that exact payload
+    # and a verified chain bound to the stored head. Never rewrite old data.
+    if (row[4] == "failed" and expected["result"] is None and len(events) >= 2
+            and events[-1]["type"] == "task_failed"
+            and events[-2]["type"] == "capability_failed"):
+        from flowagent.trajectory.exporter import verify_trace
+
+        partial = events[-2]["payload"]["detail"]
+        final = events[-1]["payload"]["detail"]
+        if (verify_trace(trace)["head_hash"] != head
+                or partial.get("status") not in ("failed", "cancelled")
+                or not partial.get("child_run_id")
+                or partial["child_run_id"] != final.get("child_run_id")
+                or partial.get("stage") != final.get("stage")
+                or partial.get("reason") != final.get("code")
+                or (expected["failure"] or {}).get("code") != (final.get("code") or "CAPABILITY_FAILED")):
+            raise ValueError("历史能力失败证据不一致")
+        expected["result"] = partial
+    if digest(expected) != digest({k: trace["terminal"].get(k) for k in fields}):
         raise ValueError("交付结果与任务记录不一致")
 
 
@@ -171,7 +191,8 @@ class WorkCases:
             if proof.get("verified") is not True:
                 raise ValueError("链未核实")
             _check_commit(folder, trace, proof["head_hash"])
-            items = _artifacts(terminal)
+            from flowagent.delivery import delivery_result
+            items = _artifacts({**terminal, "result": delivery_result(trace)})
             _inspect(folder / "workspace", items)
             if folder.is_symlink() or _sha(_read(path, 16 * 1024 * 1024)) != data["trace"]:
                 raise ValueError("检查期间轨迹变化")

@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import pathlib
 import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "viewer"))
 
+from gov_cases import WorkCases, _check_commit
+from flowagent.trajectory.exporter import TraceTampered, verify_trace
+from flowagent.trajectory.recorder import TraceRecorder
+from flowagent.delivery import build_delivery, delivery_result
 from console_run_driver import RunDriver  # noqa: E402
 
 from flowagent.capabilities.artifacts import Action  # noqa: E402
@@ -90,7 +97,7 @@ class HarnessPelicanStack:
         )
         registry = ToolRegistry(GENERAL_DOMAIN.build_tools(self.world))
         allowed = ["edit_file", "write_file", "motion_check", "run_command"]
-        task_store = TaskStore(self.root / "tasks.db")
+        task_store = TaskStore(self.root / "task.sqlite")
         self.harness = Harness(
             store=task_store,
             receipts=ReceiptStore(task_store),
@@ -323,53 +330,145 @@ class WorkHarnessCapabilityTests(unittest.TestCase):
         self.assertNotEqual(task.status, "succeeded")
 
 
-class NoOpObserver:
-    def round_start(self, *_args):
-        return None
-
-    def proposal(self, *_args):
-        return None
-
-    def gate(self, *_args):
-        return None
-
-    def observation(self, *_args):
-        return None
-
-    def round_end(self, *_args):
-        return None
-
-    def terminal(self, *_args):
-        return None
-
-
 class ConsoleRunDriverCapabilityTests(unittest.TestCase):
+    def _driver(self, stack, probe):
+        driver = RunDriver.__new__(RunDriver)
+        driver.rt = SimpleNamespace(Loop=Loop)
+        driver.run = SimpleNamespace(
+            id="console-pelican",
+            objective="draw the pelican on a bicycle",
+            spec={"fastProfile": "motion-render", "fast": True},
+        )
+        driver.general = True
+        driver.fast = True
+        driver.motion_probe = HostProbe(probe)
+        driver.planner = None
+        driver.max_rounds = 20
+        driver.observer = TraceRecorder(stack.harness.store, provider_name="offline", model_name="test")
+        driver.control = None
+        driver.harness = stack.harness
+        driver.sandbox = stack.sandbox
+        driver.module = SimpleNamespace(result_tools=("write_file",), instruction="build")
+        driver.manager = SimpleNamespace(chat=None)
+        driver.run_dir = stack.root
+        driver.capability_result = None
+        driver.capability_quality = None
+        return driver
+
+    def test_partial_evidence_needs_a_terminal_sequence_and_structured_payload(self):
+        partial = {"type": "capability_partial", "payload": {"detail": {"verified": False}}}
+        trace = {"terminal": {"status": "failed", "result": None}, "events": [partial]}
+        self.assertEqual(delivery_result(trace), {})
+        trace["terminal"]["sequence"] = partial["sequence"] = 1
+        partial["payload"] = "truncated"
+        self.assertEqual(delivery_result(trace), {})
+
+    def test_failed_delivery_preserves_bound_partial_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = HarnessPelicanStack(tmp, successful_actions() + [result_write() for _ in range(8)])
+            driver = self._driver(stack, fake_fail_probe)
+            task = driver._execute_capability(stack.bridge.task)
+            stored = stack.harness.store.load(task.id)
+            trace = driver.observer.build(stored)
+            self.assertEqual(stored.status, "failed")
+            self.assertEqual(stored.failure["code"], "FILE_EXISTS_USE_EDIT")
+            head = verify_trace(trace)["head_hash"]
+            _check_commit(stack.root, trace, head)
+            self.assertEqual(stored.result, trace["terminal"]["result"])
+            self.assertEqual(stored.result["status"], "failed")
+            self.assertFalse(stored.result["verified"])
+            self.assertNotIn("answer", stored.result)
+            self.assertEqual(trace["events"][-2]["payload"]["detail"], stored.result)
+            self.assertTrue((stack.root / "workspace/index.html").is_file())
+            self.assertIn("index.html", [r["path"] for r in stored.result["results"]])
+            self.assertNotIn("已交付", [r["status"] for r in stored.result["results"]])
+            delivery = build_delivery(stack.root, trace, check=True)
+            self.assertEqual(delivery["status"], "failed")
+            self.assertTrue(delivery["items"])
+            self.assertNotIn("verified", {item["state"] for item in delivery["items"]})
+            for key in ("status", "result", "failure", "sequence"):
+                changed = copy.deepcopy(trace)
+                changed["terminal"][key] = None
+                with self.assertRaises(ValueError):
+                    _check_commit(stack.root, changed, head)
+
+    def test_unknown_keeps_recovery_state_and_chained_partial_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = pathlib.Path(tmp).resolve() / "runs"
+            folder = runs / "run-unknown"
+            folder.mkdir(parents=True)
+            stack = HarnessPelicanStack(str(folder), successful_actions())
+            driver = self._driver(stack, fake_fail_probe)
+            task = driver._execute_capability(stack.bridge.task)
+            stored = stack.harness.store.load(task.id)
+            trace = driver.observer.build(stored)
+            self.assertEqual(stored.status, "recovery_required")
+            self.assertEqual(stored.failure["code"], "MODEL_OUTCOME_UNKNOWN")
+            self.assertIsNone(stored.result)
+            _check_commit(stack.root, trace, verify_trace(trace)["head_hash"])
+            self.assertIsNone(trace["terminal"]["result"])
+            self.assertEqual(trace["events"][-1]["type"], "capability_partial")
+            self.assertIn("model_unknown", [e["type"] for e in trace["events"]])
+            items = build_delivery(stack.root, trace)["items"]
+            self.assertIn("index.html", [r["path"] for r in items])
+            self.assertNotIn("verified", [r["state"] for r in items])
+            cases = WorkCases(SimpleNamespace(runs_dir=runs, runtime=SimpleNamespace(verify_trace=verify_trace)), None)
+            run = SimpleNamespace(status=stored.status, objective=stored.objective, task_id=stored.id)
+            (folder / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
+            evidence = cases._capture(folder.name, run)
+            self.assertEqual(evidence["chain"], "intact")
+            self.assertEqual(evidence["failure"], "MODEL_OUTCOME_UNKNOWN")
+            self.assertIn("index.html", [a["path"] for a in evidence["artifacts"]])
+            trace["events"][-1]["payload"]["detail"]["verified"] = True
+            (folder / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
+            self.assertEqual(cases._capture(folder.name, run)["chain"], "unknown")
+            with self.assertRaises(TraceTampered) as error:
+                verify_trace(trace)
+            self.assertEqual(error.exception.code, "TRACE_TAMPERED")
+
+    def test_legacy_failure_requires_the_exact_chained_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = HarnessPelicanStack(tmp, successful_actions() + [result_write() for _ in range(8)])
+            driver = self._driver(stack, fake_fail_probe)
+            finalize = stack.harness.finalize
+            payload = driver._capability_payload
+
+            def old_payload(result):
+                data = payload(result)
+                data.pop("verified", None)
+                for row in data["results"]:
+                    if row["path"] == "index.html":
+                        row["status"] = "已交付"
+                return data
+
+            def old_finalize(task, status, **kwargs):
+                if status == "failed":
+                    kwargs["result"] = None
+                return finalize(task, status, **kwargs)
+
+            with patch.object(driver, "_capability_payload", old_payload), \
+                    patch.object(stack.harness, "finalize", old_finalize):
+                task = driver._execute_capability(stack.bridge.task)
+            self.assertIsNone(task.result)
+            trace = driver.observer.build(task)
+            trace["terminal"]["result"] = copy.deepcopy(trace["events"][-2]["payload"]["detail"])
+            original = copy.deepcopy(trace)
+            head = verify_trace(trace)["head_hash"]
+            _check_commit(stack.root, trace, head)
+            self.assertEqual(trace, original)
+            self.assertIsNone(stack.harness.store.load(task.id).result)
+            trace["terminal"]["result"]["artifact"]["sha256"] = "0"*64
+            with self.assertRaises(ValueError):
+                _check_commit(stack.root, trace, head)
+
     def test_real_driver_entry_returns_a_succeeded_task_with_capability_delivery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stack = HarnessPelicanStack(tmp, successful_actions())
-            driver = RunDriver.__new__(RunDriver)
-            driver.rt = SimpleNamespace(Loop=Loop)
-            driver.run = SimpleNamespace(
-                id="console-pelican",
-                objective="draw the pelican on a bicycle",
-                spec={"fastProfile": "motion-render", "fast": True},
-            )
-            driver.general = True
-            driver.fast = True
-            driver.motion_probe = HostProbe(fake_pass_probe)
-            driver.planner = None
-            driver.max_rounds = 20
-            driver.observer = NoOpObserver()
-            driver.control = None
-            driver.harness = stack.harness
-            driver.sandbox = stack.sandbox
-            driver.module = SimpleNamespace(result_tools=("write_file",), instruction="build")
-            driver.manager = SimpleNamespace(chat=None)
-            driver.run_dir = stack.root
-            driver.capability_result = None
-            driver.capability_quality = None
+            driver = self._driver(stack, fake_pass_probe)
             final = driver._execute_capability(stack.bridge.task)
             self.assertEqual(final.status, "succeeded")
+            trace = driver.observer.build(stack.harness.store.load(final.id))
+            _check_commit(stack.root, trace, verify_trace(trace)["head_hash"])
             self.assertIsNotNone(driver.capability_result)
             self.assertEqual(driver.capability_result.stage, "delivery")
             self.assertEqual(driver.capability_quality["status"], "pass")

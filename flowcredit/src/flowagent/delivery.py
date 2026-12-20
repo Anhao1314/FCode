@@ -325,6 +325,26 @@ def _project_delivery_state(run_dir: Path) -> dict[str, Any]:
     }
 
 
+def delivery_result(trace: dict[str, Any]) -> dict[str, Any]:
+    """Read a terminal result or a chained, non-authoritative partial record."""
+    terminal = trace.get("terminal")
+    if not isinstance(terminal, dict):
+        return {}
+    if isinstance(terminal.get("result"), dict):
+        return terminal["result"]
+    events = trace.get("events")
+    if (terminal.get("status") not in ("failed", "denied", "recovery_required")
+            or not isinstance(events, list) or not events):
+        return {}
+    last = events[-1]
+    if (not isinstance(last, dict) or last.get("type") != "capability_partial"
+            or last.get("sequence") != len(events) or terminal.get("sequence") != len(events)
+            or not isinstance(last.get("payload"), dict)):
+        return {}
+    detail = last["payload"].get("detail")
+    return detail if isinstance(detail, dict) and detail.get("verified") is False else {}
+
+
 def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
                    check: bool = False) -> dict[str, Any]:
     """Project one run into the ``fcode.delivery/v1`` view.
@@ -349,7 +369,7 @@ def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
         spec = {}
     terminal = trace.get("terminal") if isinstance(trace.get("terminal"), dict) else {}
     status = str(terminal.get("status") or task.get("status") or "")
-    result = terminal.get("result") if isinstance(terminal.get("result"), dict) else {}
+    result = delivery_result(trace)
     failure = terminal.get("failure") if isinstance(terminal.get("failure"), dict) else {}
     contract = spec.get("goalContract") if isinstance(spec.get("goalContract"), dict) else None
     verdict = result.get("goal") if isinstance(result.get("goal"), dict) else (

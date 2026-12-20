@@ -66,6 +66,22 @@ class DevelopmentBaselineTest(unittest.TestCase):
                      "flowcredit/work/candidate/tool.py", "AGENTS.md.bak-6.2"):
             self.assertFalse(baseline.allowed(name), name)
 
+    def test_public_docs_and_artifacts_are_self_contained_but_bounded(self):
+        for name in ("CONTRIBUTING.md", "README.en.md", "archive/README.md",
+                     "flowcredit/artifacts/README.md",
+                     "flowcredit/artifacts/runtime-benchmark/latest/summary.md",
+                     "flowcredit/artifacts/runtime-benchmark/latest/run_manifest.json",
+                     "flowcredit/artifacts/runtime-benchmark/latest/tasks/single-file-modify/workspace.diff",
+                     "flowcredit/artifacts/runtime-benchmark/latest/tasks/model-success-verifier-reject/verifier.json"):
+            self.assertTrue(baseline.allowed(name), name)
+        for name in ("archive/node-prototype/AGENTS.md", "archive/node-prototype/package.json",
+                     "flowcredit/artifacts/unreviewed.json", "flowcredit/artifacts/notes.diff",
+                     "flowcredit/artifacts/runtime-benchmark/latest/private.json",
+                     "flowcredit/artifacts/.env", "flowcredit/artifacts/node_modules/a.js",
+                     "flowcredit/artifacts/runs/run-1/meta.json", "flowcredit/artifacts/work/x.md",
+                     "flowcredit/artifacts/chat.sqlite", "flowcredit/artifacts/credentials.json"):
+            self.assertFalse(baseline.allowed(name), name)
+
     def test_linked_source_rejected(self):
         link = self.code.with_name("alias.py")
         link.symlink_to(self.code)

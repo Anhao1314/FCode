@@ -1429,7 +1429,7 @@ class RunDriver:
                 "path": str(artifact.get("path")),
                 "bytes": int(artifact.get("bytes") or 0),
                 "sha256": str(artifact.get("sha256") or ""),
-                "status": "已交付",
+                "status": "已交付" if result.succeeded else "部分产物，未验收",
             })
         try:
             report = self.sandbox.read("FCODE_RESULT.md")
@@ -1445,6 +1445,8 @@ class RunDriver:
         payload["results"] = artifacts
         if result.succeeded:
             payload["answer"] = self._capability_answer(artifact, quality, artifacts)
+        else:
+            payload["verified"] = False
         return payload
 
     @staticmethod
@@ -1530,7 +1532,7 @@ class RunDriver:
             task = self.harness.finalize(
                 task,
                 target,
-                result=payload if result.succeeded else None,
+                result=payload,
                 failure=(
                     None if result.succeeded else {
                         "code": result.reason or "CAPABILITY_FAILED",
@@ -1542,7 +1544,13 @@ class RunDriver:
                 detail={"code": "CAPABILITY_PASSED" if result.succeeded else result.reason,
                         "stage": result.stage, "child_run_id": result.child_run_id},
             )
-        self.observer.terminal(task, payload)
+        elif task.status != "succeeded":
+            # The harness already settled an outcome (e.g. model_unknown).
+            # Keep its failure and recovery semantics intact. A separate event
+            # preserves the partial files without seeding a future retry result.
+            payload["verified"] = False
+            task = self.harness.record(task, "capability_partial", payload)
+        self.observer.terminal(task, task.result)
         return task
 
     def _execute_task(self, task) -> str:

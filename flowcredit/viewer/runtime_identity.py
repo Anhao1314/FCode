@@ -24,7 +24,9 @@ __all__ = [
     "PACKAGE_NAMES",
     "build_identity",
     "loaded_package_records",
+    "numeric_version",
     "package_mismatches",
+    "read_product_version",
     "resolve_source_root",
 ]
 
@@ -63,6 +65,33 @@ def resolve_source_root(root: str | Path) -> Path | None:
         if (candidate / "flowagent" / "__init__.py").is_file():
             return candidate.resolve()
     return None
+
+
+def read_product_version(root: str | Path) -> str:
+    """Read the single product version from ``flowagent.__version__``.
+
+    Used by the runtime identity, desktop shell and PyInstaller recipes so no
+    second hardcoded version literal has to be kept in sync. Returns "" when
+    the source tree or the declaration is unavailable (fail closed).
+    """
+    source = resolve_source_root(root)
+    if source is None:
+        return ""
+    init = source / "flowagent" / "__init__.py"
+    try:
+        match = re.search(
+            r"^__version__\s*=\s*['\"]([^'\"]+)['\"]",
+            init.read_text(encoding="utf-8"), re.I | re.M,
+        )
+    except OSError:
+        return ""
+    return match.group(1) if match else ""
+
+
+def numeric_version(version: str) -> str:
+    """Dot-separated numeric form for Apple bundle metadata (``0.3.13``)."""
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-+][0-9A-Za-z.-]+)?", version or "")
+    return match.group(1) if match else ""
 
 
 def _sha256_file(path: Path) -> str:
@@ -137,15 +166,7 @@ def _runtime_tree(root: Path) -> dict[str, Any]:
         if not base.is_dir():
             continue
         if package == "flowagent":
-            init = base / "__init__.py"
-            try:
-                match = re.search(
-                    r"__version__\s*=\s*['\"]([^'\"]+)['\"]",
-                    init.read_text(encoding="utf-8"), re.I,
-                )
-                version = match.group(1) if match else ""
-            except OSError:
-                version = ""
+            version = read_product_version(root)
         tree = _tree_digest(base, include=_runtime_file)
         digest.update(f"{package}\0{tree['digest']}\n".encode("utf-8"))
         count += int(tree["fileCount"])
@@ -285,7 +306,7 @@ def build_identity(
             "id": build_digest[:32],
             "digest": build_digest,
             "product": "FCode",
-            "version": runtime_summary["version"] or "0.2.0",
+            "version": runtime_summary["version"],
         },
         "mismatches": mismatches,
     }

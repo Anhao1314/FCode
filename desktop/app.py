@@ -22,17 +22,18 @@ import json
 import os
 import platform as _platform
 import secrets
-import socket
 import subprocess
 import sys
 import threading
 import time
 import traceback
-import urllib.request
+import http.client
 from pathlib import Path
 
 APP_NAME = "FCode"
-APP_VERSION = "0.3.0-desktop"
+#: Desktop build channel label; the product version is derived from
+#: flowcredit/src/flowagent/__init__.py (single source of truth).
+APP_CHANNEL = "desktop"
 
 
 # --------------------------------------------------------------------- paths
@@ -75,28 +76,39 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def app_version() -> str:
+    """Derive the product version from the bundled/source flowagent package.
+
+    The only version literal lives in flowcredit/src/flowagent/__init__.py;
+    the shell, bundle metadata and /api/health all derive from it.
+    """
+    viewer = repo_root() / "flowcredit" / "viewer"
+    if str(viewer) not in sys.path:
+        sys.path.insert(0, str(viewer))
+    from runtime_identity import read_product_version
+
+    version = read_product_version(repo_root())
+    if not version:
+        raise RuntimeError("flowagent.__version__ is missing from the bundled source")
+    return version
+
+
 # -------------------------------------------------------------------- server
 
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def wait_health(port: int, token: str, timeout: float = 25.0) -> bool:
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{port}/api/health",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(request, timeout=0.5) as response:
-                if response.status == 200:
-                    return True
-        except Exception:
-            time.sleep(0.15)
-    return False
+def check_health(port: int, token: str) -> None:
+    """Talk directly to the bound loopback listener, never a system proxy."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request("GET", "/api/health", headers={"Authorization": f"Bearer {token}"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f"health check returned HTTP {response.status}")
+        health = json.load(response)
+        if not (health["ok"] and health["live"] and health["identityStatus"] == "ok"
+                and health["identity"]["build"]["version"] == app_version()):
+            raise RuntimeError("runtime identity mismatch or offline runtime")
+    finally:
+        connection.close()
 
 
 def load_server_module(server_py: Path):
@@ -111,26 +123,19 @@ def load_server_module(server_py: Path):
     return module
 
 
-def start_server(repo: Path, port: int, token: str) -> dict:
-    """Run the console server in-process on a daemon thread."""
+def start_server(repo: Path, token: str):
+    """Bind once. The OS assigns a port before we start the WebView."""
     os.environ["FCODE_RUNS_DIR"] = str(app_data_dir() / "runs")
     server_module = load_server_module(repo / "flowcredit" / "viewer" / "server.py")
-    argv = [
-        "--repo", str(repo),
-        "--host", "127.0.0.1",
-        "--port", str(port),
-        "--token", token,
-        "--pace", "1.4",
-    ]
-    thread = threading.Thread(
-        target=lambda: server_module.main(argv),
-        name="fcode-server",
-        daemon=True,
-    )
-    thread.start()
-    if not wait_health(port, token):
-        raise RuntimeError(f"console server did not become healthy on port {port}")
-    return {"thread": thread, "module": server_module}
+    server = server_module.create_server(repo=repo, host="127.0.0.1", port=0, token=token, pace=1.4)
+    threading.Thread(target=server.serve_forever, name="fcode-server", daemon=True).start()
+    try:
+        check_health(server.server_port, token)
+    except Exception:
+        server.shutdown()
+        server.server_close()
+        raise
+    return server
 
 
 # ------------------------------------------------------------------- bridge
@@ -200,7 +205,7 @@ class Bridge:
         return sys.platform
 
     def version(self) -> str:
-        return APP_VERSION
+        return app_version()
 
     def data_dir(self) -> str:
         return str(app_data_dir())
@@ -208,18 +213,50 @@ class Bridge:
 
 # --------------------------------------------------------------------- main
 
+def _smoke(window) -> None:
+    """Exercise the packaged WebView. The external runner checks the success marker."""
+    try:
+        def wait_for(expression: str) -> None:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                # run_js sends fixed code directly to the WebView. evaluate_js
+                # wraps it in eval(), which the console's script-src forbids.
+                if window.run_js(f"Boolean({expression})") in (True, "true"):
+                    return
+                time.sleep(0.2)
+            raise RuntimeError("WebView did not reach " + expression)
+
+        wait_for('document.body?.dataset.booted === "1" && document.body.dataset.zone === "work"'
+                 ' && document.querySelector("#composer-ta")?.offsetWidth')
+        window.run_js("""document.querySelector('#zone-switch [data-zone="gov"]').click()""")
+        wait_for('document.body.dataset.zone === "gov" && document.querySelector("#gov-dialog-stream")?.offsetWidth')
+        window.run_js("""document.querySelector('#zone-switch [data-zone="work"]').click()""")
+        wait_for('document.body.dataset.zone === "work" && document.querySelector("#composer-ta")?.offsetWidth')
+        log(f"SMOKE PASS {app_version()} Work Chat Governance")
+    except Exception:
+        log("SMOKE FAILURE " + traceback.format_exc())
+    finally:
+        window.destroy()
+
+
 def main() -> int:
-    log(f"starting {APP_NAME} {APP_VERSION} on {_platform.platform()}")
+    # Windowed PyInstaller bootloaders can start without console streams.
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    smoke = "--smoke-test" in sys.argv
+    log(f"starting {APP_NAME} {app_version()} ({APP_CHANNEL}) on {_platform.platform()}")
     repo = repo_root()
     log(f"repo: {repo}")
     if not (repo / "flowcredit" / "viewer" / "server.py").exists():
         log("ERROR: bundled repo missing; run desktop/build.sh")
         return 1
 
-    port = free_port()
     token = secrets.token_urlsafe(24)
     try:
-        start_server(repo, port, token)
+        server = start_server(repo, token)
+        port = server.server_port
     except Exception as error:  # noqa: BLE001
         log(f"ERROR: {error}\n{traceback.format_exc()}")
         return 1
@@ -228,7 +265,7 @@ def main() -> int:
     import webview
 
     url = f"http://127.0.0.1:{port}/?token={token}&desktop=1"
-    webview.create_window(
+    window = webview.create_window(
         APP_NAME,
         url,
         width=1500,
@@ -236,12 +273,18 @@ def main() -> int:
         min_size=(1080, 680),
         background_color="#FBFAF9",
         js_api=Bridge(),
+        hidden=smoke,
     )
     log("window created")
     try:
-        webview.start(debug=os.environ.get("FCODE_DEBUG") == "1")
+        if smoke:
+            webview.start(_smoke, (window,))
+        else:
+            webview.start(debug=os.environ.get("FCODE_DEBUG") == "1")
     finally:
-        log("window closed; exiting")
+        server.shutdown()
+        server.server_close()
+        log("window closed")
     return 0
 
 
