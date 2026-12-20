@@ -108,6 +108,28 @@ def _legacy_video(row: dict[str, Any]) -> bool:
                 and int(video.get("sampledFrames") or 0) >= 2)
 
 
+_RECOMPUTED_VERIFICATIONS = {
+    "file-state-recomputed", "git-history-recomputed", "command-result-recomputed",
+}
+
+
+def _result_verified(result: dict[str, Any], status: str) -> bool:
+    """Whether the stored result carries a host recomputation pass.
+
+    Multi-result traces carry top-level ``verified: true``; single-result
+    traces copy the verified result dict into ``result`` and only carry
+    ``verification`` / ``file_state`` = ``*-recomputed``. An explicit boolean
+    False is always respected (it marks a conflicting/failed verification).
+    """
+    if status != "succeeded":
+        return False
+    flag = result.get("verified")
+    if isinstance(flag, bool):
+        return flag
+    marker = str(result.get("verification") or result.get("file_state") or "")
+    return marker in _RECOMPUTED_VERIFICATIONS
+
+
 def _verification(kind: str = "none", verifier: str = "none", *,
                   verified_at: str = "", event_sequence: int | None = None,
                   reason: str = "", source: str = "") -> dict[str, Any]:
@@ -531,7 +553,8 @@ def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
             if isinstance(entry, dict) and entry.get("path"):
                 primary_path = _normalize_path(entry.get("path"))
                 break
-    quality_passed = (quality_status == "pass" if quality is not None else result.get("verified") is True)
+    quality_passed = (quality_status == "pass" if quality is not None
+                      else _result_verified(result, status))
     artifact_identity = None
     if artifact and _normalize_path(artifact.get("path")):
         by_path.setdefault(primary_path, [])
@@ -605,7 +628,7 @@ def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
         # never a content/goal acceptance. Keep it in its own layer so a
         # lower-level hash recompute cannot overwrite a goal verdict.
         compatible = not entry["sha256"] or any(row["selected"] for row in entries)
-        verified_result = (status == "succeeded" and result.get("verified") is True
+        verified_result = (_result_verified(result, status)
                            and not is_report and not conflict and compatible)
         kind = str(result.get("verification") or result.get("file_state")
                    or "file-state-recomputed")

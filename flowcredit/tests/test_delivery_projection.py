@@ -528,5 +528,66 @@ class DeliveryEndpointTests(unittest.TestCase):
         self.assertEqual(status, 404)
 
 
+class SingleResultTraceShapeTests(unittest.TestCase):
+    """Real general single-result traces omit top-level ``verified``."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.run_dir = self.root / "run-single"
+        self.workspace = self.run_dir / "workspace"
+        self.workspace.mkdir(parents=True)
+
+    def _single_trace(self, verification: str, data: bytes) -> dict:
+        # Shape produced by Loop._succeed for one verified write observation:
+        # result is dict(verified["result"]) + verification/file_state, with
+        # no top-level "verified" key.
+        return {
+            "task": {"id": "task-run-single", "status": "succeeded", "sequence": 3,
+                     "binding": {"spec": {"mode": "open"}}},
+            "events": [],
+            "rounds": [],
+            "terminal": {"status": "succeeded", "failure": None, "sequence": 3, "result": {
+                "path": "note.txt",
+                "sha256": _sha(data),
+                "bytes": len(data),
+                "commit": "abc1234",
+                "content_truth": "runtime-verified-file-state",
+                "verification": verification,
+                "file_state": verification,
+                "plan": {"revision": 1, "total": 1, "done": 1},
+                "obligations": [],
+                "result_truth": "no-result-obligation-declared",
+            }},
+        }
+
+    def test_single_result_file_state_recompute_is_verified(self) -> None:
+        data = b"hello single result\n"
+        (self.workspace / "note.txt").write_bytes(data)
+        for verification in ("file-state-recomputed", "git-history-recomputed"):
+            with self.subTest(verification=verification):
+                delivery = build_delivery(self.run_dir, self._single_trace(verification, data))
+                item = delivery["items"][0]
+                self.assertEqual(item["path"], "note.txt")
+                self.assertEqual(item["state"], "verified")
+                self.assertEqual(item["verification"]["kind"], verification)
+                self.assertEqual(item["verification"]["verifier"], "world.verify_observation")
+                self.assertEqual(item["verification"]["source"], "result")
+                self.assertTrue(item["file_state"]["verified"])
+                self.assertEqual(item["expected"]["sha256"], _sha(data))
+                self.assertEqual(item["expected"]["source"], "result")
+
+    def test_explicit_verified_false_is_not_promoted(self) -> None:
+        data = b"hello single result\n"
+        trace = self._single_trace("file-state-recomputed", data)
+        trace["terminal"]["result"]["verified"] = False
+        item = build_delivery(self.run_dir, trace)["items"][0]
+        self.assertEqual(item["state"], "unverified")
+        self.assertFalse(item["file_state"]["verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
