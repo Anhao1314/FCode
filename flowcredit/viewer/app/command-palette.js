@@ -8,7 +8,6 @@
  */
 
 import { esc } from "../core/format.js";
-import { COMMANDS, commandDraft } from "../core/gov-composer.js";
 
 export function createCommandPalette(deps) {
   const d = deps;
@@ -35,17 +34,16 @@ export function createCommandPalette(deps) {
     ta.focus();
   }
 
-  /* 治理区：⌘K 只列治理命令与治理面跳转。Work 的运行动作在零模型治理面没有
+  /* 治理区：⌘K 只列自然语言治理建议与治理面跳转。Work 的运行动作在治理面没有
      语境（不派任务、不重试运行、不签发报告），列出来只会误导。
-     命令只把草稿填进 composer，不直接执行——目标 / 审计 ID 必须由操作员补齐后
-     按 Enter，发起审计仍然是操作员的显式动作。 */
+     建议只把自然语言草稿填进 composer，不直接执行——模型按意图判断角色与动作，
+     由操作员确认提案后才由宿主派给团队。 */
   function govPaletteActions() {
-    const actions = COMMANDS.map(c => ({
-      ic: "/",
-      label: `${c.title} ${c.cmd}`,
-      hint: c.hint,
-      run: () => d.fillGovComposer(commandDraft(c)),
-    }));
+    const actions = [
+      { ic: "＋", label: "审计一个目标", hint: "直接说：帮我审计这个目标…", run: () => d.fillGovComposer("帮我审计这个目标： ") },
+      { ic: "↻", label: "复核最近审计", hint: "模型自动判断为复核/验证", run: () => d.fillGovComposer("帮我复核最近一次审计") },
+      { ic: "◈", label: "分析最新发现", hint: "模型自动判断为分析", run: () => d.fillGovComposer("帮我分析最近一次审计的发现") },
+    ];
     actions.push({ ic: "＋", label: "治理台新会话", hint: "清空对话流，运行与审计记录保留", run: () => d.newGovDialog() });
     actions.push({ ic: "⇥", label: "打开审计台", run: () => d.showGovSurface("audit") });
     actions.push({ ic: "⇥", label: "打开团队", run: () => d.showGovSurface("team") });

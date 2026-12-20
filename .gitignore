@@ -39,3 +39,7 @@ dist/
 # ZCode Sites staging (never commit the deploy package)
 .zcode-site/
 .zcode-site.json
+
+# Developer-local MCP configuration and optional browser dependency symlink
+/mcp.json
+/flowcredit/viewer/node_modules

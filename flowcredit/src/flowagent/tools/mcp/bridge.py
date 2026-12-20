@@ -11,9 +11,9 @@ Schema import (2026-12): an ``inputSchema`` that uses nested objects, arrays of
 objects, unions or any other shape the flat ``Param`` model cannot express is
 imported with the provider's own schema attached to the parameter (see
 ``tools/json_schema.py`` for the offline validator). The gate then enforces
-exactly what the model was shown. Only a schema that cannot be validated
-offline is refused — an external ``$ref``, because resolving it would mean a
-network fetch at import time.
+exactly what the model was shown. Local ``$defs``/``definitions`` references
+are resolved and inlined at import; only an external or recursive ``$ref`` is
+refused, because resolving it would mean a network fetch or an unbounded loop.
 """
 
 from __future__ import annotations
@@ -60,8 +60,54 @@ def _normalise_tool_name(name: str) -> str:
     return cleaned
 
 
-def _param_from_schema(name: str, raw: dict[str, Any], required: bool) -> Param | None:
+def _inline_local_refs(value: Any, root: dict[str, Any], *, depth: int = 0,
+                       stack: tuple[str, ...] = ()) -> Any:
+    """Return a self-contained copy of *value* with local ``$ref``s inlined.
+
+    Pydantic/Zod MCP schemas commonly place shared definitions in the tool
+    root's ``$defs`` and reference them from one property. Each parameter is
+    validated with itself as root, so the property schema must be self-contained;
+    external and recursive references still fail closed.
+    """
+    if depth > MAX_SCHEMA_DEPTH:
+        raise SchemaError(f"schema nests deeper than {MAX_SCHEMA_DEPTH} levels")
+    if isinstance(value, list):
+        return [_inline_local_refs(item, root, depth=depth + 1, stack=stack) for item in value]
+    if not isinstance(value, dict):
+        return value
+    ref = value.get("$ref")
+    if isinstance(ref, str):
+        if ref in stack:
+            raise SchemaError(f"recursive local $ref {ref!r} cannot be inlined")
+        if not ref.startswith("#/"):
+            raise SchemaError(f"refusing an external $ref {ref!r}: only local references are resolvable")
+        target: Any = root
+        for part in ref[2:].split("/"):
+            if not isinstance(target, dict) or part not in target:
+                raise SchemaError(f"unresolvable $ref {ref!r}")
+            target = target[part]
+        if not isinstance(target, dict):
+            raise SchemaError(f"$ref {ref!r} does not point at a schema")
+        resolved = _inline_local_refs(target, root, depth=depth + 1, stack=stack + (ref,))
+        siblings = {k: _inline_local_refs(v, root, depth=depth + 1, stack=stack)
+                    for k, v in value.items() if k != "$ref"}
+        if isinstance(resolved, dict):
+            return {**resolved, **siblings}
+        return resolved
+    return {
+        k: _inline_local_refs(v, root, depth=depth + 1, stack=stack)
+        for k, v in value.items()
+        if k not in ("$defs", "definitions")
+    }
+
+
+def _param_from_schema(name: str, raw: dict[str, Any], required: bool,
+                       root: dict[str, Any] | None = None) -> Param | None:
     """One parameter, flat where possible and schema-backed where not."""
+    try:
+        raw = _inline_local_refs(raw, root if root is not None else raw)
+    except SchemaError as error:
+        raise AgentError("MCP_SCHEMA_REFUSED", f"argument {name!r}: {error.message}") from error
     raw_type = str(raw.get("type", ""))
     nested = (
         raw_type == "object"
@@ -144,7 +190,7 @@ def params_from_schema(schema: Any) -> tuple[Param, ...] | None:
         if not isinstance(name, str) or not isinstance(raw, dict):
             return None
         try:
-            param = _param_from_schema(name, raw, name in required)
+            param = _param_from_schema(name, raw, name in required, root=schema)
         except AgentError:
             raise
         if param is None:

@@ -65,9 +65,11 @@ export function createComposerPanel(deps) {
     const btn = document.getElementById("model-btn");
     paintModeToggles();
     if (!labelEl || !btn) return;
+    const usesChat = d.isChatModelContext?.() || d.chat.active;
+    btn.setAttribute("aria-controls", usesChat ? "chat-model-menu" : "work-model-menu");
+    if (usesChat) return paintChatModelBadge(labelEl, btn);
     const s = d.activeSession();
     if (s && s.running && !s.finished) return paintRunModelBadge(labelEl, btn, s);
-    if (d.chat.active) return paintChatModelBadge(labelEl, btn);
     paintWorkModelBadge(labelEl, btn);
   }
 

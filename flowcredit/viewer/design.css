@@ -3461,11 +3461,18 @@ button.led-lineage:hover { border-color: var(--accent); color: var(--text-1); }
 }
 .gov-bot-card-foot .gov-wb-button { margin-left: auto; height: 28px; }
 
-.gov-bot-dispatch {
+.gov-bot-dispatch,
+.gov-bot-intent {
   display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap;
   padding: 12px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--raised);
 }
+.gov-bot-intent { margin-bottom: 8px; }
+.gov-bot-manual { margin-top: 4px; }
+.gov-bot-manual > summary {
+  cursor: pointer; padding: 6px 0; color: var(--text-3); font-size: 12px;
+}
+.gov-bot-manual .gov-bot-dispatch { border: 0; padding: 8px 0 0; background: transparent; }
 .gov-bot-dispatch-field { display: flex; flex-direction: column; gap: 5px; flex: none; }
 .gov-bot-dispatch-field.grow { flex: 1 1 320px; min-width: 220px; }
 .gov-bot-dispatch-field > span {

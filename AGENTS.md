@@ -27,3 +27,11 @@ python3 demo.py all
 ```
 
 按影响范围选择验证；完整本地门见 `python3 scripts/gate.py`（浏览器依赖需另行配置）。不得将未跑的门标为通过。普通提交采用 fast-forward；禁止强推与历史改写。交付列出基线、实际变化、验证及剩余风险。
+
+## 主线与交接
+
+- 唯一集成分支为 `main`。从仓库根目录运行 `python3 -B flowcredit/scripts/check_baseline.py`，以实际提交和工作区为准。远端和服务核验见[基线说明](flowcredit/docs/development-baseline.md)。
+- 写入前核对分工与在途修改。多人协作时在本机 `flowcredit/work/ACTIVE.md` 登记负责人、起点、写范围和状态。发现文件重叠先协调。交付时记录提交、测试和剩余问题，释放写范围。本机记录不入库。
+- `work/` 中的候选、日志、快照和日常状态仅用于恢复或查证。禁止从旧副本继续日常开发。隔离工作使用仓库外的临时 Git worktree。
+- 保留已有服务与状态。测试使用临时 HOME，浏览器测试另设未占用的 FCODE_E2E_PORT 和全新的临时 FCODE_E2E_STATE_ROOT。不要把日常数据目录传给测试。
+- 版本号由 `flowcredit/src/flowagent/__init__.py` 定义。交付核对提交、标签、CI 和运行摘要，保留历史实验与失败证据。发布、远程变更和付费调用遵循用户授权范围。

@@ -299,6 +299,9 @@ class TerminalRegistryTest(unittest.TestCase):
         deadline = next(param for param in self.specs["terminal"].params if param.name == "timeout_seconds")
         self.assertEqual((deadline.minimum, deadline.maximum), (1, 900))
 
+    # Fixed echo commands in a temporary workspace. Opt in only for this
+    # test so hosts without Seatbelt can exercise the real execution path.
+    @mock.patch.dict(os.environ, {"FCODE_ALLOW_UNJAILED_SHELL": "1"})
     def test_background_job_through_the_tool(self) -> None:
         from flowagent.tools.registry import ToolRegistry
 
@@ -321,6 +324,7 @@ class TerminalRegistryTest(unittest.TestCase):
             self.specs["job_control"].handler({"job_id": "job-1"})
         self.assertEqual(ctx.exception.code, "JOB_UNKNOWN")
 
+    @mock.patch.dict(os.environ, {"FCODE_ALLOW_UNJAILED_SHELL": "0"})
     def test_shell_is_confined_where_the_host_can_confine_it(self) -> None:
         import flowagent.tools.general.tools as tools_module
         from flowagent.tools.general.exec import jail_available
@@ -338,7 +342,13 @@ class TerminalRegistryTest(unittest.TestCase):
             self.assertEqual(specs["terminal"].handler({"command": "echo open"})["output"], "open\n")
 
         # 默认（跟随主机）。
-        self.assertEqual(self.specs["terminal"].handler({"command": "echo default"})["jailed"], jail_available())
+        run = self.specs["terminal"].handler
+        if jail_available():
+            self.assertTrue(run({"command": "echo default"})["jailed"])
+        else:
+            with self.assertRaises(AgentError) as denied:
+                run({"command": "echo default"})
+            self.assertEqual(denied.exception.code, "TERMINAL_JAIL_UNAVAILABLE")
 
     def test_teardowns_receive_the_shell_close(self) -> None:
         teardowns: list = []

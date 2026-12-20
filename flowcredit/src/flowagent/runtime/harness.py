@@ -29,7 +29,10 @@ from ..tools.trust import trust_for_tool
 from .budget import Budget, BudgetLimits
 from .permissions import GateDecision, Permissions
 from .tool_outcome import TOOL_OUTCOME_UNKNOWN, classify as classify_outcome
-from .budget import USAGE_MISSING, USAGE_PRESENT, UsageFacts, classify_usage
+from .budget import (
+    SOURCE_ESTIMATE, USAGE_MISSING, USAGE_PARTIAL, USAGE_PRESENT,
+    UsageFacts, classify_usage,
+)
 
 __all__ = ["Harness", "TraceObserver"]
 
@@ -45,6 +48,31 @@ class TraceObserver(Protocol):
     def terminal(self, task: Task, result: dict[str, Any] | None) -> None: ...
 
 
+def _price_missing_cost(facts: UsageFacts, proposal: Proposal) -> UsageFacts:
+    """Book a host-priced cost when the provider reported tokens but no price.
+
+    The raw usage block is the only place a provider states its own cost. A
+    figure outside it was computed by the host from its reviewed price
+    snapshot, so the source says ``estimate`` and the two are never conflated
+    — the rule Chat already applies. Without a positive figure the cost stays
+    unknown and the reservation stands; a missing price is never booked as 0.
+    """
+    if (facts.status != USAGE_PARTIAL or facts.tokens is None
+            or facts.cost_microusd is not None):
+        return facts
+    computed = getattr(proposal, "cost_microusd", None)
+    if isinstance(computed, bool) or not isinstance(computed, int) or computed <= 0:
+        return facts
+    return UsageFacts(
+        facts.status,
+        tokens=facts.tokens,
+        cost_microusd=computed,
+        source=SOURCE_ESTIMATE,
+        reported=tuple(facts.reported) + ("cost(computed)",),
+        note="tokens reported; cost computed from the host price snapshot",
+    )
+
+
 def _proposal_usage_facts(proposal: Proposal) -> UsageFacts:
     """Read a proposal's usage the one way every entry does.
 
@@ -55,7 +83,7 @@ def _proposal_usage_facts(proposal: Proposal) -> UsageFacts:
     """
     raw = getattr(proposal, "usage", None)
     if isinstance(raw, dict):
-        facts = classify_usage(raw)
+        facts = _price_missing_cost(classify_usage(raw), proposal)
     elif getattr(proposal, "usage_missing", False):
         facts = UsageFacts(USAGE_MISSING, note="reply arrived without a usage block")
     elif proposal.cost_microusd or proposal.tokens:
@@ -110,6 +138,7 @@ class Harness:
         plan_extension: bool = False,
         verification: Any = None,
         family_scope: str = "",
+        one_call_slack: bool = False,
     ) -> None:
         self.store = store
         self.registry = registry
@@ -120,6 +149,11 @@ class Harness:
         #: A top-level run guards its task family: own charges + child grants
         #: share one envelope. Child runs pass no family scope.
         self.family_scope = str(family_scope or "")
+        #: Outcome-oriented admission (see ``Budget(one_call_slack=...)``): a
+        #: call goes while usage is under the token/cost ceiling, and the run
+        #: stops once it has crossed. The host that builds the harness decides
+        #: who gets it; child grants and frozen workloads keep the fit rule.
+        self.one_call_slack = bool(one_call_slack)
         self.verifier = verifier
         #: The domain's memory state view (see DomainModule.summarize_state);
         #: working memory calls it instead of knowing tool names.
@@ -210,6 +244,7 @@ class Harness:
         return Budget(
             self.store, f"task:{task.id}", self.limits,
             family_scope=self.family_scope,
+            one_call_slack=self.one_call_slack,
         )
 
     def permissions(self, task: Task) -> Permissions:

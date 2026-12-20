@@ -52,8 +52,8 @@ EXPECTED = {
     ),
 }
 
-CHAT_SHA256 = "a104ceeb7502c70a02e23259ae43fb76702efeb79b891938a66f1bea877f960a"
-CHAT_BYTES = 2310
+CHAT_SHA256 = "625dda385e8ebc9a9008ea5a24c11f3b17b1a47313d9a9684f5658b23090a13b"
+CHAT_BYTES = 2610
 
 
 class PromptSnapshotTests(unittest.TestCase):
@@ -88,6 +88,8 @@ class PromptSnapshotTests(unittest.TestCase):
         self.assertIn("审批", CHAT_SYSTEM_PROMPT)
         self.assertIn("写文件", CHAT_SYSTEM_PROMPT)
         self.assertIn("执行提案", CHAT_SYSTEM_PROMPT)
+        self.assertIn("mcp__", CHAT_SYSTEM_PROMPT)
+        self.assertIn("不能联网", CHAT_SYSTEM_PROMPT)
 
     def test_chat_prompt_declares_the_read_only_component_protocol(self) -> None:
         # The renderer accepts exactly these four types and fields. A model

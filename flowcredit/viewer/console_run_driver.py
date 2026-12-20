@@ -65,6 +65,17 @@ def family_scope_for(run_id: str, spec: dict | None) -> str:
     return "" if (spec or {}).get("parent_run_id") else f"family:{run_id}"
 
 
+def one_call_slack_for(general: bool, family_scope: str) -> bool:
+    """Only a top-level general run is admitted by what it has spent.
+
+    Its model calls go while usage is under the token/cost ceiling, even when
+    the worst-case reservation does not fit (``Budget.one_call_slack``). A
+    child's ceiling is the grant its parent already paid for, and the frozen
+    finance workload keeps the never-exceed rule.
+    """
+    return bool(general) and bool(family_scope)
+
+
 def filter_toolset(spec: dict | None, allowed_tools: list[str]) -> tuple[list[str], list[str]]:
     """Narrow a run's tools to the task's requested toolset.
 
@@ -314,6 +325,7 @@ class RunDriver:
             budget = _Budget(
                 self.store, f"task:task-{self.run.id}", self.limits,
                 family_scope=self.family_scope,
+                one_call_slack=getattr(self, "one_call_slack", False),
             )
             if event.get("phase") == "started" and int(
                 event.get("attempt") or 1
@@ -388,6 +400,10 @@ class RunDriver:
         # A top-level run's own charges share the envelope with child grants.
         # A child's envelope is the grant itself, so it has no family guard.
         self.family_scope = family_scope_for(self.run.id, self.run.spec)
+        #: Outcome-oriented admission: this run's calls go while usage is under
+        #: the ceiling. Who gets it is decided in one place, next to the
+        #: family-scope rule it depends on.
+        self.one_call_slack = one_call_slack_for(self.general, self.family_scope)
 
         #: Retries beyond the first attempt get their own reservation, priced at
         #: the same per-call estimate the first attempt used. The preflight runs
@@ -437,6 +453,7 @@ class RunDriver:
             instruction=self._build_instruction(),
             prompt_profile=prompt_profile,
             plan_extension=self.module.plan_extension,
+            one_call_slack=self.one_call_slack,
             verification=(
                 self.module.make_verification(self.world)
                 if self.module.make_verification is not None else None

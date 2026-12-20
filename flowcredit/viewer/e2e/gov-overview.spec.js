@@ -12,8 +12,8 @@ test("governance surfaces and action affordances", async ({page}) => {
  await expect(page.locator(".gov-lifecycle")).toContainText("尚未接入");
  await expect(page.locator(".gov-action-grid .gov-cmd")).toHaveCount(3);
  await expect(page.locator(".gov-action-icon svg")).toHaveCount(3);
- await page.locator('[data-gov-fill="/挖洞 "]').click();
- await expect(page.locator("#composer-ta")).toHaveValue("/挖洞 ");
+ await page.locator('[data-gov-fill="帮我审计这个目标： "]').click();
+ await expect(page.locator("#composer-ta")).toHaveValue("帮我审计这个目标： ");
  await expect(page.locator(".gov-entry.user")).toHaveCount(0);
  await page.locator("#composer-ta").fill("");
  if(evidence) await page.screenshot({path:join(evidence,"governance-home.png"),animations:"disabled"});

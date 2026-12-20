@@ -1,6 +1,13 @@
 # Current repository status
 
-## FCode 0.3.12 · 2026-12-17
+## FCode 0.3.13 · BASE-02 · 2026-12-20
+
+Develop on `main`. The release reference is `v0.3.13`. The preceding public snapshot was `fd425d2`. See [baseline checks](development-baseline.md) for the difference between a release, a checkout and a running build.
+
+- Work can open supported deliverables in the preview sidebar. HTML and SVG run in a sandboxed frame.
+- Governance uses the Chat model picker without resetting the Work model. System One suggestions are optional and off by default.
+- The [Work budget policy](work-mode.md) allows the last admitted call of an eligible top-level task to exceed a cost or token threshold. Child grants remain bounded.
+- Hosts without shell confinement reject terminal requests by default. The cross-platform tests exercise both the denial and an explicit opt-in in a temporary workspace.
 
 Start the local workspace with `python3 scripts/start_fcode.py` from `flowcredit/`. The default address is `http://127.0.0.1:8683/`. A new checkout keeps local state under `work/local-state/`.
 

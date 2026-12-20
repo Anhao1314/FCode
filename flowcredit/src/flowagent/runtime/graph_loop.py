@@ -32,6 +32,7 @@ from .loop import (
     trust_for_tool,
 )
 from .policy import PacketProvider
+from .progress import ProgressTracker
 
 try:  # LangGraph 是可选依赖：编排引擎按需启用，仓库本体保持零第三方依赖
     from langgraph.checkpoint.memory import MemorySaver
@@ -144,6 +145,7 @@ class GraphLoop(Loop):
         if not _HAS_LANGGRAPH:  # pragma: no cover
             raise AgentError("ENGINE_UNAVAILABLE", "langgraph is not installed")
         self._task, self._memory, self._plan, self._pending, _ = self._restore_run(task_id)
+        self._progress = ProgressTracker()
         self._rejected = False
         self._batch_recover = False
         self._completed_without_result = False
@@ -321,10 +323,15 @@ class GraphLoop(Loop):
                 self.observer.proposal(round_no, proposal)
                 self._steps = self._round_steps(proposal)
             else:
+                idle = self._idle_progress(memory, round_no)
+                if idle is not None and idle["stop"]:
+                    self._terminal_task = self._abort(task_id, self._idle_stop_error(idle))
+                    return {"done": True}
                 context = self._proposal_context(
                     memory, round_no, budget_snapshot, plan,
                     objective=str(getattr(task, "objective", "") or ""),
                 )
+                self._apply_idle_notice(context, idle)
                 try:
                     task, proposal = self.harness.propose(task, context)
                 except AgentError as error:

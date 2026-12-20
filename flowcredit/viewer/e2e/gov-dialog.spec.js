@@ -19,11 +19,12 @@ test("治理首页:任务启动区保留三个动画角色,命令只填充且窄
     .evaluate(el => getComputedStyle(el).animationName);
   expect(animation).not.toBe("none");
 
-  await page.locator('[data-gov-fill="/挖洞 "]').click();
-  await expect(page.locator("#composer-ta")).toHaveValue("/挖洞 ");
+  await page.locator('[data-gov-fill="帮我审计这个目标： "]').click();
+  await expect(page.locator("#composer-ta")).toHaveValue("帮我审计这个目标： ");
   await expect(page.locator("#gov-dialog-stream .gov-entry.user")).toHaveCount(0);
-  await page.locator('[data-gov-fill="/判断"]').click();
-  await expect(page.locator("#composer-ta")).toHaveValue("/判断");
+  await page.locator('[data-gov-fill="帮我复核最近一次审计"]').click();
+  await expect(page.locator("#composer-ta")).toHaveValue("帮我复核最近一次审计");
+  await expect(page.locator("#gov-command-toggle")).toHaveCount(0);
   await expect(page.locator("#gov-home-title")).toBeVisible();
 
   for (const width of [900, 375]) {

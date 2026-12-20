@@ -9,9 +9,10 @@ test("wide investigation layout, keyboard return, reduced motion and readable ev
  await page.goto("/");await page.waitForSelector('body[data-booted="1"]');
  await page.locator('#zone-switch [data-zone="gov"]').click();
  const ta=page.locator("#composer-ta");
- await ta.fill("/");
- await expect(page.locator("#gov-command-menu")).toBeVisible();
- await ta.press("Escape");await expect(ta).toBeFocused();
+ await expect(ta).toHaveAttribute("placeholder",/直接描述你想治理什么/);
+ await expect(page.locator("#gov-command-toggle")).toHaveCount(0);
+ await ta.fill("帮我审计这个仓库");await expect(page.locator("#send")).toBeEnabled();
+ await ta.focus();await expect(ta).toBeFocused();
  if(evidence)await page.screenshot({path:join(evidence,"polish-home-light.png"),animations:"disabled"});
  await openAuditView(page);
  await expect(page.locator("#gov-summary .gov-target-head")).toBeVisible();

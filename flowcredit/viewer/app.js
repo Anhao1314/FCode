@@ -42,6 +42,7 @@ import { goalStatusHtml } from "./core/goal-status.js";
 import { createChatConfig } from "./app/chat-config.js";
 import { createChatUI } from "./app/chat-ui.js";
 import { createArtifactWorkspace } from "./app/artifact-workspace.js";
+import { createPreviewPane } from "./app/preview-pane.js";
 import { createSidebar } from "./app/sidebar.js?v=2";
 import { createPages } from "./app/pages.js";
 import { createMarketplace } from "./app/marketplace.js";
@@ -56,8 +57,8 @@ import {
 import { createLiveSessions, writeStopFlag } from "./app/live-sessions.js";
 import { createIntake } from "./app/intake.js?v=172";
 import { createSettings } from "./app/settings.js";
-import { createComposerPanel } from "./app/composer-panel.js?v=3";
-import { createCommandPalette } from "./app/command-palette.js?v=2";
+import { createComposerPanel } from "./app/composer-panel.js?v=4";
+import { createCommandPalette } from "./app/command-palette.js?v=3";
 import { doodleSvg, hydrateDoodles } from "./core/doodles.js";
 import {
   lastBudget,
@@ -505,11 +506,9 @@ function renderMain(html, { mode = "run", scroll = null } = {}) {
   else if (scroll === "bottom" && scroller) scroller.scrollTop = scroller.scrollHeight;
 }
 
-/* 治理视图的 composer 瘦身（零模型承诺要看得见）：
-   隐藏模型徽章 / 审批按钮 / 附件按钮,placeholder 换成治理命令用法。
-   离开治理视图时只恢复模型徽章——审批/附件由 paintChatChrome 按语境
-   统一恢复（Chat 与 Work 都显示权限，Fast 仍只属于 Work），避免两个画家互相打架。 */
-const GOV_PLACEHOLDER = "描述你要治理的目标，或输入 / 选择治理命令…";
+/* 治理视图的 composer 瘦身：隐藏审批 / 附件按钮，输入框默认走自然语言意图，
+   模型自动判断角色与动作；旧斜杠命令只保留隐藏兼容路径，不再作为主界面。 */
+const GOV_PLACEHOLDER = "直接描述你想治理什么，例如：帮我审计 https://example.org/demo";
 
 const govInput = { items: [], index: 0, history: [], historyIndex: -1, before: "" };
 let govDialogEpoch = 0;
@@ -565,7 +564,7 @@ function renderGovPicker() {
   const menu=document.getElementById("gov-command-menu");
   menu.innerHTML=commandMenuHtml(govInput.items,govInput.index);
   menu.hidden=false;
-  document.getElementById("gov-command-toggle").setAttribute("aria-expanded","true");
+  document.getElementById("gov-command-toggle")?.setAttribute("aria-expanded","true");
   document.getElementById("composer-ta").setAttribute("aria-controls","gov-command-menu");
   document.getElementById("composer-ta").setAttribute("aria-activedescendant","gov-command-"+govInput.index);
   menu.querySelector(".gov-picker-row.active")?.scrollIntoView({block:"nearest"});
@@ -667,6 +666,8 @@ function renderMode(mode, payload = {}) {
   const result = entry(payload);
   // 治理对话面的零模型 chrome;审计台是纯证据面,不需要命令输入框。
   paintGovChrome(mode === "gov" || mode === "audit");
+  // The selected surface is known only after entry() updates the view.
+  paintModelBadge();
   return result;
 }
 
@@ -1396,8 +1397,14 @@ function setMobileNavigation(open) {
 }
 
 /* RENDER LAYER — 纯 UI 开关：侧栏折叠与证据浮层不接触运行状态。 */
+let previewCollapse = () => {};
 function setChromeState({ sidebar = null, rail = null } = {}) {
-  if (rail !== null) railOpen = rail;
+  if (rail !== null) {
+    railOpen = rail;
+    // The preview sidebar and the task rail share the right side; opening one
+    // collapses the other so they never stack into a conflict.
+    if (rail) previewCollapse();
+  }
   applyChromeState({
     app: document.getElementById("app"),
     sideToggle: document.getElementById("sidebar-toggle"),
@@ -2404,6 +2411,7 @@ const {
   readAttachBudgetInputs, delegationSpecExtras, placeModelMenu, renderModelMenu,
 } = createComposerPanel({
   attach, chat, chatModelChoice, saveChatModelChoice,
+  isChatModelContext: () => chat.active || govComposerActive(),
   EFFORT_LEVELS, EFFORT_LABEL,
   templateGroups, projectWork, sessionModelLabel, activeSession,
   renderIntake,
@@ -3308,7 +3316,7 @@ function govRecentRunsHtml() {
   if (!govRecent.runs.length) {
     return `<div class="gov-recent">
       <div class="gov-recent-head"><span>最近运行</span></div>
-      <div class="gov-recent-empty">还没有运行；输入 /挖洞 &lt;target&gt; 开始。</div>
+      <div class="gov-recent-empty">还没有运行；直接描述目标，例如“帮我审计 https://…”即可。</div>
     </div>`;
   }
   const rows = govRecent.runs.slice(0, 3).map(run => {
@@ -4110,6 +4118,28 @@ function syncGovBotDispatch() {
   if (host) host.dataset.govSig = govTeam.bots.map(item => item.id).join(",") + "|" + govBotSelected;
 }
 
+/* 团队「派活」的唯一主入口：用户描述需求，模型判断角色/动作并给提案；
+   不在页面里让用户先选 Bot 或动作。旧的显式表单只留在「高级」折叠里。 */
+function startGovIntent(text) {
+  const value = String(text || "").trim();
+  if (!value) { toast("描述你想让团队做什么"); return; }
+  if (govChat.streaming) { toast("治理对话正在回答，稍等片刻"); return; }
+  if (!(health && health.live)) { toast("治理服务未连接"); return; }
+  ++caseRequest;
+  govDialogEpoch += 1;
+  govDialog.length = 0;
+  govChat.workCase = null;
+  govChat.thread = { id: null, title: "", messages: [] };
+  govChat.dismissed.clear();
+  govChat.busy.clear();
+  closeGovPicker();
+  closeGovAuditPane();
+  showGovSurface("dialog");
+  const ta = document.getElementById("composer-ta");
+  if (ta) { ta.value = ""; autosize(ta); paintGovInput(); }
+  sendGovChat(value);
+}
+
 async function startGovBotRun() {
   const select = document.getElementById("gov-bot-select");
   const input = document.getElementById("gov-bot-target");
@@ -4150,6 +4180,7 @@ async function focusGovRun(runId) {
   const id = String(runId || "").trim();
   if (!id) return;
   showGovSurface("team");
+  if (!railOpen) setChromeState({ rail: true });
   try {
     await loadGovTeam();
   } catch { /* 频道会显示加载失败的空态，不阻断导航 */ }
@@ -4784,10 +4815,22 @@ function setRailMode(mode) {
   const previousMode = rail.dataset.railMode;
   rail.dataset.railMode = mode;
   const kicker = rail.querySelector(".rail-kicker");
-  if (kicker) kicker.textContent = mode === "channel" ? "团队频道"
+  const label = mode === "channel" ? "团队频道"
     : mode === "ledger" ? "发现账本"
       : mode === "changes" ? "代码变更"
         : mode === "files" ? "项目文件" : "任务详情";
+  if (kicker) kicker.textContent = label;
+  rail.setAttribute("aria-label", label);
+  const closeButton = rail.querySelector("[data-rail-close]");
+  if (closeButton) {
+    closeButton.setAttribute("aria-label", `关闭${label}`);
+    closeButton.title = `关闭${label}`;
+  }
+  const railToggle = document.getElementById("rail-toggle");
+  if (railToggle) {
+    railToggle.setAttribute("aria-label", label);
+    railToggle.title = label;
+  }
   const tabs = document.getElementById("rail-tabs");
   if (tabs) tabs.hidden = mode !== "trace";
   // 频道不是通用任务详情。离开团队立即回到真实空态，不把旧 Work trace
@@ -4799,7 +4842,7 @@ function setRailMode(mode) {
 
 function renderGovTeam() {
   stopGovBotDetailPoll();
-  document.getElementById("tb-title").textContent = "治理台";
+  document.getElementById("tb-title").textContent = "治理团队";
   document.getElementById("tb-chips").innerHTML = "";
   setFoot("治理台 · 团队", "");
   // 团队频道收进右上角的证据侧栏（rail，双形态：宽屏停靠/窄屏浮层）。
@@ -4839,7 +4882,10 @@ function renderGovTeam() {
     </section>
   </div>`, { mode: "gov" });
   setRailMode("channel");
-  if (!railOpen) setChromeState({ rail: true });
+  // Wide screens can dock the channel beside the roster. On narrow screens it
+  // is a modal drawer, so only an explicit channel action may open it.
+  if (innerWidth > 1180 && !railOpen) setChromeState({ rail: true });
+  else if (innerWidth <= 1180 && railOpen) setChromeState({ rail: false });
   paintGovTeam();
   const epoch = viewGate.sequence;
   loadGovTeam().then(() => {
@@ -5456,6 +5502,12 @@ document.addEventListener("input", event => {
 });
 
 document.addEventListener("submit", event => {
+  if (event.target.closest("#gov-bot-intent")) {
+    event.preventDefault();
+    const input = document.getElementById("gov-bot-intent-input");
+    startGovIntent(input ? input.value : "");
+    return;
+  }
   if (event.target.closest("#gov-bot-dispatch")) {
     event.preventDefault();
     startGovBotRun();
@@ -5995,20 +6047,11 @@ function bindComposer() {
     if (event.target.files[0]) fromFile(event.target.files[0]);
   });
   const ta = document.getElementById("composer-ta");
-  document.getElementById("gov-command-toggle")?.addEventListener("click",()=>{
-    if(!govComposerActive())return;
-    if(document.getElementById("gov-command-menu").hidden){showGovPicker(true);ta.focus();}
-    else closeGovPicker();
-  });
-  document.getElementById("gov-command-menu")?.addEventListener("click",event=>{
-    const row=event.target.closest("[data-gov-command]");
-    if(row)chooseGovCommand(row.dataset.govCommand);
-  });
   document.addEventListener("pointerdown",event=>{
-    if(!event.target.closest("#gov-command-menu,#gov-command-toggle,#composer-ta"))closeGovPicker();
+    if(!event.target.closest("#gov-command-menu,#composer-ta"))closeGovPicker();
   });
   ta.addEventListener("input", () => {
-    if(govComposerActive()){autosize(ta);showGovPicker();paintGovInput();return;}
+    if(govComposerActive()){autosize(ta);closeGovPicker();paintGovInput();return;}
     updateWorkspaceMention();
     autosize(ta);
     updateSlashMenu();
@@ -6022,7 +6065,7 @@ function bindComposer() {
     if(govComposerActive()){
       if(event.isComposing || event.keyCode===229)return;
       const menu=document.getElementById("gov-command-menu");
-      if(!menu.hidden){
+      if(menu && !menu.hidden){
         if(event.key==="Escape"){event.preventDefault();closeGovPicker();return;}
         if(["ArrowDown","ArrowUp"].includes(event.key)){
           event.preventDefault();govInput.index=Math.max(0,Math.min(govInput.items.length-1,govInput.index+(event.key==="ArrowDown"?1:-1)));renderGovPicker();return;
@@ -6123,7 +6166,7 @@ function bindComposer() {
   const syncModelMenuAria = () => {
     const open = [chatModelMenu, workModelMenu].find(menu => !menu.hidden);
     modelBtn.setAttribute("aria-expanded", String(!!open));
-    modelBtn.setAttribute("aria-controls", (open || (chat.active ? chatModelMenu : workModelMenu)).id);
+    modelBtn.setAttribute("aria-controls", (open || ((chat.active || govComposerActive()) ? chatModelMenu : workModelMenu)).id);
   };
   // Existing close paths own the state; reflect them instead of adding another menu state.
   const modelMenuObserver = new MutationObserver(() => {
@@ -6364,10 +6407,11 @@ function bindComposer() {
     apvMenu.hidden = true;
     if (attach.projectEditing) { attach.projectEditing = false; renderProjectComposer(); }
     // S1 分态：模式决定开哪个菜单，另一个强制关闭——两个节点永不同现
-    const openMenu = chat.active ? chatModelMenu : workModelMenu;
-    const otherMenu = chat.active ? workModelMenu : chatModelMenu;
+    const chatModelContext = chat.active || govComposerActive();
+    const openMenu = chatModelContext ? chatModelMenu : workModelMenu;
+    const otherMenu = chatModelContext ? workModelMenu : chatModelMenu;
     if (openMenu.hidden) {
-      if (chat.active) {
+      if (chatModelContext) {
         renderChatModelMenu();
         // 目录变化时才重绘，避免后台刷新打断正在选档的操作。
         loadChatModels().then(changed => {
@@ -6458,7 +6502,8 @@ function bindComposer() {
       chatModelChoice.key = chatPick.dataset.chatmodelPick;
       chatModelTouched = true;
       saveChatModelChoice();
-      if (syncWorkModelChoice(chatModelChoice.key)) renderModelMenu();
+      // Governance shares Chat preferences, but must leave the Work task and budget intact.
+      if (!govComposerActive() && syncWorkModelChoice(chatModelChoice.key)) renderModelMenu();
       renderChatModelMenu();
       paintModelBadge();
       chatModelMenu.hidden = true;
@@ -6629,6 +6674,7 @@ function bindGlobalActions() {
     }
     if (event.target.closest("[data-gov-channel]")) {
       showGovSurface("team");
+      if (!railOpen) setChromeState({ rail: true });
       return;
     }
     // G1 治理台:作业卡/记录卡的「查看证据」锚进审计台对应 bundle(深链预选)。
@@ -7338,10 +7384,21 @@ function bindEvidence() {
 }
 
 const artifactWorkspace = createArtifactWorkspace();
-function openHtmlPreview(runId, path) { return artifactWorkspace.openRun(runId, path); }
+const previewPane = createPreviewPane({
+  // Opening the preview sidebar closes the task rail (one right panel at a time).
+  onOpen: () => { if (railOpen) closeRailPanel(); },
+});
+previewCollapse = () => previewPane.close();
+function openHtmlPreview(runId, path) { previewPane.open(runId, path); }
 
 async function handleProjectControls(event) {
-  if (artifactWorkspace.handleClick(event)) return;
+  const previewButton = event.target.closest("[data-preview-path]");
+  if (previewButton) {
+    artifactWorkspace.close();
+    previewPane.open(previewButton.dataset.previewRun, previewButton.dataset.previewPath);
+    return;
+  }
+  if (artifactWorkspace.handleClick(event)) { previewPane.close(); return; }
   const codeCopy = event.target.closest("[data-chat-code-copy]");
   if (codeCopy) {
     const code = codeCopy.closest(".chat-code-wrap, .aw-code-block")?.querySelector("pre code");
@@ -7358,6 +7415,7 @@ async function handleProjectControls(event) {
   const htmlButton = event.target.closest("[data-project-html]");
   if (htmlButton) {
     const runId = htmlButton.dataset.runId || projectRunId(shownTrace());
+    artifactWorkspace.close();
     openHtmlPreview(runId, htmlButton.dataset.projectHtml || "");
     return;
   }
@@ -7775,12 +7833,19 @@ function bindShell() {
   bindWorkspaceNavigation({ openPalette, setMobileNavigation });
   setMobileNavigation(false);
   let mobileNavigation = innerWidth <= 900;
+  let dockedRail = innerWidth > 1180;
   window.addEventListener("resize", () => {
     const mobile = innerWidth <= 900;
     if (mobile !== mobileNavigation) {
       mobileNavigation = mobile;
       setMobileNavigation(false);
     }
+    const nextDockedRail = innerWidth > 1180;
+    if (dockedRail && !nextDockedRail && railOpen
+        && document.getElementById("task-rail")?.dataset.railMode === "channel") {
+      closeRailPanel();
+    }
+    dockedRail = nextDockedRail;
     if (railOpen) setChromeState({ rail: true });
   });
   bindLatestScroll();

@@ -153,6 +153,9 @@ class ChatShellApprovalTests(unittest.TestCase):
         self.addCleanup(self.service.cancel_thread_approvals, done["thread_id"])
         return results
 
+    # Fixed echo commands in a temporary workspace. Opt in only for this
+    # test so hosts without Seatbelt can exercise the real execution path.
+    @mock.patch.dict(os.environ, {"FCODE_ALLOW_UNJAILED_SHELL": "1"})
     def test_terminal_remember_does_not_cover_the_next_command(self) -> None:
         """同一回合里两条不同的 shell 命令：对第一条的「不再询问」不覆盖第二条。"""
         events, approvals = _run_turn(
@@ -169,6 +172,9 @@ class ChatShellApprovalTests(unittest.TestCase):
         chain = [event["type"] for event in self.service.store.events(self.thread_ids[-1])]
         self.assertEqual(chain.count("chat_tool_approval"), 2)
 
+    # Fixed echo commands in a temporary workspace. Opt in only for this
+    # test so hosts without Seatbelt can exercise the real execution path.
+    @mock.patch.dict(os.environ, {"FCODE_ALLOW_UNJAILED_SHELL": "1"})
     def test_denied_shell_command_is_not_executed_and_not_remembered(self) -> None:
         events, approvals = _run_turn(
             self.service,

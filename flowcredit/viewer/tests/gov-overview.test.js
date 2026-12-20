@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { governanceHomeHtml, shadowCandidatesHtml } from "../core/gov-overview.js";
 const ev=(type,detail)=>({type,payload:{detail}});
 const valid=(events)=>({verification:"kernel",chain_intact:true,events});
-test("home gives existing actions without implying research readiness",()=>{
+test("home gives natural-language actions without exposing slash commands or implying research readiness",()=>{
  const h=governanceHomeHtml({crew:"CREW",recent:"RECENT"});
- for(const x of ["CREW","RECENT","data-gov-fill=\"/挖洞 \"","data-gov-fill=\"/判断\"","data-gov-fill=\"/链 \"","尚未接入"])assert.ok(h.includes(x));
+ for(const x of ["CREW","RECENT","data-gov-fill=\"帮我审计这个目标： \"","data-gov-fill=\"帮我复核最近一次审计\"","data-gov-fill=\"帮我分析最近一次审计的发现\"","尚未接入"])assert.ok(h.includes(x));
  assert.ok(!h.includes("data-gov-hunt"));
+ assert.doesNotMatch(h, /data-gov-fill="\//);
+ assert.doesNotMatch(h, /\/挖洞|\/判断|\/链/);
 });
 test("unavailable or weak chain cannot display a zero count",()=>{
  for(const c of [null,{chain_intact:true,verification:"none",events:[]},{...valid([ev("task_created",{})]),chain_intact:false},{...valid([ev("task_created",{})]),verification:"link-only"}]){

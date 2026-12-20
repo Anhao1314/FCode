@@ -12,6 +12,7 @@ import { fileMark } from "./conversation.js";
 import { chatVisibleText, renderMarkdown } from "./chat-format.js";
 import { messageDisplayLimit, displayText } from "./render-budget.js";
 import { artifactPathFilter } from "./artifact-paths.js";
+import { previewButton } from "./preview-target.js";
 import { goalStatusHtml, legacyVideo } from "./goal-status.js";
 
 export const RUN_MODES = [
@@ -383,8 +384,9 @@ export function runMirrorHtml(message, mirror = {}, anchors = {}) {
           : (runId && OPENABLE_MEDIA_EXTS.has(ext)
             ? `<a class="artifact-open-btn run-card-file-open" href="${esc(mediaUrl(path))}" target="_blank" rel="noopener">打开文件</a>`
             : "");
+        const preview = runId ? previewButton(path, runId) : "";
         return `<div class="run-card-artifact">${fileMark(path)}<span class="path">${esc(path)}</span>
-          <span class="grow"></span><span class="bytes">${item.bytes == null ? "大小未记录" : `${num(item.bytes || 0)} B`}</span><span class="run-card-hint">${esc(artifactState(path))}</span>${open || `<button type="button" class="chat-act" data-path-copy="${esc(path)}">复制路径</button>`}</div>`;
+          <span class="grow"></span><span class="bytes">${item.bytes == null ? "大小未记录" : `${num(item.bytes || 0)} B`}</span><span class="run-card-hint">${esc(artifactState(path))}</span>${open}${preview}${open || preview ? "" : `<button type="button" class="chat-act" data-path-copy="${esc(path)}">复制路径</button>`}</div>`;
       }).join("")}</div>`
     : "";
   const failure = mirror.failure

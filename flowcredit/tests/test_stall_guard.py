@@ -1,4 +1,8 @@
-"""Motion runs stop a read-only stall instead of burning the whole budget."""
+"""A run that only repeats itself is stalled, not out of budget.
+
+Motion profiles steer away from a read-only stall before stopping it; every
+profile that lets the model extend the plan stops a pure repeat loop.
+"""
 
 from __future__ import annotations
 
@@ -177,9 +181,12 @@ class StallGuardTests(unittest.TestCase):
                                  for event in events))
             store.close()
 
-    def test_a_profile_without_the_guard_keeps_the_old_behavior(self) -> None:
-        # The guard is profile data, not a kernel default: a general run with
-        # the same read-only provider must not gain a surprise terminal.
+    def test_a_general_profile_stops_a_pure_repeat_loop_too(self) -> None:
+        # Stopping a pure repeat loop is not profile data. A general run that
+        # reads the same file with the same result again and again is stalled,
+        # and a call count is no longer what stops it: the original read and
+        # two identical repeats are paid for, and the first repeat is told
+        # about before the third is refused.
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             scenario = get_scenario("general-research")
@@ -215,8 +222,14 @@ class StallGuardTests(unittest.TestCase):
                 max_rounds=6,
                 result_tools=GENERAL_DOMAIN.result_tools,
             ).run(task.id)
-            self.assertNotEqual((final.failure or {}).get("code"), "NO_PROGRESS")
-            self.assertEqual(provider.calls, 6, "without the profile flag the loop is unchanged")
+            self.assertEqual(final.failure["code"], "NO_PROGRESS")
+            self.assertEqual(provider.calls, 3, "the original read and two identical repeats")
+            self.assertNotIn("repeated_reads", provider.contexts[1])
+            self.assertEqual(provider.contexts[2]["repeated_reads"]["rounds"], [1, 2])
+            self.assertFalse(any(event["type"] == "tool_succeeded" and
+                                 event["payload"]["detail"]["tool"] == "write_file"
+                                 for event in store.events(final.id)))
+            store.verify_chain(final.id)
             store.close()
 
 

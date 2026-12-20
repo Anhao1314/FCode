@@ -1,5 +1,6 @@
 import { artifactPathFilter } from "../core/artifact-paths.js";
 import { artifactButton } from "./artifact-workspace.js";
+import { previewButton } from "../core/preview-target.js";
 import { goalStatusHtml } from "../core/goal-status.js";
 import { deliveryArtifacts } from "../core/run-card.js";
 "use strict";
@@ -323,7 +324,7 @@ export function createProjectWork({ esc }) {
         const open = artifactButton(file.path, runId) || (runId && mediaExtras.has(extension)
           ? `<a class="artifact-open-btn run-card-file-open" href="${esc(`/api/runs/${encodeURIComponent(runId)}/workspace-media?path=${encodeURIComponent(file.path)}`)}" target="_blank" rel="noopener">打开文件</a>`
           : "");
-        return `<span class="th-delivery-file"><b>${esc(file.status || "文件")}</b>${esc(file.path)}${open}</span>`;
+        return `<span class="th-delivery-file"><b>${esc(file.status || "文件")}</b>${esc(file.path)}${open}${previewButton(file.path, runId)}</span>`;
       })
       .join("");
     return `<section class="th-delivery" data-capability-delivery aria-label="交付物">
@@ -453,7 +454,7 @@ export function createProjectWork({ esc }) {
     const primary = changes.find(file => /(?:^|\/)index\.html$/.test(String(file.path || "")));
     const files = changes.slice(0, 8).map(file => {
       const role = primary ? (file === primary ? "主产物" : "辅助文件") : (file.status || "文件");
-      return `<span class="th-artifact-file"><b>${esc(role)}</b>${esc(file.path || "")}${primary ? `<small>${esc(file.status || "")}</small>` : ""}${artifactButton(file.path, runId)}</span>`;
+      return `<span class="th-artifact-file"><b>${esc(role)}</b>${esc(file.path || "")}${primary ? `<small>${esc(file.status || "")}</small>` : ""}${artifactButton(file.path, runId)}${previewButton(file.path, runId)}</span>`;
     }).join("");
     const more = changes.length > 8 ? `<span class="th-artifact-more">+${changes.length - 8}</span>` : "";
     const covered = Array.isArray(quality?.coverage?.covered) ? quality.coverage.covered.length : 0;

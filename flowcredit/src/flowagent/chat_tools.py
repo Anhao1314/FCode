@@ -71,13 +71,20 @@ MAX_CALLS_PER_ROUND = 4
 MAX_RESULT_CHARS = 4000
 
 
-def build_chat_registry(workspace_root: str | Path) -> ToolRegistry:
-    """工具注册表：general 的同一实现，过滤到只读 + 写工具（无网络）。"""
+def build_chat_registry(workspace_root: str | Path,
+                        extra_specs: tuple | list = ()) -> ToolRegistry:
+    """工具注册表：general 的同一实现，过滤到只读 + 写 + 网络工具。
+
+    ``extra_specs`` 是宿主显式挂载的 MCP 工具（已经由 bridge 按宿主配置
+    分类）；它们与内置工具走同一个 registry / gate，不绕过审批。
+    """
     sandbox = WorkspaceSandbox(Path(workspace_root))
     fetcher = UrlFetcher()
     specs = build_general_tools(sandbox, fetcher)
     allowed = set(READ_TOOLS) | set(WRITE_TOOLS) | set(NETWORK_TOOLS)
-    return ToolRegistry([spec for spec in specs if spec.name in allowed])
+    selected = [spec for spec in specs if spec.name in allowed]
+    selected.extend(extra_specs)
+    return ToolRegistry(selected)
 
 
 def build_chat_permissions(registry: ToolRegistry) -> Permissions:
@@ -148,13 +155,15 @@ def approval_required(
     remembered: set[str] | frozenset[str],
     approval_mode: str,
     readonly_command: bool = False,
+    mcp_write: bool = False,
 ) -> bool:
     """这一个调用是否需要操作员决策——对话侧的唯一判定。
 
     规则只有一条：``off`` 不审（门控与预算仍生效）；``all`` 全审；其余档位审
-    写工具与网络读取；可证只读的 ``run_command`` 在非 ``all`` 档免审；
-    已记住的键（见 :func:`remember_key`）不再问。抽成纯函数是为了让这条
-    判定可以被直接测试，而不是在流里再写一份。
+    写工具、网络读取与非只读 MCP 工具；可证只读的 ``run_command`` 在非
+    ``all`` 档免审；已记住的键（见 :func:`remember_key`）不再问。MCP 工具
+    永不记忆（``remember_key`` 返回空串），所以非只读 MCP 每次都要审批。
+    抽成纯函数是为了让这条判定可以被直接测试，而不是在流里再写一份。
     """
     if approval_mode == "off":
         return False
@@ -162,7 +171,7 @@ def approval_required(
         return False
     if approval_mode == "all":
         return True
-    if name in APPROVAL_TOOLS or name in NETWORK_TOOLS:
+    if name in APPROVAL_TOOLS or name in NETWORK_TOOLS or mcp_write:
         return not (name == "run_command" and readonly_command)
     return False
 

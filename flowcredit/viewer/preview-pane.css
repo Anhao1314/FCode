@@ -1,0 +1,83 @@
+/* Right preview sidebar — the mirror of the left sidebar: an in-flow,
+ * full-height frame of the shell (not a floating dialog). It opens through the
+ * artifact 「预览」 buttons or the topbar toggle, collapses to zero width (like
+ * .side-collapsed), is draggable at its left edge (like .side-resizer) and
+ * remembers its width. On narrow screens it becomes an overlay drawer from the
+ * right, the same shape as the rail's narrow mode. */
+:root { --preview-w: 600px; }
+.preview-frame {
+  position: relative; flex: none; width: var(--preview-w); min-height: 0;
+  overflow: hidden; transition: width 200ms var(--ease); z-index: 60;
+}
+.preview-inner {
+  position: absolute; inset: 0 0 0 auto; width: var(--preview-w);
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--canvas); border-left: 1px solid var(--line-soft);
+}
+.app:not(.preview-open) .preview-frame { width: 0; }
+.app:not(.preview-open) .preview-inner { visibility: hidden; }
+.preview-resizer {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; width: 6px;
+  cursor: col-resize; touch-action: none;
+}
+.preview-resizer::after {
+  content: ""; position: absolute; left: 2px; top: 50%; width: 2px; height: 48px;
+  transform: translateY(-50%); border-radius: 2px; background: var(--line-strong);
+  opacity: 0; transition: opacity .15s;
+}
+.preview-resizer:hover::after, .preview-resizer.dragging::after,
+.preview-resizer:focus-visible::after { opacity: .7; background: var(--brand); }
+.preview-resizer.dragging::after { height: 96px; }
+.preview-resizer:focus-visible { outline: 0; }
+.app:not(.preview-open) .preview-resizer { display: none; }
+.pp-head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--line-soft);
+}
+.pp-head-main { min-width: 0; flex: 1; }
+.pp-head small { display: block; color: var(--text-3); font-size: 11px; }
+.pp-head h2 { margin: 2px 0 0; font-size: var(--fs-4); line-height: 1.4; overflow-wrap: anywhere; }
+.pp-actions { display: flex; gap: 6px; flex: none; }
+.pp-actions button, .pp-actions a.pp-external {
+  font: inherit; font-size: var(--fs-1); color: var(--text-2); background: transparent;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 9px;
+  min-height: 32px; display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap;
+}
+.pp-actions button:hover, .pp-actions a.pp-external:hover { background: var(--surface-hover); color: var(--text-1); }
+.pp-actions button:disabled { opacity: .45; }
+.pp-actions button:focus-visible, .pp-actions a.pp-external:focus-visible,
+.preview-open-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pp-stage { flex: 1; min-height: 0; display: flex; align-items: stretch; justify-content: center; background: var(--raised); }
+.pp-empty { margin: auto; padding: 24px; max-width: 36ch; color: var(--text-3); font-size: var(--fs-2); line-height: 1.7; text-align: center; }
+.pp-frame { width: 100%; height: 100%; border: 0; background: #fff; display: block; }
+.pp-media { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; margin: auto; }
+.pp-audio { width: min(100%, 460px); margin: auto; }
+.preview-scrim { display: none; }
+/* Tight desktop widths: give the sidebar's room to the preview, like the
+ * artifact workspace does for its split. */
+@media (min-width: 1181px) and (max-width: 1691px) {
+  .app.preview-open .sidebar-frame { display: none; }
+}
+/* Narrow: overlay drawer from the right (rail narrow mode shape). */
+@media (max-width: 1180px) {
+  .preview-frame {
+    position: fixed; inset: 0 0 0 auto; width: min(var(--preview-w), 94vw); z-index: 85;
+    transform: translateX(102%); visibility: hidden;
+    transition: transform 150ms var(--ease), visibility 0s linear 150ms;
+  }
+  .app.preview-open .preview-frame {
+    transform: none; visibility: visible;
+    transition: transform 150ms var(--ease), visibility 0s linear 0s;
+  }
+  .preview-inner { width: 100%; border-left: 1px solid var(--line); box-shadow: -16px 0 48px rgba(0, 0, 0, .1); }
+  .app:not(.preview-open) .preview-frame { width: min(var(--preview-w), 94vw); }
+  .preview-resizer { display: none; }
+  .app.preview-open .preview-scrim {
+    display: block; position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .18);
+  }
+}
+@media (max-width: 640px) {
+  .preview-frame, .app:not(.preview-open) .preview-frame { width: 100vw; }
+  .pp-head { padding: 10px 12px; }
+  .pp-head small { display: none; }
+}

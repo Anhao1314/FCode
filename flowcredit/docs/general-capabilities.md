@@ -142,7 +142,16 @@ additionalProperties/items/prefixItems/enum/const/union/not/数值与长度
 64KB 的参数在网关明确拒绝、不发请求。仍拒收的只有无法离线校验的形态：
 外部 `$ref`（解析它意味着导入时联网）与顶层 union（没有命名参数可调用）。
 工具名归一：`Docs-Search` → `mcp__server__docs_search`，调用时仍用
-server 的原名；`readonlyTools` 两种拼写都认。
+server 的原名；`readonlyTools` 两种拼写都认。导入的 MCP 工具不只进入 Work：
+Chat 对话会挂载全部已审阅工具（只读直接执行，非只读在 consequential 档逐调用
+审批且不记忆），治理对话只注入 `readonlyTools` 的只读工具；两处都随异步
+连接/`reload_mcp` 动态刷新工具上下文。
+
+仓库自带 ego-lite 的扁平 MCP 适配器（`scripts/ego_mcp.py` +
+`src/flowagent/tools/mcp/ego_server.py`）：`list_spaces` / `snapshot` 只读，
+`navigate` / `click` / `fill` 为写；每次调用是一轮 `ego-browser nodejs`，写工具
+只作用于 agent-owned TaskSpace；页面读取走文本快照，不依赖会被 FCode 桥丢弃的
+`ImageContent`。
 
 不做（v2 及以后）：HTTP 传输、MCP resources/prompts、外部计费工具定价
 （配置位 `billing` 已预留，值恒为 `not-configured`）、自进化、多

@@ -68,6 +68,7 @@ POST /api/runs/{id}/project     {projectId}            事后归属（meta-only�
 - 最终回复里直接给交付物卡：列出本次变更文件；`gif/png/jpg/webp` 用 `<img>`、视频（`mp4/webm` 及经宿主转码的 `avi/mov/m4v/mkv`）用 `<video controls playsinline>`、`mp3/wav/m4a/ogg` 用 `<audio controls>` 内联预览，原始字节走 `GET /api/runs/{id}/workspace-media?path=…`（同一 WorkspaceSandbox 路径狱、only 同源、流式输出并支持 Range，上限 512 MiB）。视频预览统一走 `GET /api/runs/{id}/workspace-preview?path=…`：浏览器原生容器直接返回，其他容器由宿主调用本地 ffmpeg 生成派生 MP4 缓存到 `runs/<id>/media-previews/`（原产物字节与验收哈希不变；配置 `FCODE_FFMPEG=/path/to/ffmpeg` 或使用 PATH 上的 ffmpeg）；宿主转码缓存旁的 `media-previews/notes.json` 可为某个产物附加派生预览说明，运行详情接口把它投影为 `previewNotes`，Chat 卡片在媒体下方明确标注（例如脚本修复后重渲染的派生预览不替代原始产物）；ffmpeg 不可用或转码失败时返回 415，前端显示“打开原始文件”而非假播放器。媒体文件不必先打开右侧 rail 才能看到。通用 open/chat 运行从宿主 `result.goal.verified` / `result.goal.artifacts` 收集交付物，Chat 运行卡和 Work 运行详情都会显示同样的图片/视频/音频预览画布与文件行；PDF 提供打开文件链接，HTML/文本/代码继续通过交付物工作区预览与查看。
 - 成功回答不显示成本 chips、「签发报告」「复制诊断」等运行管理动作；失败卡仍保留重试/追加预算/诊断。完整证据与成本留在运行详情，报告走 `/report` 命令，诊断在设置页。
 - 单文件 HTML 交付物额外给「预览动画」：点击后用 sandbox iframe（`sandbox=""`）加载 `GET /api/runs/{id}/workspace/{path}` 的内容，并注入 `default-src 'none'; script-src 'none'` 的 CSP；CSS/SVG 动画可运行，脚本、外链与网络被阻断。
+- **右侧预览栏（实时预览）**：产物条目（运行卡、Work 交付物、线程产物）上的「预览」按钮，以及「预览产物」「预览动画」入口，打开右侧预览栏。它是外壳里的第三个全高栏，和左侧边栏对称：在流内占位（不是悬浮弹层）、顶栏 `#preview-toggle` 开关控制折叠/展开（`#app.preview-open` 类），收起后保留已打开的预览，再点开关恢复；左缘可拖动调宽（360–960px，默认 600px，不超过 55vw，双击回默认，记住到 `fa.previewWidth`）；与任务详情 rail 互斥（开预览关 rail，开 rail 收预览），与交付物工作区 `打开工作区` 互斥；≤1180px 变右侧覆盖抽屉（带遮罩，点击遮罩收起），≤640px 占满宽度。HTML/SVG 走 `GET /api/runs/{id}/preview-frame?path=…`：同一 WorkspaceSandbox 路径狱、类型白名单、单文件上限 64 MiB；响应只有一条 `Content-Security-Policy: sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads`（不含 `allow-same-origin`，不透明来源；控制台页面的 CSP 与 `X-Frame-Options: DENY` 不施加于此路由），外加 `Access-Control-Allow-Origin: *` 让模块脚本与读取产物自身文件可用（控制台 API 不带 CORS 头，预览读不到）。脚本因此在预览里能运行，却读不到控制台 API、存储或父页面；在新标签打开同样受沙箱约束。图片/视频/音频复用 `workspace-media` 与 `workspace-preview` 字节路由。
 - 单文件 HTML/SVG/CSS 动效任务由 intake 识别为 `motion-render`：短系统契约、6 个工具（`ls_workspace`/`read_file_raw`/`write_file`/`edit_file`/`run_command`/`motion_check`）、`max_steps=4`，要求和 `motion_check` 校验轮速/背景速度、曲柄/腿周期与脚-踏板 hook。质量结果写入 `project.json.quality`，交付物卡显示分数与 issues；它不重写功能终态。v2（仅文本质量门）原始 prompt 实测：功能通过 5 calls / 62,000 tokens；加质量修正后 6 calls / 113,179 tokens / 38,760 µUSD，质量 100/100。v3（几何门）原始 prompt 实测：5 calls / 101,113 tokens / 34,991 µUSD / 4m16s，功能与公开/隐藏验收通过，质量 100/100（脚-踏板最大 6 px，腿/轮 0 px²，4 帧采样）。v3 + stall guard + held-out 采样实测：4 calls / 66,114 tokens / 21,357 µUSD，质量 100/100（脚-踏板 0 px、腿/轮 0 px²，最终采样 150/450/750/1050 ms），公开/隐藏验收通过。v5（rig + coverage + 关键帧名）原始 prompt 实测：14 rounds / 16 calls / 509,330 tokens / 168,534 µUSD；质量 100/100，coverage 8/8，髋距 0 px、最短腿 139 px、脚-踏板 0 px，公开/隐藏验收通过。v6（edit-only repair + repair budget）原始 prompt 实测：7 rounds / 7 calls / 152,178 tokens / 51,153 µUSD；质量 100/100，coverage 8/8，髋距 0 px、最短腿 105 px、腿端点到脚 11 px、脚-踏板 6 px，公开/隐藏验收通过。v7（结构化 required_fixes + 同 hash 检查缓存）实测：7 rounds / 8 calls / 175,993 tokens / 59,868 µUSD，质量 100/100、coverage 8/8，全程用 2 次 edit_file 修复、没有整文件重写；公开/隐藏验收通过。修复预算把 14 rounds / 509k tokens 压到 7 rounds / 152–176k tokens；剩余成本主要来自每轮上下文和模型输出，而不是重复检查。
 - 动效质量现在分三层。文本层由 `motion_quality.analyze_motion` 计算轮速/背景速度、曲柄/腿周期；渲染层由 `viewer/motion_frames.py` 调 Playwright：暂停所有 CSS 动画，在 0/300/600/900 ms 各截一帧，量 `.foot` 到最近支撑面（`.pedal` / `.deck` / `.support`）的矩形距离、`.leg`/`.wheel` 包围盒重叠、computed `animation-name`，以及新增的 rig 语义：每条 `.leg` 必须从 `.hip` 附近出发（≤30px）、长度 ≥60px、终点靠近 `.foot`（≤25px）。脚-支撑距离超过 25px、脚无支撑可对、腿/轮相交、腿从曲柄中心起笔、腿太短，或 `.leg` 使用了 `pedal-alt` 这类别名都判 fail。质量报告同时带 `coverage`：缺少 `.hip`、腿路径、脚或帧时返回 `unverified`，不再用 100 分冒充通过；UI 显示「质量未验证 · 覆盖 x/y」。`motion_check` 在模型循环内直接返回这些量；最终 `_publish` 用**偏移采样时刻 150/450/750/1050 ms** 再独立测一次，把 4 帧合成 `contact.png` 放到 run 目录的 `quality-frames/`，交付卡通过 `GET /api/runs/{id}/quality-frame?name=contact.png` 展示。帧与几何不进入 Git 交付物，也不改运行终态。
 - 当前质量门仍只覆盖可计算的物理/时序/接触，不覆盖审美；需要看图的判断交给 `vision_inspect`：操作员在设置页配置 OpenAI 兼容视觉模型，并在「+ → 视觉检查」按 run 开启。它把浏览器/电脑截图或工作区图片发给视觉模型，返回 summary + 类型化答案（yes/no、choice、score、free）与证据副本；视觉答案是观察，不改质量门、不改终态。详见 [vision.md](vision.md)。
@@ -96,11 +97,38 @@ POST /api/runs/{id}/project     {projectId}            事后归属（meta-only�
 
 传输层只有 `RemoteDisconnected` 与 `partial` 为空的 `IncompleteRead` 会自动重试一次，并把 `transport_retries`（整数）写进 usage、metadata 与签名回执；HTTP 4xx/5xx、超时、半包、非 JSON 一律不重试，仍走 `MODEL_CALL_FAILED` → unknown。
 
+## 成果与效率：次数不配给，空转会停（E1）
+
+一次运行什么时候结束，看成果和进展，不看还能调用几次。
+
+- **调用次数是操作者声明的防死循环护栏，不再按最坏花费折算。** `_scaled_budget_for_prices` 只回答「这份上限能不能容纳一次完整预留」：容纳不了就在任何付费调用之前拒绝启动；容纳得了，`max_calls` 保持声明值。此前 `120,000 token ÷ (6,000 + 32,768)` 会把 `general-research` 的 12 次压成 3 次，而真实调用每次只用约一千输出 token。
+- **硬上限不变。** 每次调用发送前仍过 `Budget.charge_call`，默认规则是：已结算用量 + 本次最坏预留 ≤ 上限，否则不发请求。顶层通用任务按下一节的「一次调用的余量」执行，上限最多被最后一次放行的调用超出一次调用的实际用量。
+- **模型看不到剩余调用数。** 非冻结 profile 的上下文 `budget` 去掉 `calls_remaining` 与 `limits.max_calls`；金融冻结上下文逐字节不变。
+- **空转会停。** `flowagent.runtime.progress` 逐轮判定，只在链上能证明「这一轮什么都没新增」时算空转：本轮每个动作都是上一轮某个动作的原样重复（同工具、同参数、同结果），或本轮动作全部以同样的错误失败。只等待后台任务或子代理的轮次不算。连续第 2 轮重复时给模型 `repeated_reads`（纯读）或 `progress_guard`（其他）提示；第 3 轮仍重复则以 `NO_PROGRESS` 停下，已写入的文件留在磁盘上。动效 profile 的「写停滞」守卫不变。
+- **命令按输出比对，不按耗时。** 结果里的 `duration_ms` 等计时段不参与比对；被宿主折叠的重复读取（内容省略）与缓存的 `motion_check` 按文件/产物摘要比对。
+- **效率报表从事件链投影，不落库。** `GET /api/runs/{id}` 返回 `efficiency`：`rounds`、`model_rounds`、`actions`、`failed_actions`、`idle_rounds`、`idle_ratio_bp`（万分比）、`longest_idle_streak`、`elapsed_ms`、`failure_code`，以及账本的 `calls_used / tokens_used / cost_used_microusd`。`ledger.cost_settled=false` 表示账本费用仍是预留之和（该运行发生在费用结算上线之前），不是实际花费。离线复算：`python3 scripts/efficiency_replay.py <run 目录>`。
+
+实测（2026-12-20，脚本回放，零模型费用）：`120,000 token` 预算下 10 次调用跑完（旧公式只给 3 次），第 11 次仍被 token 上限拦下、未超支；纯重复读取在第 3 次调用后以 `NO_PROGRESS` 停下；LIVE-01、LIVE-02 两条真实轨迹空转均为 0。
+
+## 一次调用的余量：没过线就放行，过线才停（E2）
+
+默认规则按「最坏情况放得下才放行」。一次调用的预留是「提示词估算 + 最大输出」，而模型实际输出远小于最大值：真实运行里每次预留 40k–44k token，实际只用 10k–20k。上下文一大，任务在 token 用到六成多时就被挡住，而它还在推进。操作者对此的取舍是：**先把结果做出来，花费最多超出上限一次调用的量。**
+
+- **谁适用。** 只有顶层通用任务（`console_run_driver.one_call_slack_for`：通用模块 + 拥有家族信封）。子代理的授权额度仍是硬上限，金融冻结场景、Chat、治理对话保持默认规则。
+- **规则。** token 与费用两维问的是「用量过线了吗」，不是「最坏情况还放得下吗」：已结算用量低于上限就放下一次调用，达到或超过上限就拒绝。次数与读取仍精确计数，一次都不多。
+- **超出量有界。** 超出的是最后一次放行的那次调用的实际用量；这次调用如果正是收尾的那一次，运行结果是「成功」。结果未知的调用照旧保留整笔最坏预留——未知不等于没花。
+- **过线那一轮的工具照常执行。** token/费用超线只拦新的模型调用，不拦这一轮的工具读取；否则最后一次调用白花钱。次数或读取超线仍是全局停止。
+- **已放行调用的传输重试不再另设闸。** 重试属于同一次已放行的调用，次数由传输重试策略约束。
+- **账本写明是哪条规则放行的。** 这类运行的每笔 `charge_call` 带 `meta.admission = "one_call_slack"`；停止时诊断带 `admission` 与各维超出量，消息为 `ceiling reached by the last admitted call`，停止码仍是 `BUDGET_EXCEEDED`，扩额续跑照旧可用。
+- **费用按价格结算。** provider 报了 token 却没报价时，宿主用它已按价格快照算好的 `cost_microusd` 结算，结算事件的 `usage_source` 标为 `estimate`、`reported` 带 `cost(computed)`，与 provider 自报的费用（`usage_source = "provider"`）不混。拿不到正数价格时费用保持未知、预留照旧保留，绝不记成 0。此前 Work 的费用从不结算，`cost_used` 是预留之和，约为实际的十倍。
+
+回放（2026-12-20，`python3 scripts/admission_replay.py <run 目录>`，只读账本、零模型费用）：两次鹈鹕运行当时都停在次数上限（E1 已取消按价格压低次数）。只做 E1，它们在声明账本（12 次 / 120,000 token）下分别停在第 6 次和第 4 次调用之后——下一次的最坏预留放不下；加上 E2 分别是 8 次（126,952 token，超出 6,952）和 6 次（135,665 token，超出 15,665）。LIVE-P01 是实验自设的 4 次上限，E2 不改变。
+
 ## 预算追加的唯一口径（S1）
 
 模型工具 `request_budget_extension`、操作员 `/budget`、失败续跑 `/resume` 共用同一个纯策略 `flowagent.runtime.budget.plan_adjustment`，不再各自实现上限：
 
-- `base` 是 Run 创建时、价格缩放之后写入 `task.binding.budget_base` 的不可变信封。续跑只读它，不重算价格、不重置 base，因此不能靠 Resume 获得新的 2× 额度。
+- `base` 是 Run 创建时、价格校验之后写入 `task.binding.budget_base` 的不可变信封（价格只决定能否启动，不再调低次数，见上一节）。续跑只读它，不重算价格、不重置 base，因此不能靠 Resume 获得新的 2× 额度。
 - 单次申请任一维度最多 `+50% base`；累计最多 `+100% base`（2×）。超出部分按维度截断并记 `capped`；没有剩余 headroom 时拒绝，不产生负额度。
 - `extraRounds` 仍是独立 Driver 语义，不与 calls 合并：一次 Loop Round 可以包含两次 Provider 尝试（首次失败、一次重试），轮次预算用 `rounds_base` 与历次 `task_resumed.rounds.granted` 独立累计，单次最多 `+50%`、累计最多 `+100%`；它不写入 `BudgetLimits`。
 - `request_budget_extension` 永不允许「本次运行内记住」：预算决定必须逐次审批。其他 Work 工具按参数范围记忆：`run_command` 全参数哈希、`fetch_url` 主机、`write_file`/`edit_file` 路径、`browser_act` action+target；`terminal`、`computer_request`、`apply_child_changes`、`spawn_subagents` 与未分类 `mcp__*` 永不记住。

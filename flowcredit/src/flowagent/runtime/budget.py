@@ -23,6 +23,7 @@ from ..core.store import TaskStore
 
 __all__ = [
     "BudgetLimits", "Budget", "BUDGET_EXCEEDED", "FAMILY_BUDGET_EXCEEDED",
+    "ONE_CALL_SLACK",
     "BudgetAdjustment", "plan_adjustment", "replay_limits", "replay_budget",
     "reconcile_budget", "open_provider_requests", "unfinished_requests", "UsageFacts", "Settlement",
     "classify_usage", "USAGE_PRESENT", "USAGE_PARTIAL", "USAGE_MISSING",
@@ -34,6 +35,11 @@ __all__ = [
 BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
 #: A parent's remaining envelope cannot cover the requested child grants.
 FAMILY_BUDGET_EXCEEDED = "FAMILY_BUDGET_EXCEEDED"
+#: Ledger marker for a call admitted while usage was under the ceiling even
+#: though its worst-case reservation did not fit (``Budget(one_call_slack=True)``).
+ONE_CALL_SLACK = "one_call_slack"
+#: Dimensions that are counted exactly; over in one of these is never the slack.
+_EXACT_DIMENSIONS = ("calls", "reads")
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ class Budget:
         limits: BudgetLimits,
         *,
         family_scope: str = "",
+        one_call_slack: bool = False,
     ) -> None:
         self._store = store
         self._scope = scope
@@ -71,6 +78,14 @@ class Budget:
         #: A top-level run's Budget also enforces its task-family commitments:
         #: parent own usage + child grants must fit the same envelope.
         self._family_scope = str(family_scope or "")
+        #: Outcome-oriented admission. A model call is admitted while settled
+        #: usage is still under the token/cost ceiling, even when its worst-case
+        #: reservation does not fit; once usage has crossed, the next call is
+        #: refused. The overshoot is bounded by that one call's reported usage,
+        #: and the round that crossed still runs its tools. Counts (calls,
+        #: reads) are exact either way. Off by default: child grants, frozen
+        #: workloads and chat keep the never-exceed rule.
+        self._one_call_slack = bool(one_call_slack)
 
     @property
     def scope(self) -> str:
@@ -86,7 +101,9 @@ class Budget:
             family,
         )
 
-    def _overcommit(self, row: Mapping[str, int]) -> dict[str, int]:
+    def _overcommit(
+        self, row: Mapping[str, int], *, dimensions: tuple[str, ...] | None = None,
+    ) -> dict[str, int]:
         """Dimensions already above the ceiling, before the next action."""
         limits = {
             "calls": self._limits.max_calls,
@@ -100,9 +117,21 @@ class Budget:
         }
         return {
             dimension: int(row[columns[dimension]]) - limits[dimension]
-            for dimension in columns
+            for dimension in (dimensions or tuple(columns))
             if int(row[columns[dimension]]) > limits[dimension]
         }
+
+    def _hard_overcommit(self, row: Mapping[str, int]) -> dict[str, int]:
+        """The overage that still stops everything under the one-call slack.
+
+        Tokens and cost may be over by the last admitted call, and the round
+        that crossed must still be allowed to run its tools — otherwise the
+        call was paid for nothing. Counts are exact and can only be over
+        through tampering or a lowered ceiling, so they stay a global stop.
+        """
+        if not self._one_call_slack:
+            return self._overcommit(row)
+        return self._overcommit(row, dimensions=_EXACT_DIMENSIONS)
 
     def _raise_overcommit(self, over: dict[str, int]) -> None:
         """A family (or child) already over its ceiling permits no new action.
@@ -121,6 +150,17 @@ class Budget:
             "limits": self._limits.to_dict(),
         }
         dimensions = ", ".join(sorted(over))
+        if self._one_call_slack and not set(over) & set(_EXACT_DIMENSIONS):
+            # The expected end of a run that used its whole envelope: the last
+            # admitted call crossed the line. Not an accounting accident.
+            details["admission"] = ONE_CALL_SLACK
+            raise AgentError(
+                FAMILY_BUDGET_EXCEEDED if family else BUDGET_EXCEEDED,
+                f"{dimensions} ceiling reached by the last admitted call "
+                f"({', '.join(f'{key}+{value}' for key, value in sorted(over.items()))}); "
+                "no new call until extended",
+                details=details,
+            )
         raise AgentError(
             FAMILY_BUDGET_EXCEEDED if family else BUDGET_EXCEEDED,
             f"budget already overcommitted in {dimensions}; "
@@ -259,6 +299,12 @@ class Budget:
         disappears still costs a call. That is the whole point. A refusal here
         proves the Provider request was never sent; the diagnostics say exactly
         which dimensions could not be reserved.
+
+        Under the one-call slack the token and cost gates ask "has usage
+        crossed the ceiling?", not "does the worst case still fit?": a run is
+        stopped by what it has spent, never by what the next call might cost.
+        The reservation is still charged in full, so an unknown outcome keeps
+        occupying its worst case.
         """
         operation = operation_id or f"call-{secrets.token_hex(8)}"
         with self._store.transaction():
@@ -272,6 +318,7 @@ class Budget:
                 deltas={"calls": 1, "cost": cost_microusd, "tokens": tokens},
                 model_call_id=model_call_id,
                 source=source,
+                meta={"admission": ONE_CALL_SLACK} if self._one_call_slack else None,
             )
             if appended.get("duplicate"):
                 return
@@ -285,12 +332,13 @@ class Budget:
                 blocked.append(self._blocked_dimension(
                     "calls", self._limits.max_calls, row["calls_used"], 1,
                 ))
-            if row["cost_used"] + cost_microusd > self._limits.max_cost_microusd:
+            if self._refused(row["cost_used"], cost_microusd,
+                             self._limits.max_cost_microusd):
                 blocked.append(self._blocked_dimension(
                     "cost_microusd", self._limits.max_cost_microusd,
                     row["cost_used"], cost_microusd,
                 ))
-            if row["tokens_used"] + tokens > self._limits.max_tokens:
+            if self._refused(row["tokens_used"], tokens, self._limits.max_tokens):
                 blocked.append(self._blocked_dimension(
                     "tokens", self._limits.max_tokens, row["tokens_used"], tokens,
                 ))
@@ -351,6 +399,18 @@ class Budget:
             "requested_reserve": int(reserve),
             "deficit": max(0, int(reserve) - remaining),
         }
+
+    def _refused(self, used: int, reserve: int, limit: int) -> bool:
+        """Whether the next call is refused in one token/cost dimension.
+
+        The default rule is the never-exceed fit: ``used + worst case ≤ limit``.
+        Under the one-call slack a positive ceiling is a line, not a fit: the
+        call goes while usage is still under it. A zero ceiling keeps the fit
+        rule, so "nothing allowed" and a zero-cost call keep their old meaning.
+        """
+        if self._one_call_slack and limit > 0:
+            return used >= limit
+        return used + reserve > limit
 
     def settle_call(
         self,
@@ -538,7 +598,10 @@ class Budget:
                 return
             row, family = self._combined_row(
                 self._store.budget_row(self._scope))
-            overcommit = self._overcommit(row)
+            # Under the one-call slack a token/cost overage does not stop a
+            # read: the call that crossed the ceiling has been paid for and
+            # its round must still run.
+            overcommit = self._hard_overcommit(row)
             if overcommit:
                 self._raise_overcommit(overcommit)
             if row["reads_used"] + 1 > self._limits.max_reads:
@@ -601,19 +664,22 @@ class Budget:
                 }
             row, family = self._combined_row(
                 self._store.budget_row(self._scope))
-            overcommit = self._overcommit(row)
+            overcommit = self._hard_overcommit(row)
             if overcommit:
                 self._raise_overcommit(overcommit)
             blocked = []
             # No call slot is consumed here: the logical call was already charged.
-            # Only the token/cost dimensions gate a retry.
-            if row["cost_used"] + cost_microusd > self._limits.max_cost_microusd:
-                blocked.append(self._blocked_dimension(
-                    "cost_microusd", self._limits.max_cost_microusd,
-                    row["cost_used"], cost_microusd))
-            if row["tokens_used"] + tokens > self._limits.max_tokens:
-                blocked.append(self._blocked_dimension(
-                    "tokens", self._limits.max_tokens, row["tokens_used"], tokens))
+            # Only the token/cost dimensions gate a retry. Under the one-call
+            # slack they do not: a retry belongs to a call that was admitted,
+            # and its attempts are bounded by the transport retry policy.
+            if not self._one_call_slack:
+                if row["cost_used"] + cost_microusd > self._limits.max_cost_microusd:
+                    blocked.append(self._blocked_dimension(
+                        "cost_microusd", self._limits.max_cost_microusd,
+                        row["cost_used"], cost_microusd))
+                if row["tokens_used"] + tokens > self._limits.max_tokens:
+                    blocked.append(self._blocked_dimension(
+                        "tokens", self._limits.max_tokens, row["tokens_used"], tokens))
             if blocked:
                 first = blocked[0]
                 details = {

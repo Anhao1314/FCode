@@ -11,19 +11,19 @@ export function governanceHomeShellHtml(avatar = "") {
     '<div class="moonshot-kicker"><span class="moonshot-pixel" aria-hidden="true"></span><span>FCODE</span><span class="stage-badge">GOVERNANCE</span></div>' +
     '<h1 class="stage-mark moonshot-title" id="gov-home-title">' +
     '<span class="moonshot-title-line">今天要</span><span class="moonshot-title-line">治理什么？<i class="moonshot-cursor" aria-hidden="true"></i></span></h1>' +
-    '<p class="stage-note">选择目标，开始调查。让证据决定下一步。</p>' +
+    '<p class="stage-note">说出你的意图，模型自动派活。让证据决定下一步。</p>' +
     '</div>' +
     '<div class="stage-dock" id="gov-stage-dock"></div>';
 }
 
-/* composer 之下的首页内容：三个命令胶囊（Kimi 的分类胶囊位）+ 二级折叠。
-   命令说明原文保留在「命令」选择器里（core/gov-composer.js），首页只留动作与命令。 */
+/* composer 之下的首页内容：三个自然语言建议胶囊（不暴露命令语法）+ 二级折叠。
+   点击只填入自然语言草稿，由模型根据意图自动判断角色与动作，发起前仍由操作员确认。 */
 export function governanceHomeHtml({ crew = "", recent = "" } = {}) {
   return '<section class="gov-home gov-code-home" aria-labelledby="gov-home-title">' +
-    '<div class="gov-start gov-action-grid" aria-label="治理命令">' +
-    '<button class="gov-cmd stage-suggestion" type="button" data-gov-fill="/挖洞 "><span class="gov-action-icon" data-doodle="search" aria-hidden="true"></span><span class="gov-chip-label">发现问题</span><kbd class="gov-chip-cmd">/挖洞</kbd></button>' +
-    '<button class="gov-cmd stage-suggestion" type="button" data-gov-fill="/判断"><span class="gov-action-icon" data-doodle="clipboard-list" aria-hidden="true"></span><span class="gov-chip-label">审查发现</span><kbd class="gov-chip-cmd">/判断</kbd></button>' +
-    '<button class="gov-cmd stage-suggestion" type="button" data-gov-fill="/链 "><span class="gov-action-icon" data-doodle="shield-check" aria-hidden="true"></span><span class="gov-chip-label">验证证据</span><kbd class="gov-chip-cmd">/链</kbd></button>' +
+    '<div class="gov-start gov-action-grid" aria-label="治理建议">' +
+    '<button class="gov-cmd stage-suggestion" type="button" data-gov-fill="帮我审计这个目标： "><span class="gov-action-icon" data-doodle="search" aria-hidden="true"></span><span class="gov-chip-label">审计一个目标</span><kbd class="gov-chip-cmd">直接说</kbd></button>' +
+    '<button class="gov-cmd stage-suggestion" type="button" data-gov-fill="帮我复核最近一次审计"><span class="gov-action-icon" data-doodle="clipboard-list" aria-hidden="true"></span><span class="gov-chip-label">复核最近审计</span><kbd class="gov-chip-cmd">自动判断</kbd></button>' +
+    '<button class="gov-cmd stage-suggestion" type="button" data-gov-fill="帮我分析最近一次审计的发现"><span class="gov-action-icon" data-doodle="shield-check" aria-hidden="true"></span><span class="gov-chip-label">分析最新发现</span><kbd class="gov-chip-cmd">自动判断</kbd></button>' +
     '</div>' +
     '<div class="gov-home-secondary">' +
     '<details data-case-list data-activity-key="case-list"><summary><b>Work 交付复核</b><span>继续调查与核验</span></summary><div data-case-rows></div></details>' +

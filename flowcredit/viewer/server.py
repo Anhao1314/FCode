@@ -99,6 +99,34 @@ WORKSPACE_MEDIA_TYPES = {
     ".ogg": "audio/ogg",
     ".pdf": "application/pdf",
 }
+#: The preview pane serves web/media files of a run's workspace live, inside a
+#: sandboxed frame (see ``_serve_preview_frame``). Text/code files stay on the
+#: artifact workspace route; only things a browser can render belong here.
+PREVIEW_FRAME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".wasm": "application/wasm",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+    **WORKSPACE_MEDIA_TYPES,
+}
+#: The sandbox is the security boundary: scripts may run (it is a live preview)
+#: but never with the console's origin — no ``allow-same-origin`` — so the
+#: preview cannot read the API, web storage or the parent frame, in the panel
+#: or when the URL is opened in a new tab.
+PREVIEW_FRAME_CSP = (
+    "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+)
+MAX_PREVIEW_FRAME_BYTES = 64 * 1024 * 1024
 
 class RunManager(_RunManager):
     """Bind the manager to this module's RUNS_DIR (tests patch it)."""
@@ -169,6 +197,17 @@ class Handler(SimpleHTTPRequestHandler):
     # ------------------------------------------------------------------- utils
 
     def end_headers(self) -> None:  # noqa: N802
+        if getattr(self, "_preview_frame_headers", False):
+            # The preview frame carries its own sandbox policy (see
+            # ``_serve_preview_frame``). The console's page CSP and
+            # ``X-Frame-Options: DENY`` would block a live preview — inline
+            # scripts, framing — while adding nothing the sandbox does not
+            # already deny (no console origin, no API reads).
+            self._preview_frame_headers = False
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            super().end_headers()
+            return
         # Static assets change under the operator's feet; never let the browser cache them.
         if (self.path or "").split("?")[0].endswith((".html", ".css", ".js")):
             self.send_header("Cache-Control", "no-cache")
@@ -251,6 +290,37 @@ class Handler(SimpleHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _serve_preview_frame(self, target_path: Path, content_type: str) -> None:
+        """Serve one previewable workspace file inside a sandboxed frame.
+
+        ``Content-Security-Policy: sandbox allow-scripts ...`` (without
+        ``allow-same-origin``) is the boundary: the artifact runs its own
+        scripts in an opaque origin and cannot read the console's API, storage
+        or a parent frame — even when the URL is opened in a new browser tab.
+        ``Access-Control-Allow-Origin: *`` lets ES modules and ``fetch()`` of
+        the artifact's *own* files work from that opaque origin; the console
+        API sends no CORS headers, so it stays unreadable from the preview.
+        """
+        try:
+            size = target_path.stat().st_size
+        except OSError:
+            return self._json({"error": "preview not found"}, 404)
+        if size > MAX_PREVIEW_FRAME_BYTES:
+            return self._json({"error": "preview too large"}, 413)
+        data = target_path.read_bytes()
+        self._preview_frame_headers = True
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", PREVIEW_FRAME_CSP)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -536,6 +606,18 @@ class Handler(SimpleHTTPRequestHandler):
                 "servers": mgr.mcp_tools(),
                 "approvalTools": list(bridge.approval_names()) if bridge else [],
             })
+        if path == "/api/decisions":
+            service = getattr(self, "decision_service", None)
+            if service is None:
+                return self._json({"enabled": False, "mode": "off", "contracts": []})
+            provider = getattr(service, "provider", None)
+            return self._json({
+                "enabled": True,
+                "mode": str(getattr(service, "mode", "unknown")),
+                "provider": str(getattr(service, "provider_name", "")),
+                "model": str(getattr(provider, "model", "")),
+                "contracts": ["gov_intent", "action_target_match"],
+            })
         if path == "/api/plugins":
             plugins = getattr(self, "plugins", None)
             if plugins is None:
@@ -799,6 +881,13 @@ class Handler(SimpleHTTPRequestHandler):
                         notes = {}
                     if isinstance(notes, dict) and notes:
                         payload["previewNotes"] = notes
+                # Efficiency is projected from the run's own event chain on
+                # every read: nothing is stored, and a replay recomputes it.
+                from flowagent.runtime.progress import run_efficiency  # noqa: E402
+
+                payload["efficiency"] = run_efficiency(
+                    RUNS_DIR / run.id / "task.sqlite", status=run.status,
+                )
                 return self._json(payload)
             if action == "queue":
                 control = getattr(run, "controller", None)
@@ -908,6 +997,27 @@ class Handler(SimpleHTTPRequestHandler):
                 if not ok:
                     return self._json({"error": str(result)}, 415)
                 self._serve_media_range(Path(result), "video/mp4")
+                return
+            if action == "preview-frame":
+                # Live, sandboxed preview of a delivered web page (or one of
+                # its assets) for the right-hand preview pane. Same workspace
+                # jail as workspace-media; only browser-renderable types.
+                if mgr.runtime is None:
+                    return self._json({"error": mgr.runtime_error}, 503)
+                query = parse_qs(urlparse(self.path).query)
+                relative = str((query.get("path") or [""])[0] or "").strip()
+                if not relative:
+                    return self._json({"error": "path is required"}, 400)
+                sandbox = mgr.runtime.WorkspaceSandbox(RUNS_DIR / run.id / "workspace")
+                try:
+                    target_path, _ = sandbox.resolve(relative)
+                except Exception as error:  # noqa: BLE001 — jail refusal, not a crash
+                    code = getattr(error, "code", "")
+                    return self._json({"error": code or str(error)}, 404)
+                content_type = PREVIEW_FRAME_TYPES.get(target_path.suffix.lower())
+                if content_type is None or not target_path.is_file():
+                    return self._json({"error": "preview not found"}, 404)
+                self._serve_preview_frame(target_path, content_type)
                 return
             if action == "quality-frame":
                 # The deterministic probe's contact sheet, generated by the
@@ -1374,12 +1484,21 @@ def create_server(
         # path; importing this module no longer mutates sys.path itself.
         from gov_chat import GovChatService
 
+        decision_service = None
+        try:
+            from flowagent.decisions.service import decision_service_from_env
+            decision_service = decision_service_from_env()
+        except Exception:  # noqa: BLE001 — bad/missing decision config must not break chat
+            traceback.print_exc()
+        Handler.decision_service = decision_service
         Handler.gov_chat = GovChatService(
             manager.runs_dir.parent / "governance-chat.sqlite",
             CHAT_CONFIG_PATH,
             Handler.gov_bots,
             policy_root=Handler.repo,
             gov_plans=getattr(Handler, "gov_plans", None),
+            mcp_provider=lambda: manager.mcp.get("bridge"),
+            decision_service=decision_service,
         )
         # Same restart rule as the main chat: close interrupted tool calls as
         # unknown (dispatch-free, idempotent).

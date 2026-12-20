@@ -1,4 +1,10 @@
-"""Externally billed runs must never raise an operator's hard budget."""
+"""Externally billed runs must never raise an operator's hard budget.
+
+The call count is the operator's loop guard, not a cost estimate. A real call
+uses about a thousand output tokens, so dividing the envelope by a worst-case
+reservation starved honest work: 120,000 tokens became three calls. What the
+price still decides is whether the envelope can hold *one* call at all.
+"""
 
 from __future__ import annotations
 
@@ -29,18 +35,19 @@ class ConsoleBudgetTests(unittest.TestCase):
             max_tokens=100_000,
         )
 
-    def test_cost_ceiling_is_never_raised_and_calls_fit(self) -> None:
-        # One reservation costs 38,768 µUSD: only two calls fit in 80,000.
+    def test_ceilings_are_kept_and_the_call_count_is_the_operator_s(self) -> None:
+        # One worst-case reservation is 38,768 µUSD. The 80,000 ceiling stays
+        # as it is; it is no longer "spread" over two calls.
         budget = _scaled_budget_for_prices(self.limits, self.price, 8_192)
         self.assertEqual(budget["max_cost_microusd"], 80_000)
-        self.assertEqual(budget["max_calls"], 2)
+        self.assertEqual(budget["max_calls"], 12)
         self.assertEqual(budget["max_tokens"], 100_000)
         self.assertEqual(budget["max_reads"], 8)
 
-    def test_token_ceiling_also_limits_calls_without_being_raised(self) -> None:
+    def test_a_tight_token_ceiling_does_not_shrink_the_call_count(self) -> None:
         limits = BudgetLimits(12, 8, 1_000_000, 20_000)
         budget = _scaled_budget_for_prices(limits, self.price, 8_192)
-        self.assertEqual(budget["max_calls"], 1)
+        self.assertEqual(budget["max_calls"], 12)
         self.assertEqual(budget["max_tokens"], 20_000)
 
     def test_less_than_one_paid_reservation_is_rejected(self) -> None:
@@ -57,18 +64,21 @@ class ConsoleBudgetTests(unittest.TestCase):
         )
         budget = _scaled_budget_for_prices(self.limits, free, 8_192)
         self.assertEqual(budget["max_cost_microusd"], 80_000, "硬成本上限不被抬高")
-        self.assertEqual(budget["max_calls"], 7, "100k token 顶只容得下 7 次 14,192-token 预留")
+        self.assertEqual(budget["max_calls"], 12, "次数是操作者声明的值")
         tight = BudgetLimits(12, 8, 80_000, 20_000)
-        capped = _scaled_budget_for_prices(tight, free, 8_192)
-        self.assertEqual(capped["max_calls"], 1, "免费端点仍受 token 顶约束")
+        self.assertEqual(_scaled_budget_for_prices(tight, free, 8_192)["max_calls"], 12)
+        # 连一次 14,192-token 预留都放不下时，启动前如实拒绝。
+        with self.assertRaisesRegex(ValueError, "14192"):
+            _scaled_budget_for_prices(BudgetLimits(12, 8, 80_000, 10_000), free, 8_192)
 
     def test_general_work_default_starts_a_real_kimi_run(self) -> None:
         price = SimpleNamespace(
             input_microusd_per_mtok=950_000,
             output_microusd_per_mtok=4_000_000,
         )
-        budget = _scaled_budget_for_prices(SCENARIOS["general-research"].limits, price, 8_192)
-        self.assertGreaterEqual(budget["max_calls"], 1)
+        declared = SCENARIOS["general-research"].limits
+        budget = _scaled_budget_for_prices(declared, price, 8_192)
+        self.assertEqual(budget["max_calls"], declared.max_calls)
         self.assertEqual(budget["max_cost_microusd"], 500_000)
         self.assertEqual(budget["max_tokens"], 120_000)
 

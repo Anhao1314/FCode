@@ -413,8 +413,13 @@ class ConsoleWiringTests(unittest.TestCase):
             manager.resolve_model("kimi", None)
         self.assertIn("KIMI_PRICE_AS_OF", str(caught.exception))
 
-    def test_the_budget_capacity_follows_the_settings_prices(self) -> None:
-        """Real prices reduce capacity without raising the operator's ceiling."""
+    def test_a_price_decides_whether_one_call_fits_not_how_many(self) -> None:
+        """A real price never raises the ceiling or lowers the call count.
+
+        It only decides whether the envelope can hold one worst-case call. A
+        model too expensive for even that reports the minimum needed instead
+        of pretending the run could start.
+        """
         from flowagent.runtime.budget import BudgetLimits
 
         manager = self.manager_module.RunManager(None, "", 0.0, runs_dir=self.runs)
@@ -424,8 +429,10 @@ class ConsoleWiringTests(unittest.TestCase):
         limits = BudgetLimits(12, 8, 100_000, 100_000)
         budget = manager._budget_for_model(entry, limits)
         self.assertEqual(budget["max_cost_microusd"], limits.max_cost_microusd)
-        self.assertGreater(budget["max_calls"], 0)
-        self.assertLess(budget["max_calls"], limits.max_calls)
+        self.assertEqual(budget["max_calls"], limits.max_calls)
+        starved = manager._budget_for_model(entry, BudgetLimits(12, 8, 100, 100))
+        self.assertEqual(starved["max_calls"], 0)
+        self.assertIn("至少需要", starved["error"])
 
 
 if __name__ == "__main__":

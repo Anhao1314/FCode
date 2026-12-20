@@ -4,7 +4,7 @@
 
 ## 为什么不是“让模型改代码”
 
-FCode 的运行时内核负责权限、预算、沙箱、收据链、隐藏测试和 verifier。<br>
+FCode 的运行时内核负责权限、预算、沙箱、收据链、隐藏测试和 verifier。
 如果候选可以修改这些，它就不再是进化，而是绕过法官。
 
 M1 的边界：
@@ -102,7 +102,7 @@ API：
 
 ## 账本
 
-`ledger.jsonl` 每条记录包含 `seq / prev / payload / at / hash / signature`。签名密钥在 `ledger.key`（`0600`）。<br>
+`ledger.jsonl` 每条记录包含 `seq / prev / payload / at / hash / signature`。签名密钥在 `ledger.key`（`0600`）。
 这是本机完整性锚点，不声称抵御已经拥有文件系统和密钥的人；跨机器/跨 Agent 的公开验证需要 M3 的非对称签名与外部锚定。
 
 ## M1 非目标

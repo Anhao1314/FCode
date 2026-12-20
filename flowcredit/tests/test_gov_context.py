@@ -14,7 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "viewer"))
 
-from gov_chat import GovChatService, _fit_sections, _section  # noqa: E402
+from flowagent.tools.base import EFFECT_READ, EFFECT_WRITE, Param, ToolSpec  # noqa: E402
+from gov_chat import GOV_CHAT_SYSTEM_PROMPT, GovChatService, _fit_sections, _section  # noqa: E402
 from gov_policy import load_policy  # noqa: E402
 
 
@@ -65,6 +66,14 @@ class FakeGovBots:
 
     def get_run(self, run_id):
         return next((run for run in self.runs() if run.get("run_id") == run_id), None)
+
+
+class FakeMcpBridge:
+    def __init__(self, specs=()):
+        self._specs = list(specs)
+
+    def specs(self):
+        return list(self._specs)
 
 
 def bundle(audit_id: str, target: str = "a", findings: int = 1) -> dict:
@@ -236,6 +245,37 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(memory_obs.result["count"], 1)
         self.assertTrue(memory_obs.result["memories"][0]["text"].startswith("审计目标只读"))
 
+    def test_governance_chat_injects_only_readonly_mcp_and_refreshes(self) -> None:
+        read = ToolSpec(
+            "mcp__web__search", "search the web", EFFECT_READ,
+            (Param("query", "string"),),
+            lambda args: {"results": [args["query"]]},
+        )
+        write = ToolSpec(
+            "mcp__web__click", "click a page", EFFECT_WRITE,
+            (Param("target", "string"),),
+            lambda args: {"clicked": args["target"]},
+        )
+        holder = {"bridge": None}
+        with tempfile.TemporaryDirectory() as tmp:
+            service = GovChatService(
+                pathlib.Path(tmp) / "gov-chat.sqlite", None,
+                FakeGovBots(), mcp_provider=lambda: holder["bridge"],
+            )
+            before = set(service._tool_context()["registry"].names)
+            holder["bridge"] = FakeMcpBridge([read, write])
+            context = service._tool_context()
+            names = set(context["registry"].names)
+            obs = context["registry"].execute("mcp__web__search", {"query": "finch"})
+            defs = {item["function"]["name"] for item in context["tool_defs"]}
+        self.assertEqual(before, {"list_audits", "read_audit", "read_run", "read_memory"})
+        self.assertIn("mcp__web__search", names)
+        self.assertNotIn("mcp__web__click", names)
+        self.assertIn("mcp__web__search", defs)
+        self.assertNotIn("mcp__web__click", defs)
+        self.assertEqual(obs.result, {"results": ["finch"]})
+        self.assertFalse(any("mcp__web__click" in str(item) for item in defs))
+
 
 class CompactionTests(unittest.TestCase):
     def test_compaction_stores_summary_and_reinjects_it(self) -> None:
@@ -271,6 +311,17 @@ class CompactionTests(unittest.TestCase):
                 payload = service._maybe_compact(thread, "fake")
                 self.assertIsNone(payload)
                 self.assertIsNone(service.last_compaction(thread.id))
+
+
+class IntentPromptTests(unittest.TestCase):
+    def test_natural_language_intent_auto_routes_without_commands_or_user_choice(self) -> None:
+        prompt = GOV_CHAT_SYSTEM_PROMPT
+        self.assertIn("不要要求用户输入 /挖洞、/audit", prompt)
+        self.assertIn("不要要求用户从角色或动作里做选择", prompt)
+        self.assertIn("提案卡本身就是操作员的确认环节", prompt)
+        for token in ("auditor/audit", "verifier/verify", "analyst/analyze"):
+            self.assertIn(token, prompt)
+        self.assertIn("只有域名时补 https://", prompt)
 
 
 if __name__ == "__main__":

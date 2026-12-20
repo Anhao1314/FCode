@@ -49,6 +49,7 @@ test("治理团队:审计员扫描、复核员验链、消息回审计台", asyn
   // 审计员：目标路径 → 团队频道出现运行消息并完成
   // （派活表单收在分段控件的「派活」段：先选中，表单才展开）
   await openTeamTab(page, "dispatch");
+  await page.locator("details.gov-bot-manual summary").click();
   await page.locator("#gov-bot-select").selectOption("auditor");
   await page.locator("#gov-bot-target").fill("fixtures/demo-target");
   await page.locator("#gov-bot-dispatch button[type=submit]").click();
@@ -82,6 +83,7 @@ test("治理团队:审计员扫描、复核员验链、消息回审计台", asyn
 
   // 复核员：留空目标 = 最新一次 bundle
   await openTeamTab(page, "dispatch");
+  await page.locator("details.gov-bot-manual summary").click();
   await page.locator("#gov-bot-select").selectOption("verifier");
   await page.locator("#gov-bot-target").fill("");
   await page.locator("#gov-bot-dispatch button[type=submit]").click();
@@ -133,9 +135,17 @@ test("治理团队:900px 与 375px 抽屉导航、频道与控制台无横向溢
     await page.locator('[data-gov-mode="team"]').click();
     await expect(page.locator(".sidebar")).toHaveAttribute("aria-hidden", "true");
     await expect(page.locator("#gov-team-roster .gov-bot-card")).toHaveCount(3);
+    await expect(page.locator("#tb-title")).toHaveText("治理团队");
+    await expect(page.locator("#task-rail")).toHaveAttribute("aria-label", "团队频道");
+    await expect(page.locator("#gov-team-channel")).toBeHidden();
+    await expect(page.locator(".rail")).toHaveAttribute("aria-hidden", "true");
+    await expect(page.locator("#gov-team-roster")).toBeVisible();
+    await expect(page.locator("#rail-toggle")).toBeVisible();
+    await page.locator("#rail-toggle").click();
     await expect(page.locator("#gov-team-channel")).toBeVisible();
     await page.locator(".rail-close").click();
     await expect(page.locator(".rail")).toHaveAttribute("aria-hidden", "true");
+    await expect(page.locator("#rail-toggle")).toBeFocused();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 
     await page.locator("#workspace-menu").click();

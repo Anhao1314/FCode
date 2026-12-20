@@ -387,6 +387,7 @@
 
 /* 表单像命令工具条，不再各自成为业务卡片。 */
 .gov-bot-dispatch,
+.gov-bot-intent,
 .gov-swarm-form,
 .gov-routine-form {
   gap: 10px;

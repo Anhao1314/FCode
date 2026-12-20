@@ -7,4 +7,4 @@ an image) and to make uncertainty explicit.
 
 from __future__ import annotations
 
-__all__ = ["jev_visual"]
+__all__ = ["contracts", "service", "jev_visual"]

@@ -122,6 +122,10 @@ class RunManager:
         # Initialize the MCP bridge slot before pending runs can start workers:
         # a restored run may reach RunDriver before the connection thread runs.
         self.mcp: dict[str, Any] = {"ready": False, "bridge": None}
+        if self.chat is not None:
+            # Chat reads the bridge lazily, so tools appear once the async
+            # connect/reload completes instead of caching an empty context.
+            self.chat.mcp_provider = lambda: self.mcp.get("bridge")
         # ``parents=True`` keeps this idempotent on hosts that broker Path.mkdir
         # to an external shim: some of those report EEXIST for an existing
         # directory when parents is omitted, even with exist_ok=True.
@@ -530,8 +534,9 @@ class RunManager:
         price = m.get("price")
         if not m.get("available") or not price:
             return None
-        # 价格只收紧调用容量，不抬高操作者的成本 / token 硬上限。
-        # 菜单与创建、恢复共用这条路径；无法容纳一次预留时如实展示原因。
+        # 价格只用来判断这份上限能否容纳一次调用：不抬高操作者的成本 /
+        # token 硬上限，也不再调低调用次数。菜单与创建、恢复共用这条路径；
+        # 连一次预留都容纳不了时如实展示原因。
         from types import SimpleNamespace
 
         snapshot = SimpleNamespace(

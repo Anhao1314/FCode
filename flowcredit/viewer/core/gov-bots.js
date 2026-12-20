@@ -159,28 +159,39 @@ export function govBotDispatchHtml(bots, selected = "auditor") {
   const placeholder = bot && (bot.id === "verifier" || bot.id === "analyst")
     ? "审计 id（留空 = 最新一次）"
     : "相对于工作区根目录的目标路径";
-  return `<form class="gov-bot-dispatch" id="gov-bot-dispatch">
-    <label class="gov-bot-dispatch-field">
-      <span>派给</span>
-      <select id="gov-bot-select" aria-label="选择治理 Bot">${options}</select>
-    </label>
+  return `<form class="gov-bot-intent" id="gov-bot-intent">
     <label class="gov-bot-dispatch-field grow">
-      <span>目标</span>
-      <input id="gov-bot-target" type="text" autocomplete="off" spellcheck="false"
-        placeholder="${esc(placeholder)}" aria-label="运行目标">
+      <span>直接说需求</span>
+      <input id="gov-bot-intent-input" type="text" autocomplete="off" spellcheck="false"
+        placeholder="例如：帮我审计 https://…，或复核最近一次审计" aria-label="交给团队的需求">
     </label>
-    <label class="gov-bot-dispatch-field grow">
-      <span>目标描述</span>
-      <input id="gov-bot-target-md" type="text" autocomplete="off" spellcheck="false"
-        placeholder="target.md（可选，如 fixtures/evox/target.md）" aria-label="目标描述文件">
-    </label>
-    <label class="gov-bot-dispatch-field grow">
-      <span>OSV 快照</span>
-      <input id="gov-bot-osv-snapshot" type="text" autocomplete="off" spellcheck="false"
-        placeholder="work/audit/osv.json（可选）" aria-label="OSV 快照">
-    </label>
-    <button class="gov-wb-button strong" type="submit">派活</button>
-  </form>`;
+    <button class="gov-wb-button strong" type="submit">交给团队</button>
+  </form>
+  <details class="gov-bot-manual">
+    <summary>高级：手动指定角色与动作</summary>
+    <form class="gov-bot-dispatch" id="gov-bot-dispatch">
+      <label class="gov-bot-dispatch-field">
+        <span>派给</span>
+        <select id="gov-bot-select" aria-label="选择治理 Bot">${options}</select>
+      </label>
+      <label class="gov-bot-dispatch-field grow">
+        <span>目标</span>
+        <input id="gov-bot-target" type="text" autocomplete="off" spellcheck="false"
+          placeholder="${esc(placeholder)}" aria-label="运行目标">
+      </label>
+      <label class="gov-bot-dispatch-field grow">
+        <span>目标描述</span>
+        <input id="gov-bot-target-md" type="text" autocomplete="off" spellcheck="false"
+          placeholder="target.md（可选，如 fixtures/evox/target.md）" aria-label="目标描述文件">
+      </label>
+      <label class="gov-bot-dispatch-field grow">
+        <span>OSV 快照</span>
+        <input id="gov-bot-osv-snapshot" type="text" autocomplete="off" spellcheck="false"
+          placeholder="work/audit/osv.json（可选）" aria-label="OSV 快照">
+      </label>
+      <button class="gov-wb-button strong" type="submit">派活</button>
+    </form>
+  </details>`;
 }
 
 export function govBotRoutineFormHtml(bots, selected = "auditor") {

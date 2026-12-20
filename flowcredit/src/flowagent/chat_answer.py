@@ -32,7 +32,7 @@ from .chat_usage import AnswerAccounting
 from .core.contracts import AgentError
 from .core.context_budget import fit_chat_history, measure_request, policy_from_env
 from .pacing import pace_key, reserve_slot
-from .tools.base import validate_arguments
+from .tools.base import EFFECT_READ, validate_arguments
 from .tools.bounds import json_preview
 from .tools.trust import trust_for_tool
 
@@ -508,9 +508,14 @@ class AnswerStream:
                 readonly_command = False
                 if name == "run_command" and self.approval_mode != "all":
                     readonly_command = bool(run_command_verdict(tool_ctx, parsed).get("readonly"))
+                # MCP 工具的只读/写分类来自宿主 mcp.json 的 readonlyTools；
+                # 非只读 MCP 永远逐调用审批（remember_key 对其返回空串）。
+                spec = registry.get(name)
+                mcp_write = name.startswith("mcp__") and spec.effect != EFFECT_READ
                 needs_approval = approval_required(
                     name=name, match_key=rkey, remembered=self.remembered,
                     approval_mode=self.approval_mode, readonly_command=readonly_command,
+                    mcp_write=mcp_write,
                 )
                 if needs_approval:
                     preview = approval_preview(tool_ctx, name, parsed)

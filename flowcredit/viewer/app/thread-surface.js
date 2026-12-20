@@ -1,5 +1,6 @@
 import { fileMark } from "../core/conversation.js";
 import { artifactButton } from "./artifact-workspace.js";
+import { previewButton } from "../core/preview-target.js";
 import { goalStatusHtml } from "../core/goal-status.js";
 "use strict";
 
@@ -131,7 +132,7 @@ export function createThreadSurface(deps) {
       <code class="th-artifact-path">${esc(entry.path)}</code>
       <span class="th-artifact-meta">${entry.bytes == null ? "大小未记录" : Number(entry.bytes).toLocaleString("en-US") + " B"}${entry.commit ? ` · ${esc(entry.commit)}` : ""}</span>
       <span class="th-artifact-state">文件状态已复核</span>
-      ${artifactButton(entry.path, String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "")}
+      ${artifactButton(entry.path, String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "")}${previewButton(entry.path, String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "")}
     </div>`).join("")}</div>`;
   }
 

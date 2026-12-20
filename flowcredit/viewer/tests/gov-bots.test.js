@@ -117,8 +117,12 @@ test("花名册空态不伪造 Bot", () => {
   assert.doesNotMatch(html, /data-bot-id/);
 });
 
-test("派活表单:角色选项、审计员默认目标提示、复核员可留空", () => {
+test("派活表单:默认自然语言意图入口，手动选角色收在高级折叠", () => {
   const auditor = govBotDispatchHtml(bots, "auditor");
+  assert.match(auditor, /id="gov-bot-intent"/);
+  assert.match(auditor, /直接说需求/);
+  assert.match(auditor, /<details class="gov-bot-manual">/);
+  assert.match(auditor, /高级：手动指定角色与动作/);
   assert.match(auditor, /<option value="auditor" selected>审计员/);
   assert.match(auditor, /<option value="verifier">复核员/);
   assert.match(auditor, /<option value="analyst">分析员/);

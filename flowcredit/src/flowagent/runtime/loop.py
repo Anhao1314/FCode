@@ -44,6 +44,12 @@ from .control import Control, Denial
 from .harness import Harness, TraceObserver
 from .parallel import PARALLEL_READ_TOOLS
 from .plan_extension import validate_additions
+from .progress import (
+    REPEATED_ACTIONS_INSTRUCTION,
+    REPEATED_READS_INSTRUCTION,
+    ProgressTracker,
+    actions_from_records,
+)
 
 #: Denials the model can fix by reading the error: the tool exists and is
 #: allowed, the proposal simply did not fit its schema. Everything else —
@@ -204,6 +210,9 @@ class Loop:
             memory_prompt_profile if memory_prompt_profile is not None
             else harness.prompt_profile
         )
+        #: Streak of idle rounds for the run in progress. Reset by ``run``;
+        #: after a restart it is rebuilt from memory like everything else.
+        self._progress = ProgressTracker()
         #: Whether the model may propose additional plan todos. Comes from the
         #: domain module through the harness; see the loop's plan-addition path.
         self.plan_extension = (
@@ -249,6 +258,7 @@ class Loop:
 
     def run(self, task_id: str) -> Task:
         task, memory, plan, pending, approved_at_resume = self._restore_run(task_id)
+        self._progress = ProgressTracker()
         stalled_rounds = 0
         stall_signature: tuple[str, ...] | None = None
         stall_write_baseline = 0
@@ -437,6 +447,10 @@ class Loop:
                                     "for one pending write todo."
                                 ),
                             }
+                    idle = self._idle_progress(memory, round_no)
+                    if idle is not None and idle["stop"]:
+                        return self._abort(task_id, self._idle_stop_error(idle))
+                    self._apply_idle_notice(context, idle)
                     try:
                         task, proposal = self.harness.propose(task, context)
                     except AgentError as error:
@@ -718,8 +732,8 @@ class Loop:
     def _proposal_context(self, memory: WorkingMemory, round_no: int,
                           budget: dict[str, Any], plan: Plan,
                           *, objective: str = "") -> dict[str, Any]:
-        """Steer only consecutive, identical read-only rounds, including batches."""
-        context = memory.build(round_no, budget, plan)
+        """Build the model's context for one round."""
+        context = memory.build(round_no, self._model_budget(budget), plan)
         world = getattr(self.harness, "world", None)
         goal_status = getattr(world, "goal_status", None)
         if callable(goal_status):
@@ -729,31 +743,82 @@ class Loop:
                 status = None
             if isinstance(status, dict):
                 context["goal_status"] = status
-        if not self.plan_extension or round_no < 3:
-            return context
-        prior, latest = [], []
-        for record in reversed(memory.records):
-            if record.round < round_no - 2:
-                break
-            if record.tool not in PARALLEL_READ_TOOLS or not record.result_hash:
-                return context
-            group = latest if record.round == round_no - 1 else prior
-            # A cached full read omits content on the second call. Use its
-            # file digest for comparison only, never as a receipt replacement.
-            identity = record.result_hash
-            if record.tool == "read_file" and not record.result.get("range"):
-                identity = record.result.get("sha256") or identity
-            group.append((record.tool, record.arguments, identity))
-        if prior and prior == latest:
-            context["repeated_reads"] = {
-                "rounds": [round_no - 2, round_no - 1],
-                "tools": [tool for tool, _, _ in reversed(latest)],
-                "instruction": (
-                    "These reads returned the same evidence twice. Reuse it, change the query "
-                    "to resolve a missing fact, or explain the blocker. Do not assume permission to write."
-                ),
-            }
         return context
+
+    def _model_budget(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """What the model is told about resources.
+
+        Calls are the host's loop guard, not the model's ration: a model that
+        can see how many calls are left plans around the count instead of the
+        outcome, so non-frozen profiles are not shown it. The ceilings on
+        tokens and cost stay visible — those are real — and frozen finance
+        contexts keep the full snapshot byte for byte.
+        """
+        if not self.memory_prompt_profile or not isinstance(snapshot, dict):
+            return snapshot
+        view = {key: value for key, value in snapshot.items() if key != "calls_remaining"}
+        limits = snapshot.get("limits")
+        if isinstance(limits, dict) and "max_calls" in limits:
+            view["limits"] = {
+                key: value for key, value in limits.items() if key != "max_calls"
+            }
+        family = snapshot.get("family")
+        remaining = family.get("remaining") if isinstance(family, dict) else None
+        if isinstance(remaining, dict) and "calls" in remaining:
+            view["family"] = {
+                **family,
+                "remaining": {
+                    key: value for key, value in remaining.items() if key != "calls"
+                },
+            }
+        return view
+
+    def _idle_progress(self, memory: WorkingMemory, round_no: int) -> dict[str, Any] | None:
+        """Judge the round that just finished; ``None`` where the guard is off.
+
+        A repeat is only visible in hindsight, so two rounds are compared:
+        the one before last is the baseline and the last one is on trial.
+        """
+        if not self.plan_extension:
+            return None
+        return self._progress.observe(
+            round_no - 1,
+            actions_from_records(memory.records, round_no - 2),
+            actions_from_records(memory.records, round_no - 1),
+        )
+
+    def _idle_stop_error(self, idle: dict[str, Any]) -> AgentError:
+        return AgentError(
+            "NO_PROGRESS",
+            f"{idle['streak']} rounds in a row repeated earlier actions with "
+            f"identical results ({', '.join(idle['tools']) or 'no tools'}); "
+            "the model is not converging",
+            details={
+                "reason": idle["reason"],
+                "idle_rounds": self._progress.idle_rounds[-4:],
+                "streak": idle["streak"],
+                "repeated_tools": list(idle["tools"]),
+            },
+        )
+
+    def _apply_idle_notice(self, context: dict[str, Any],
+                           idle: dict[str, Any] | None) -> None:
+        """Tell the model what repeated. The stop decision is the caller's."""
+        if not idle or not idle.get("notice"):
+            return
+        if idle["reads_only"] and idle.get("exact"):
+            context["repeated_reads"] = {
+                "rounds": [idle["round"] - 1, idle["round"]],
+                "tools": list(idle["tools"]),
+                "instruction": REPEATED_READS_INSTRUCTION,
+            }
+            return
+        context["progress_guard"] = {
+            "reason": idle["reason"],
+            "idle_rounds": idle["streak"],
+            "repeated": list(idle["tools"]),
+            "instruction": REPEATED_ACTIONS_INSTRUCTION,
+        }
 
     #: A motion run may inspect the artifact a few times while repairing it.
     #: Beyond this many failed quality observations, further rounds are not

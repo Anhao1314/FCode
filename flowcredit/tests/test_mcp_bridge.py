@@ -283,6 +283,52 @@ class SchemaMappingTests(unittest.TestCase):
                 "x": {"$ref": "https://example.test/s.json"}}})
         self.assertEqual(ctx.exception.code, "MCP_SCHEMA_REFUSED")
 
+    def test_local_defs_ref_is_inlined_and_enforced(self) -> None:
+        schema = {
+            "$defs": {
+                "Decision": {
+                    "type": "object",
+                    "required": ["name", "kind"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["predicate", "choice"]},
+                    },
+                }
+            },
+            "type": "object",
+            "required": ["questions"],
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/Decision"},
+                }
+            },
+        }
+        params = params_from_schema(schema)
+        self.assertIsNotNone(params)
+        assert params is not None
+        self.assertEqual(params[0].name, "questions")
+        self.assertNotIn("$ref", params[0].schema["items"])
+        self.assertEqual(params[0].schema["items"]["properties"]["kind"]["enum"],
+                         ["predicate", "choice"])
+
+        from flowagent.tools.json_schema import validate_value
+        good = [{"name": "risk", "kind": "predicate"}]
+        self.assertEqual(validate_value(good, params[0].schema, root=params[0].schema), good)
+        with self.assertRaises(Exception):
+            validate_value([{"name": "risk", "kind": "other"}],
+                           params[0].schema, root=params[0].schema)
+
+        # Recursive local refs are refused rather than silently inlined forever.
+        with self.assertRaises(AgentError) as ctx:
+            params_from_schema({
+                "$defs": {"Node": {"type": "object", "properties": {
+                    "next": {"$ref": "#/$defs/Node"}}}},
+                "type": "object",
+                "properties": {"root": {"$ref": "#/$defs/Node"}},
+            })
+        self.assertEqual(ctx.exception.code, "MCP_SCHEMA_REFUSED")
+
 
 if __name__ == "__main__":
     unittest.main()

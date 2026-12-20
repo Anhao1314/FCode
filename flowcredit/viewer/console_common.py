@@ -288,8 +288,14 @@ def _scaled_budget_for_prices(limits, price, max_completion_tokens: int) -> dict
     """在操作者给定的硬上限内适配真实价格（创建与恢复共用）。
 
     成本和 token 顶都只能保持或收紧，绝不因 provider 的实际价格而抬高。
-    调低调用次数以容纳一次完整预留；连一次都容纳不了时，在发起任何付费
-    调用之前拒绝启动，并报告所需最低预算。
+    这里只回答一个问题：这份上限能不能容纳**一次**完整预留。容纳不了时，
+    在发起任何付费调用之前拒绝启动，并报告所需最低预算。
+
+    容纳得了，调用次数就保持操作者声明的值。次数是宿主的防死循环护栏，
+    不再按最坏花费折算：真实运行每次调用只用约一千输出 token，按全额输出
+    上限折算会把 120,000 token 的预算压成 3 次调用，任务没跑完先被饿死。
+    硬上限不会因此被突破——运行时每次调用仍然单独经过「已结算 + 本次最坏
+    预留 ≤ 上限」这道门（``Budget.charge_call``）。
     """
     est_prompt_tokens = 6_000
     per_call_tokens = est_prompt_tokens + max_completion_tokens
@@ -314,7 +320,7 @@ def _scaled_budget_for_prices(limits, price, max_completion_tokens: int) -> dict
             f"至少需要 {per_call_microusd} µUSD 和 {per_call_tokens} tokens"
         )
     return {
-        "max_calls": min(limits.max_calls, affordable_calls),
+        "max_calls": limits.max_calls,
         "max_reads": limits.max_reads,
         "max_cost_microusd": limits.max_cost_microusd,
         "max_tokens": limits.max_tokens,

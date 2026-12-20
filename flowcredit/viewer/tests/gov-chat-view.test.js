@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   GOV_PROPOSAL_NOTE, govProposalAction, govProposalState, govProposalHtml, govChatEntryHtml,
 } from "../core/gov-chat-view.js";
-import { govComposerCheck, commandCheck, GOV_CHAT_HINT } from "../core/gov-composer.js";
+import { govComposerCheck, commandCheck, GOV_CHAT_HINT, GOV_EMPTY_HINT } from "../core/gov-composer.js";
 import { govSurfaceSwitchHtml } from "../core/gov-workbench.js";
 
 const proposal = {
@@ -88,8 +88,10 @@ test("消息条目：助手消息的提案卡挂在回答里", () => {
   assert.match(html, /我建议先对目标做一次审计/);
 });
 
-test("输入分流：斜杠命令仍走命令台，自由文本交给治理对话", () => {
-  assert.deepEqual(govComposerCheck(""), { ok: false, hint: "描述目标，或输入 / 选择治理命令", mode: "empty" });
+test("输入分流：自然语言默认交给治理对话；旧斜杠命令保留隐藏兼容", () => {
+  assert.deepEqual(govComposerCheck(""), { ok: false, hint: GOV_EMPTY_HINT, mode: "empty" });
+  assert.match(GOV_EMPTY_HINT, /帮我审计/);
+  assert.match(GOV_CHAT_HINT, /自动选择角色与动作/);
   const chat = govComposerCheck("帮我审计这个仓库");
   assert.equal(chat.ok, true);
   assert.equal(chat.mode, "chat");

@@ -58,7 +58,7 @@ Start the server from `flowcredit/`. Pick a free port if 8683 is in use.
 python3 scripts/start_fcode.py
 ```
 
-Open [Work](http://127.0.0.1:8683/) or [Audit](http://127.0.0.1:8683/#/audit). In 0.3.12, you can replay tool calls alongside provider-supplied reasoning, approve writes, and inspect file receipts. Press Ctrl+C to stop the server.
+Open [Work](http://127.0.0.1:8683/) or [Audit](http://127.0.0.1:8683/#/audit). In 0.3.13, you can replay tool calls alongside provider-supplied reasoning, approve writes, and inspect file receipts. Press Ctrl+C to stop the server.
 
 You can also audit the bundled sample from the command line.
 

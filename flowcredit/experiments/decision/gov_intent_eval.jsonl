@@ -1,0 +1,67 @@
+{"id":"zh-audit-1","lang":"zh","text":"帮我审计 https://example.org/demo","label":"audit"}
+{"id":"zh-audit-2","lang":"zh","text":"扫描 /Applications/Example.app 有没有安全问题","label":"audit"}
+{"id":"zh-audit-3","lang":"zh","text":"看看这个网站有没有漏洞：https://example.com","label":"audit"}
+{"id":"zh-audit-4","lang":"zh","text":"对 fixtures/demo-target 做一次安全审计","label":"audit"}
+{"id":"zh-audit-5","lang":"zh","text":"帮我挖洞 /Applications/Example.app","label":"audit"}
+{"id":"zh-audit-6","lang":"zh","text":"检查这个目录有没有安全隐患 ./fixtures/demo-target","label":"audit"}
+{"id":"zh-audit-7","lang":"zh","text":"帮我扫描一下 https://example.org/demo 的安全问题","label":"audit"}
+{"id":"zh-audit-8","lang":"zh","text":"给这个仓库做一次漏洞扫描","label":"audit"}
+{"id":"zh-audit-9","lang":"zh","text":"新建一次审计，目标是 https://a.test","label":"audit"}
+{"id":"zh-audit-10","lang":"zh","text":"帮我检查我放行的这个 app 有没有安全缺陷","label":"audit"}
+{"id":"en-audit-1","lang":"en","text":"Please audit https://example.org/demo for vulnerabilities","label":"audit"}
+{"id":"en-audit-2","lang":"en","text":"Scan /Applications/Example.app for security issues","label":"audit"}
+{"id":"en-audit-3","lang":"en","text":"Find vulnerabilities in fixtures/demo-target","label":"audit"}
+{"id":"en-audit-4","lang":"en","text":"Run a security audit against https://example.com","label":"audit"}
+{"id":"en-audit-5","lang":"en","text":"Can you check this repo for security problems?","label":"audit"}
+{"id":"en-audit-6","lang":"en","text":"Start a new audit of demo-target","label":"audit"}
+{"id":"en-audit-7","lang":"en","text":"Inspect https://a.test for weaknesses","label":"audit"}
+{"id":"zh-verify-1","lang":"zh","text":"复核最近一次审计","label":"verify"}
+{"id":"zh-verify-2","lang":"zh","text":"验证一下证据链","label":"verify"}
+{"id":"zh-verify-3","lang":"zh","text":"上次审计结果可信吗，帮我复核一下","label":"verify"}
+{"id":"zh-verify-4","lang":"zh","text":"帮我检查那条审计链是否完整","label":"verify"}
+{"id":"zh-verify-5","lang":"zh","text":"重新验证最近一次审计的链","label":"verify"}
+{"id":"zh-verify-6","lang":"zh","text":"复核 demo-2026 这个审计包","label":"verify"}
+{"id":"zh-verify-7","lang":"zh","text":"确认一下审计证据没有被改过","label":"verify"}
+{"id":"zh-verify-8","lang":"zh","text":"验证 audit demo-2026","label":"verify"}
+{"id":"zh-verify-9","lang":"zh","text":"帮我检查审计结果和证据是不是一致的","label":"verify"}
+{"id":"zh-verify-10","lang":"zh","text":"复核一下最新的审计链完整性","label":"verify"}
+{"id":"en-verify-1","lang":"en","text":"Verify the latest audit chain","label":"verify"}
+{"id":"en-verify-2","lang":"en","text":"Check whether audit demo-2026 is intact","label":"verify"}
+{"id":"en-verify-3","lang":"en","text":"Re-check the evidence for the last audit","label":"verify"}
+{"id":"en-verify-4","lang":"en","text":"Can you verify the audit result is trustworthy?","label":"verify"}
+{"id":"en-verify-5","lang":"en","text":"Validate the integrity of audit audit-123","label":"verify"}
+{"id":"en-verify-6","lang":"en","text":"Confirm the evidence chain of the latest audit","label":"verify"}
+{"id":"en-verify-7","lang":"en","text":"Re-verify demo-2026","label":"verify"}
+{"id":"zh-analyze-1","lang":"zh","text":"分析最近一次审计的发现","label":"analyze"}
+{"id":"zh-analyze-2","lang":"zh","text":"解释一下这些漏洞的根因","label":"analyze"}
+{"id":"zh-analyze-3","lang":"zh","text":"帮我给最新发现排个优先级","label":"analyze"}
+{"id":"zh-analyze-4","lang":"zh","text":"分析 demo-2026 的高危问题","label":"analyze"}
+{"id":"zh-analyze-5","lang":"zh","text":"给我一些修复建议，基于最近一次审计","label":"analyze"}
+{"id":"zh-analyze-6","lang":"zh","text":"这些 finding 里哪些最值得先修？","label":"analyze"}
+{"id":"zh-analyze-7","lang":"zh","text":"解读一下最新审计的发现","label":"analyze"}
+{"id":"zh-analyze-8","lang":"zh","text":"帮我梳理这份审计报告的重点","label":"analyze"}
+{"id":"en-analyze-1","lang":"en","text":"Analyze the findings from the latest audit","label":"analyze"}
+{"id":"en-analyze-2","lang":"en","text":"Explain the root cause of these findings","label":"analyze"}
+{"id":"en-analyze-3","lang":"en","text":"Prioritize the latest audit findings","label":"analyze"}
+{"id":"en-analyze-4","lang":"en","text":"Summarize and rank findings for audit demo-2026","label":"analyze"}
+{"id":"en-analyze-5","lang":"en","text":"Give me fix suggestions for the latest findings","label":"analyze"}
+{"id":"en-analyze-6","lang":"en","text":"Which findings should we fix first?","label":"analyze"}
+{"id":"en-analyze-7","lang":"en","text":"Review the findings in the latest audit bundle","label":"analyze"}
+{"id":"zh-chat-1","lang":"zh","text":"你好","label":"chat"}
+{"id":"zh-chat-2","lang":"zh","text":"最近有什么运行？","label":"chat"}
+{"id":"zh-chat-3","lang":"zh","text":"治理区现在有哪些待批准？","label":"chat"}
+{"id":"zh-chat-4","lang":"zh","text":"解释一下什么是审计包","label":"chat"}
+{"id":"zh-chat-5","lang":"zh","text":"你知道 示例项目 的官网吗","label":"chat"}
+{"id":"zh-chat-6","lang":"zh","text":"帮我写一个 Python 脚本","label":"chat"}
+{"id":"zh-chat-7","lang":"zh","text":"今天天气怎么样","label":"chat"}
+{"id":"zh-chat-8","lang":"zh","text":"团队现在有哪些角色？","label":"chat"}
+{"id":"zh-chat-9","lang":"zh","text":"治理区的运行状态怎么样","label":"chat"}
+{"id":"zh-chat-10","lang":"zh","text":"谢谢你","label":"chat"}
+{"id":"en-chat-1","lang":"en","text":"Hello there","label":"chat"}
+{"id":"en-chat-2","lang":"en","text":"What runs happened recently?","label":"chat"}
+{"id":"en-chat-3","lang":"en","text":"Which governance runs are pending approval?","label":"chat"}
+{"id":"en-chat-4","lang":"en","text":"What is inside an audit bundle?","label":"chat"}
+{"id":"en-chat-5","lang":"en","text":"Write me a Python script for a calculator","label":"chat"}
+{"id":"en-chat-6","lang":"en","text":"What is the status of the governance team?","label":"chat"}
+{"id":"en-chat-7","lang":"en","text":"Tell me about the current governance snapshot","label":"chat"}
+{"id":"en-chat-8","lang":"en","text":"Thanks, that helps","label":"chat"}

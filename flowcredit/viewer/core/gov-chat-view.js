@@ -10,7 +10,7 @@
 import { esc } from "./format.js";
 import { chatMessageHtml } from "./chat-view.js";
 
-export const GOV_PROPOSAL_NOTE = "模型只能对话与提案；发起审计由你在这里确认。";
+export const GOV_PROPOSAL_NOTE = "模型根据你的意图自动选择角色与动作；确认后由宿主派给团队。";
 
 /* 提案动作：只有服务端标注 kind="gov" 的消息才带执行入口。 */
 export function govProposalAction(message) {
@@ -41,10 +41,12 @@ export function govProposalHtml(message, opts = {}) {
   ];
   const reason = action.reason
     ? `<p class="gov-proposal-reason">${esc(action.reason)}</p>` : "";
+  const actionLabel = ({ audit: "审计", verify: "复核验证", analyze: "分析" })[action.action]
+    || action.action || "治理运行";
   const run = message.run || {};
   const runId = run.run_id || run.id || "";
   const actions = state === "open"
-    ? `<button class="gov-wb-button strong" type="button" data-gov-confirm="${id}">确认发起审计</button>
+    ? `<button class="gov-wb-button strong" type="button" data-gov-confirm="${id}">确认交给团队</button>
        <button class="gov-wb-button quiet" type="button" data-gov-dismiss="${id}">暂不发起</button>`
     : state === "busy"
       ? `<button class="gov-wb-button strong" type="button" disabled aria-busy="true">正在发起…</button>`
@@ -52,7 +54,7 @@ export function govProposalHtml(message, opts = {}) {
         ? `<span class="gov-proposal-state">已发起${runId ? ` · ${esc(String(runId))}` : ""}</span>`
         : `<span class="gov-proposal-state">已忽略，本次不发起</span>`;
   return `<div class="gov-proposal is-${state}" data-gov-proposal="${id}" data-gov-proposal-state="${state}">
-    <div class="gov-proposal-head"><span class="gov-proposal-tag">提案</span><b>发起治理审计</b></div>
+    <div class="gov-proposal-head"><span class="gov-proposal-tag">提案</span><b>发起${esc(actionLabel)}</b></div>
     <dl class="gov-proposal-facts">${facts.map(([key, value]) => `<div><dt>${key}</dt><dd>${esc(String(value))}</dd></div>`).join("")}</dl>
     ${reason}
     <div class="gov-proposal-actions">${actions}</div>

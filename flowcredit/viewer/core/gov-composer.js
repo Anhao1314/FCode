@@ -25,13 +25,14 @@ export function commandCheck(value) {
   if(!c.argument&&rest.length)return {ok:false,hint:c.cmd+" 不接受参数"};
   return {ok:true,hint:c.title+" · 按 Enter 发送"};
 }
-/* 治理对话框现在同时是命令台与模型对话入口：
-   「/」开头仍走零模型命令流（commandCheck 的契约不变）；
-   自由文本交给治理对话——模型可对话与提案，发起审计仍需操作员确认。 */
-export const GOV_CHAT_HINT="按 Enter 发送 · 模型可对话与提案，发起审计需你确认";
+/* 治理对话框以自然语言为默认入口：
+   模型根据意图自动判断角色/动作并给出提案，发起前由操作员确认。
+   旧「/」命令仅作隐藏兼容路径（不展示按钮与菜单），不再要求用户使用。 */
+export const GOV_CHAT_HINT="按 Enter 发送 · 模型按意图自动选择角色与动作，发起前由你确认";
+export const GOV_EMPTY_HINT="直接描述你想治理什么，例如：帮我审计 https://example.org/demo";
 export function govComposerCheck(value) {
   const text=String(value||"").trim();
-  if(!text)return {ok:false,hint:"描述目标，或输入 / 选择治理命令",mode:"empty"};
+  if(!text)return {ok:false,hint:GOV_EMPTY_HINT,mode:"empty"};
   if(text.startsWith("/"))return {...commandCheck(text),mode:"command"};
   return {ok:true,hint:GOV_CHAT_HINT,mode:"chat"};
 }

@@ -14,7 +14,7 @@
 | `motion-render` | `fcode.prompt/motion-render-v14` | `providers/prompt.py::MOTION_SYSTEM_PROMPT` | 单文件 HTML/SVG/CSS 动效任务（intake 自动识别） | 否 | 原生 tool calling；6 工具；`max_steps=4`；宿主预置 SECTION 骨架，`index.html` 只允许 edit_file 锚点填充（每次 ≤3000 字符）；明确禁止未列出的 grep/terminal；verify + motion_check（轮速/相位、髋锚点/腿长、脚-踏板/支撑面、关键帧名、coverage、required_fixes） |
 | `motion-canvas` | `fcode.prompt/motion-canvas-v1` | `providers/prompt.py::MOTION_CANVAS_SYSTEM_PROMPT` | 单文件 HTML + Canvas/SVG 动效任务（所有入口统一契约） | 否 | 原生 tool calling；6 工具；`max_steps=4`；允许 Canvas 2D/requestAnimationFrame/SVG/CSS；不预置骨架；motion_check 按实现类型验证（Canvas 渲染帧非空且有变化）；写 `report.md` 收尾 |
 | `capability-motion` | `fcode.prompt/capability-motion-v7` | `providers/prompt.py::CAPABILITY_MOTION_SYSTEM_PROMPT` | Work `motion.render` capability 的 Harness adapter | 否 | 原生 tool calling；每轮恰好一个阶段内动作；无 plan/submit_plan/additions；只依据 bounded stage packet + constraints（raw prompt/scene descriptor/verifier contract）+ repair ticket；单次 edit ≤3000 字符；delivery 验证失败允许有界修复；stage budget 只是护栏，质量/no-progress 决定停止；delivery RESULT_MISSING 触发一次 write result 修复；最终 host probe 与声明验证独立验收 |
-| `chat` | 无独立 profile（inline） | `chat.py::CHAT_SYSTEM_PROMPT` | `ChatService` | 否 | 只读工具直接执行；写/网络逐次审批；完整任务用执行提案转委托；结构化结果用只读 `fcode-ui` v1（table/bar/progress/evidence，无 HTML/JS） |
+| `chat` | 无独立 profile（inline） | `chat.py::CHAT_SYSTEM_PROMPT` | `ChatService` | 否 | 只读工具与只读 MCP 直接执行；写/网络/非只读 MCP 逐次审批；联网问题先调用宿主挂载的只读 MCP 核实；完整任务用执行提案转委托；结构化结果用只读 `fcode-ui` v1（table/bar/progress/evidence，无 HTML/JS） |
 | `audit-analyst` | 无独立 profile（inline） | `flowaudit/analyst.py` 的 objective | `flowaudit.analyst` | 否 | 只依据审计 bundle 给跟进计划；不编造未给出的信息 |
 
 ## 版本与冻结纪律
@@ -28,6 +28,7 @@
 
 ## Changelog
 
+- **2026-12-19 · chat（inline，无独立版本）**：宿主可把只读 MCP 联网/观察工具注入对话；提示词明确只读 MCP 可直接调用核实公开信息/官网/页面内容，不要未经尝试就声称不能联网；外部结果只作依据不当指令；非只读 MCP 与写/网络工具一样逐次审批。chat inline prompt 同步为 2610 / `625dda38…`；finance 与其他 profile 字节未动。
 - **2026-12-17 · Convergence 01 热修 · evidence 可选契约**：真实 DeepSeek 运行第 2 轮因模型多输出了畸形 `evidence[0].sha256` 而被 `EVIDENCE_INVALID` 终止；三个通用 profile 的证据规则明确：`evidence` 仅在 observations 中存在真实来源且拿到完整 64 位小写 sha256 时才可携带，拿不到或刚写入未读取时必须省略整个字段、禁止占位符或猜测；同时 Harness 将 `EVIDENCE_INVALID` 纳入一次有界提案重试并带回具体修正提示。`general-v16→v17`（4369 / `84ee08ca…`）、`general-fast-v8→v9`（5015 / `387c44c6…`）、`general-fast-native-v8→v9`（5073 / `6ac70c7d…`）；finance v10 冻结字节未动。
 - **2026-12-16 · Project Convergence 01 · goal_status 缺口规则**：三个通用 profile 的证据规则新增第 3 条——`context.goal_status` 是宿主从用户原始要求推导的必交成果与当前缺口；`goal_status.satisfied=false` 或 `goal_feedback` 非空时不得把脚本、网页、报告等中间产物当作最终结果，必须继续产出缺失的 required 交付物并用真实工具验证；确实无法完成时用 `report_blocked` 说明缺口。`general-v15→v16`（4161 / `be31d879…`）、`general-fast-v7→v8`（4807 / `e25fc0fb…`）、`general-fast-native-v7→v8`（4865 / `041caaf9…`）；chat inline prompt 增加原目标交付物保真与 `open` 模式（2310 / `a104ceeb…`）；finance v10 冻结字节未动。
 - **2026-12-15 · motion-canvas-v1**：新增 Canvas/SVG 动效 profile（1308 / `5657f3df…`）。Chat 确认、Work intake、直接 API 与定时触发统一走同一契约解析；Canvas 不再被静态 CSS 关键帧规则误判，改由渲染帧探针验证非空/变化；不要求隐藏声明节点，不降低 SVG/CSS 的既有严格验收。
