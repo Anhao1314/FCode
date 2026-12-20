@@ -73,7 +73,17 @@ test("资料来源键盘添加与草稿同步，刷新不丢焦点", async ({pag
   await page.waitForSelector('body[data-booted="1"]');
   await page.keyboard.press("ControlOrMeta+k");
   await page.locator("#palette-input").fill("新委托");
+  // Capture state during the key event, before any queued timer can run.
+  await page.evaluate(() => {
+    window.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        window.__intakeOpenedOnEnter = document.getElementById("app").classList.contains("intake-mode")
+          && document.activeElement === document.getElementById("composer-ta");
+      }
+    }, { once: true });
+  });
   await page.locator("#palette-input").press("Enter");
+  expect(await page.evaluate(() => window.__intakeOpenedOnEnter)).toBe(true);
   await page.locator("#composer-ta").fill("调研 FCode 审计规则并汇总到 research.md");
   await page.locator("#composer-ta").press("Enter");
   await expect(page.locator("[data-intake-start]")).toBeEnabled();

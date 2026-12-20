@@ -58,7 +58,7 @@ import { createLiveSessions, writeStopFlag } from "./app/live-sessions.js";
 import { createIntake } from "./app/intake.js?v=172";
 import { createSettings } from "./app/settings.js";
 import { createComposerPanel } from "./app/composer-panel.js?v=4";
-import { createCommandPalette } from "./app/command-palette.js?v=3";
+import { createCommandPalette } from "./app/command-palette.js?v=4";
 import { doodleSvg, hydrateDoodles } from "./core/doodles.js";
 import {
   lastBudget,

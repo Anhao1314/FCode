@@ -156,7 +156,7 @@ export function createCommandPalette(deps) {
     input.focus();
   }
 
-  function closePalette() {
+  function closePalette(deferFocus = true) {
     const overlay = document.getElementById("palette");
     if (!overlay || overlay.hidden) return;
     overlay.hidden = true;
@@ -166,11 +166,13 @@ export function createCommandPalette(deps) {
     const returnFocus = paletteReturnFocus;
     paletteReturnFocus = null;
     if (returnFocus && returnFocus.isConnected !== false && typeof returnFocus.focus === "function") {
-      /* Restore after the hidden dialog's native focus cleanup. A following
-         palette action runs in the next timer and may intentionally move focus. */
-      setTimeout(() => {
+      // Dismissal waits for the overlay to hide. A command restores focus
+      // now, before the selected action can move it to a new input.
+      const restore = () => {
         if (overlay.hidden && returnFocus.isConnected !== false) returnFocus.focus({ preventScroll: true });
-      }, 0);
+      };
+      if (deferFocus) setTimeout(restore, 0);
+      else restore();
     }
   }
 
@@ -184,10 +186,10 @@ export function createCommandPalette(deps) {
   function runPaletteItem(index) {
     const item = palItems[index];
     if (!item) return;
-    closePalette();
-    setTimeout(() => {
-      try { item.run(); } catch (error) { d.toast("执行失败：" + error.message); }
-    }, 0);
+    // Complete navigation in this event. A timer could clear a draft
+    // entered immediately after Enter, before the new view was ready.
+    closePalette(false);
+    try { item.run(); } catch (error) { d.toast("执行失败：" + error.message); }
   }
 
   /* 键盘导航与悬停:游标归模块所有,绑定层只发指令 */
