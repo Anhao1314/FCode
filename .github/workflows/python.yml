@@ -21,7 +21,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The full serial suite took 15m08s on a slow ubuntu-latest 3.13 runner
+    # (run 50592097053, cancelled at the old 15m ceiling while still making
+    # progress); the same commit finished in 11m38s on a faster runner. Keep
+    # the 30m ceiling for runner variance without weakening the test matrix.
+    timeout-minutes: 30
     steps:
       - name: Check out reviewed source
         uses: actions/checkout@v4
