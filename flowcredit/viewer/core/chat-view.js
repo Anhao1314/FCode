@@ -12,7 +12,7 @@ import { esc, num } from "./format.js";
 import { renderAssistantMarkdown } from "./dynamic-components.js";
 import { aiAvatarHtml, avatarStateFor } from "./ai-avatar.js";
 import { displayText, messageDisplayLimit, limitedMessageHtml } from "./render-budget.js";
-import { conversationHtml } from "./conversation.js";
+import { conversationHtml, fileReceiptsHtml } from "./conversation.js";
 import { toolCardHtml } from "./tool-card.js";
 import { chatActivityHtml, chatLivePhase } from "./chat-live.js";
 import { chatVisibleText } from "./chat-format.js";
@@ -93,7 +93,10 @@ export function chatMessageHtml(message, editingId = null, extraHtml = "", opts 
       ? { ...b, status: "unknown", approval: null } : b);
   const projected = { ...message, text: visibleText, blocks: visibleBlocks };
   const limit = messageDisplayLimit(projected);
-  const body = limit ? limitedMessageHtml(projected, limit, toolCardHtml)
+  const body = limit
+    // The display budget may omit ordinary tool cards, but the file-write
+    // receipts are delivery evidence: they stay, computed over every block.
+    ? limitedMessageHtml(projected, limit, toolCardHtml) + fileReceiptsHtml(visibleBlocks)
     : conversationHtml(projected, visibleBlocks, renderAssistantMarkdown, chatLivePhase(message));
   return `<div class="chat-msg assistant${streaming ? " streaming" : ""}${message.status === "cancelled" ? " cancelled" : ""}" data-msg-id="${id}" data-live-phase="${chatLivePhase(message)}"${streaming ? ' data-streaming="1"' : ""}>
     <div class="chat-msg-row">${aiAvatarHtml(avatarStateFor(message), 32)}<div class="chat-blocks">${body}</div></div>

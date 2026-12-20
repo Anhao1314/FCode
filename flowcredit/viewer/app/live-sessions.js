@@ -58,6 +58,7 @@ export function createLiveSessions(deps) {
 
   function openLive(id, objective, template, confirmedModel = "") {
     d.viewGate.begin();
+    d.retainPreview?.(id);
     d.leaveChat();
     d.setLedgerOpen(false);
     const fresh = !d.sessions.has(id);

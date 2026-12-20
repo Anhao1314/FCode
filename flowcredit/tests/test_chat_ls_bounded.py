@@ -238,7 +238,13 @@ class BoundedChatResultPersistenceTests(unittest.TestCase):
             self.assertEqual(result_event["status"], "ok")
             preview = result_event["result"]
             self.assertTrue(preview["truncated"])
-            self.assertEqual(len(preview["preview"]), MAX_RESULT_CHARS)
+            # DELIVERY-02: a bounded structured record keeps its identity facts
+            # and shortens only free text — no opaque {truncated, chars, preview}.
+            self.assertEqual(preview["path"], "big.txt")
+            self.assertEqual(preview["bytes"], 120_000)
+            self.assertLessEqual(len(json.dumps(preview, ensure_ascii=False)), MAX_RESULT_CHARS)
+            self.assertIn("x" * 100, preview["content"])
+            self.assertLess(len(preview["content"]), 120_000)
             sse_text = json.dumps(result_event, ensure_ascii=False, default=str)
             self.assertLess(len(sse_text), MAX_RESULT_CHARS + 1500)
 
@@ -249,7 +255,12 @@ class BoundedChatResultPersistenceTests(unittest.TestCase):
             self.assertEqual(detail["status"], "ok")
             self.assertTrue(detail["result_truncated"])
             self.assertTrue(detail["result"]["truncated"])
-            self.assertEqual(len(detail["result"]["preview"]), MAX_CHAIN_RESULT_CHARS)
+            self.assertEqual(detail["result"]["path"], "big.txt")
+            self.assertEqual(len(detail["result"]["sha256"]), 64)
+            self.assertLessEqual(
+                len(json.dumps(detail["result"], ensure_ascii=False)),
+                MAX_CHAIN_RESULT_CHARS,
+            )
             self.assertTrue(detail["result_hash"])
             chain_text = json.dumps(chain_event, ensure_ascii=False, default=str)
             self.assertLess(len(chain_text), MAX_CHAIN_RESULT_CHARS + 2500)

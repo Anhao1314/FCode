@@ -49,8 +49,9 @@ function resultText(block) {
     return displayText(`ERROR ${block.error.code || "TOOL_FAILED"}\n${block.error.message || ""}`, 4000);
   }
   if (block.result === undefined) return "";
-  const text = JSON.stringify(block.result, null, 2);
-  return text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text;
+  // The server already bounded the record while keeping its identity fields
+  // (path/bytes/changed/truncated); lay it out without re-cutting the JSON.
+  return displayText(JSON.stringify(block.result, null, 2), 24000);
 }
 
 const AWAITING_LABEL = { consequential: "关键审批", all: "逐步审批" };
@@ -82,7 +83,8 @@ function previewLines(preview) {
   if (preview.note) lines.push(`<div class="chat-tool-meta">${esc(preview.note)}</div>`);
   if (preview.path) lines.push(`<div class="chat-tool-meta">路径 ${esc(preview.path)}${preview.content_chars !== undefined ? ` · ${esc(String(preview.content_chars))} 字符` : ""}</div>`);
   if (preview.arguments) lines.push(`<pre class="chat-tool-result">${esc(displayText(JSON.stringify(preview.arguments, null, 2), 24000))}</pre>`);
-  if (preview.preview_error) lines.push(`<div class="chat-tool-meta">预览失败：${esc(preview.preview_error)}</div>`);
+  const previewFailure = preview.preview_error || preview.error;
+  if (previewFailure) lines.push(`<div class="chat-tool-meta">预览失败：${esc(previewFailure)}</div>`);
   return lines;
 }
 
@@ -148,17 +150,22 @@ function approvalHtml(block) {
   const preview = approval.preview || {};
   const lines = previewLines(preview);
   const mode = AWAITING_LABEL[approval.mode] || "审批";
+  const key = esc(approval.approval_id || "");
+  const button = (action, label, style = "") =>
+    `<button class="chat-act ${style}" type="button" data-tool-${action}="${esc(block.call_id || "")}" data-tool-approval="${key}">${label}</button>`;
+  let actions = "";
+  if (approval.checkOnly) {
+    actions = button("refresh", "重新核对");
+  } else if (!approval.locked) {
+    actions = button("allow", "允许", "strong")
+      + (approval.canRemember === false ? "" : button("remember", "允许并不再询问（本回合）"))
+      + button("deny", "拒绝", "danger");
+  }
   return `<div class="chat-tool-approval">
     <div class="chat-tool-approval-head">${esc(mode)} · 这个调用需要你确认</div>
     ${lines.join("")}
-    <div class="chat-tool-approval-actions">
-      <button class="chat-act strong" type="button"
-        data-tool-allow="${esc(block.call_id || "")}" data-tool-approval="${esc(approval.approval_id || "")}">允许</button>
-      <button class="chat-act" type="button"
-        data-tool-remember="${esc(block.call_id || "")}" data-tool-approval="${esc(approval.approval_id || "")}">允许并不再询问（本回合）</button>
-      <button class="chat-act danger" type="button"
-        data-tool-deny="${esc(block.call_id || "")}" data-tool-approval="${esc(approval.approval_id || "")}">拒绝</button>
-    </div>
+    ${approval.notice ? `<div class="chat-tool-meta" role="status">${esc(approval.notice)}</div>` : ""}
+    <div class="chat-tool-approval-actions">${actions}</div>
   </div>`;
 }
 
@@ -186,7 +193,9 @@ function resultLine(block) {
 export function toolCardHtml(block) {
   const status = block.status || "running";
   const exit = block.result?.exit_code;
-  const label = status === "ok" && Number.isInteger(exit) ? `退出码 ${exit}` : (Object.hasOwn(STATE_LABEL, status) ? STATE_LABEL[status] : "状态未知");
+  let label = Object.hasOwn(STATE_LABEL, status) ? STATE_LABEL[status] : "状态未知";
+  if (status === "ok" && Number.isInteger(exit)) label = `退出码 ${exit}`;
+  if (status === "denied") label = block.error?.code === "APPROVAL_TIMEOUT" ? "审批超时" : "已拒绝";
   const note = resultLine(block);
   const inline = note && status === "ok" && exit == null;
   const rawArgs = displayText(block.arguments || "{}", 4000);

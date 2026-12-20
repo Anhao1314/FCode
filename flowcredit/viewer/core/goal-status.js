@@ -24,12 +24,20 @@ function itemDetail(item) {
   return [item.path || evidence.path, item.reason].filter(Boolean).join(" · ");
 }
 
+/* The host's user-goal verdict, narrowed by the historical-video caveat: a
+   legacy video item was never frame-verified, so it cannot pass today. */
+export function goalSatisfied(goal) {
+  if (!goal || typeof goal !== "object" || goal.satisfied !== true) return false;
+  const required = Array.isArray(goal.required) ? goal.required : [];
+  return !required.some(legacyVideo);
+}
+
 export function goalStatusHtml(goal, { compact = false } = {}) {
   if (!goal || typeof goal !== "object") return "";
 
   const required = Array.isArray(goal.required) ? goal.required : [];
   const legacy = required.some(legacyVideo);
-  const satisfied = goal.satisfied === true && !legacy;
+  const satisfied = goalSatisfied(goal);
   const artifacts = Array.isArray(goal.artifacts) ? goal.artifacts : [];
   const verifiedPaths = new Set(
     required

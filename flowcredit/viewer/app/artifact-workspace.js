@@ -43,6 +43,14 @@ export function artifactButton(path, runId = "") {
   if (!validArtifactPath(path) || !validRunId(runId)) return "";
   return `<button type="button" class="artifact-open-btn" data-artifact-path="${esc(path)}" data-artifact-run="${esc(runId)}">打开工作区</button>`;
 }
+/* Compare the bytes just read with the delivery projector's expected sha.
+   Only a real 64-hex digest makes a claim; no digest = no claim ("unknown"). */
+export function deliveryShaVerdict(currentSha, expectedSha, source = "") {
+  if (source === "conflict") return "conflict";
+  const expected = String(expectedSha || "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expected)) return "unknown";
+  return String(currentSha || "").toLowerCase() === expected ? "match" : "changed";
+}
 const SAFE_TAGS = new Set("a div span p h1 h2 h3 h4 h5 h6 section article header footer main aside ul ol li dl dt dd table thead tbody tfoot tr th td caption blockquote pre code b strong i em u s small br hr figure figcaption details summary style svg g rect circle ellipse line polyline polygon path text tspan defs linearGradient radialGradient stop".toLowerCase().split(" "));
 const SAFE_ATTRS = new Set("class id style title role aria-label colspan rowspan open viewbox width height x y x1 x2 y1 y2 cx cy r rx ry d points fill stroke stroke-width stroke-linecap stroke-linejoin opacity transform text-anchor font-size font-family offset stop-color stop-opacity".split(" "));
 export function safeArtifactDocument(raw, type) {
@@ -210,6 +218,16 @@ export function createArtifactWorkspace({ fetchImpl = (...a) => fetch(...a) } = 
     const opened=mount(path,"Runtime 工作区读取 · 当前文件内容不等于历史验收快照");
     const request=new AbortController();controller=request;
     const timeout=setTimeout(()=>request.abort("读取超时"),10000);
+    let expected = null;
+    // The unified delivery view supplies the expected digest, when one exists.
+    // It is advisory: a missing/failed endpoint keeps the conservative warning.
+    const deliveryPromise=fetchImpl(`/api/runs/${encodeURIComponent(runId)}/delivery`,{cache:"no-store",signal:request.signal})
+      .then(response=>response.ok?readBoundedJson(response):null)
+      .then(payload=>{
+        const item=(Array.isArray(payload?.items)?payload.items:[]).find(entry=>entry&&entry.path===path);
+        expected = item?.expected;
+      })
+      .catch(()=>{});
     try {
       const response=await fetchImpl(`/api/runs/${encodeURIComponent(runId)}/workspace/${encodeURIComponent(path)}`,{cache:"no-store",signal:request.signal});
       if(!response.ok)throw new Error("HTTP "+response.status);
@@ -220,7 +238,21 @@ export function createArtifactWorkspace({ fetchImpl = (...a) => fetch(...a) } = 
       const bytes=new TextEncoder().encode(data.content).length;
       if(data.bytes!==bytes || data.sha256!==await sha256Hex(data.content))throw new Error("文本与服务端文件摘要不一致；未载入");
       if(dialog!==opened||request.signal.aborted)return;
-      load(path,artifactType(path),data.content,"已读取当前工作区文件；草稿不会覆盖原件");
+      await Promise.race([deliveryPromise,new Promise(resolve=>setTimeout(resolve,1200))]);
+      if(dialog!==opened||request.signal.aborted)return;
+      const verdict=deliveryShaVerdict(data.sha256,expected?.sha256,expected?.source);
+      if(verdict==="match"){
+        opened.querySelector("#artifact-origin").textContent="Runtime 工作区读取 · 与交付记录摘要一致";
+        load(path,artifactType(path),data.content,"已读取当前工作区文件；与交付记录摘要一致；草稿不会覆盖原件");
+      } else if(verdict==="changed"){
+        opened.querySelector("#artifact-origin").textContent="Runtime 工作区读取 · 文件已变更（与交付记录不一致）";
+        load(path,artifactType(path),data.content,"已读取当前工作区文件；与交付记录摘要不一致：文件在交付后已变更；草稿不会覆盖原件");
+      } else if(verdict==="conflict"){
+        opened.querySelector("#artifact-origin").textContent="Runtime 工作区读取 · 交付版本存在冲突";
+        load(path,artifactType(path),data.content,"无法确定最终交付版本。当前显示工作区文件，草稿不会覆盖原件");
+      } else {
+        load(path,artifactType(path),data.content,"已读取当前工作区文件；草稿不会覆盖原件");
+      }
     } catch(e) { if(dialog===opened)status("读取失败："+(request.signal.aborted?"读取已取消或超时":String(e.message))); }
     finally { clearTimeout(timeout); }
   }

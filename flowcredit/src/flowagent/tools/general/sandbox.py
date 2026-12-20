@@ -135,6 +135,20 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _file_fingerprint(target: Path) -> dict[str, Any] | None:
+    """Identity of the file inode/version, to catch delete+recreate in a wait."""
+    try:
+        stat = target.stat()
+    except OSError:
+        return None
+    return {
+        "ino": int(getattr(stat, "st_ino", 0) or 0),
+        "size": int(stat.st_size),
+        "mtime_ns": int(getattr(stat, "st_mtime_ns", 0) or 0),
+        "ctime_ns": int(getattr(stat, "st_ctime_ns", 0) or 0),
+    }
+
+
 class WorkspaceSandbox:
     """One run's workspace directory, jailed at ``root``."""
 
@@ -519,6 +533,70 @@ class WorkspaceSandbox:
 
     # ------------------------------------------------------------------ writes
 
+    def effective_write_content(
+        self, path: str, content: str, *, append: bool = False,
+    ) -> dict[str, Any]:
+        """The exact bytes a ``write_file`` call will produce.
+
+        One rule shared by the approval preview and the handler, so what the
+        operator approves is what gets written. ``append=True`` on an existing
+        file concatenates the existing text and the chunk literally (no
+        separator is inserted — unchanged semantics). Refusals use the same
+        error codes and messages the execution path raises, so an approval card
+        can show ``preview_error`` instead of advertising a change that
+        execution would reject (over-cap append, directory, oversized file).
+        ``sha256_before`` / ``created`` are the precondition an approved call is
+        checked against before dispatch. Reads nothing when ``append`` is false
+        beyond the existing-file digest.
+        """
+        if not isinstance(content, str):
+            raise AgentError("SANDBOX_WRITE_DENIED", "content must be a string")
+        target, relative = self.resolve(path)
+        if target.exists() and target.is_dir():
+            raise AgentError("SANDBOX_WRITE_DENIED", f"{relative!r} is a directory")
+        exists = target.is_file()
+        before: str | None = None
+        fingerprint: dict[str, Any] | None = None
+        if exists:
+            digest = hashlib.sha256()
+            with target.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(_READ_CHUNK), b""):
+                    digest.update(chunk)
+            before = digest.hexdigest()
+            fingerprint = _file_fingerprint(target)
+        effective = content
+        if append and exists:
+            try:
+                existing = self.read(relative, max_bytes=MAX_WRITE_CHARS)["content"]
+            except AgentError as error:
+                if error.code == "SANDBOX_FILE_TOO_LARGE":
+                    raise AgentError(
+                        "WRITE_TOO_LARGE_USE_EDIT",
+                        f"{relative!r} is already too large to append within the "
+                        f"{MAX_WRITE_CHARS}-character write cap; use edit_file for a bounded change",
+                    ) from None
+                raise
+            effective = existing + content
+        if len(effective) > MAX_WRITE_CHARS:
+            raise AgentError(
+                "SANDBOX_WRITE_DENIED",
+                f"content exceeds {MAX_WRITE_CHARS} characters",
+            )
+        return {
+            "path": relative,
+            "content": effective,
+            "created": not exists,
+            "sha256_before": before,
+            "sha256_after": _sha256(effective.encode("utf-8")),
+            "precondition": {
+                "kind": "write_file",
+                "path": relative,
+                "exists": exists,
+                "sha256_before": before,
+                "fingerprint": fingerprint,
+            },
+        }
+
     def write(self, path: str, content: str) -> dict[str, Any]:
         """Write one file atomically and commit it.
 
@@ -588,6 +666,51 @@ class WorkspaceSandbox:
 
     # ------------------------------------------------------------------- edit
 
+    def effective_edit(self, path: str, old_text: str, new_text: str) -> dict[str, Any]:
+        """The exact edit ``edit_file`` would apply, shared with its preview.
+
+        The pre-state is the raw file digest and the proposed bytes are the
+        post-anchor content, so an approval binds both target identity and
+        content. Refusals (missing target, bad/ambiguous anchor, oversized
+        change) are the same errors the handler raises.
+        """
+        target, relative = self.resolve(path)
+        if not target.exists() or target.is_dir():
+            raise AgentError("SANDBOX_EDIT_TARGET_MISSING", f"{relative!r} does not exist; edits never create files")
+        raw = _read_limited(target, relative, MAX_EDIT_SOURCE_BYTES)
+        current = raw.decode("utf-8", errors="replace")
+        new_content, changed_lines, _candidates = self._apply_anchor(current, old_text, new_text, relative)
+        if changed_lines > MAX_EDIT_LINES:
+            raise AgentError(
+                "SANDBOX_EDIT_TOO_LARGE",
+                f"this edit changes {changed_lines} lines; the cap is {MAX_EDIT_LINES} — split it into smaller edits",
+            )
+        if len(new_content) > MAX_WRITE_CHARS:
+            raise AgentError(
+                "SANDBOX_WRITE_DENIED",
+                f"content exceeds {MAX_WRITE_CHARS} characters",
+            )
+        additions, removals, _total = self._diff_stat(current, new_content)
+        before = _sha256(raw)
+        after = _sha256(new_content.encode("utf-8"))
+        return {
+            "path": relative,
+            "content": new_content,
+            "created": False,
+            "sha256_before": before,
+            "sha256_after": after,
+            "additions": additions,
+            "removals": removals,
+            "changed_lines": changed_lines,
+            "precondition": {
+                "kind": "edit_file",
+                "path": relative,
+                "exists": True,
+                "sha256_before": before,
+                "fingerprint": _file_fingerprint(target),
+            },
+        }
+
     def edit(self, path: str, old_text: str, new_text: str) -> dict[str, Any]:
         """Replace one unique anchor block; commit and receipt like a write.
 
@@ -596,45 +719,35 @@ class WorkspaceSandbox:
         Missing files are refused here: creating is ``write_file``'s contract,
         and blurring the two would let an "edit" smuggle a new file.
         """
-        target, relative = self.resolve(path)
-        if not target.exists() or target.is_dir():
-            raise AgentError("SANDBOX_EDIT_TARGET_MISSING", f"{relative!r} does not exist; edits never create files")
-        current = _read_limited(target, relative, MAX_EDIT_SOURCE_BYTES).decode("utf-8", errors="replace")
-        new_content, changed_lines, _candidates = self._apply_anchor(current, old_text, new_text, relative)
-        if changed_lines > MAX_EDIT_LINES:
-            raise AgentError(
-                "SANDBOX_EDIT_TOO_LARGE",
-                f"this edit changes {changed_lines} lines; the cap is {MAX_EDIT_LINES} — split it into smaller edits",
-            )
-        additions, removals, _total = self._diff_stat(current, new_content)
-        record = self.write(relative, new_content)
-        record.update({"lines_added": additions, "lines_removed": removals})
+        prepared = self.effective_edit(path, old_text, new_text)
+        record = self.write(prepared["path"], prepared["content"])
+        record.update({"lines_added": prepared["additions"], "lines_removed": prepared["removals"]})
         return record
 
     def edit_preview(self, path: str, old_text: str, new_text: str) -> dict[str, Any]:
         """The approval-side twin of :meth:`edit`: nothing is written.
 
-        Returns the diff of the edit this proposal would make, or the refusal
+        Returns the diff of the edit this proposal would make plus the
+        precondition (file digest) and proposed content digest, or the refusal
         the execution would get (missing file, no match, ambiguous anchor,
         oversized change) so the operator approves exactly what can run.
         """
         try:
-            target, relative = self.resolve(path)
-            if not target.exists() or target.is_dir():
-                raise AgentError("SANDBOX_EDIT_TARGET_MISSING", f"{relative!r} does not exist")
-            current = _read_limited(target, relative, MAX_EDIT_SOURCE_BYTES).decode("utf-8", errors="replace")
-            new_content, changed_lines, _candidates = self._apply_anchor(current, old_text, new_text, relative)
-            if changed_lines > MAX_EDIT_LINES:
-                raise AgentError(
-                    "SANDBOX_EDIT_TOO_LARGE",
-                    f"this edit changes {changed_lines} lines; the cap is {MAX_EDIT_LINES}",
-                )
-            preview = self.diff_preview(relative, new_content)
+            prepared = self.effective_edit(path, old_text, new_text)
+            preview = self.diff_preview(prepared["path"], prepared["content"])
+            preview.update({
+                "edit": True,
+                "content_chars": len(prepared["content"]),
+                "content_sha256": prepared["sha256_after"],
+                "sha256_before": prepared["sha256_before"],
+                "precondition": prepared["precondition"],
+            })
+            return preview
         except AgentError as error:
+            message = f"{error.code}: {error.message}"
             return {"path": path, "created": False, "additions": 0, "removals": 0,
-                    "truncated": False, "diff": "", "error": f"{error.code}: {error.message}"}
-        preview["edit"] = True
-        return preview
+                    "truncated": False, "diff": "", "error": message,
+                    "preview_error": message}
 
     def _apply_anchor(
         self, current: str, old_text: str, new_text: str, relative: str

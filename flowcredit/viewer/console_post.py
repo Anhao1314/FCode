@@ -9,6 +9,8 @@ from console_post_chat import (
     post_chat_budget,
     post_chat_confirm,
     post_chat_tool_decision,
+    post_chat_tool_status,
+    post_chat_stop,
     post_chat_edit,
     post_chat_regenerate,
     post_chat_send,
@@ -675,6 +677,8 @@ _STATIC = {
 _CHAT_ROUTES = {
     "/confirm": post_chat_confirm,
     "/tool-decision": post_chat_tool_decision,
+    "/tool-status": post_chat_tool_status,
+    "/stop": post_chat_stop,
     "/tool-recovery": post_chat_tool_recovery,
     "/budget": post_chat_budget,
     "/edit": post_chat_edit,

@@ -1001,14 +1001,29 @@ class RunDriver:
         if tool == "write_file":
             path = str(arguments.get("path") or "")
             content = str(arguments.get("content") or "")
+            append = bool(arguments.get("append"))
             if not path or not content:
                 return None
             try:
-                return self.sandbox.diff_preview(path, content)
+                # Same rule the handler executes (sandbox.effective_write_content):
+                # append merges the existing text, refusals keep their real code.
+                prepared = self.sandbox.effective_write_content(path, content, append=append)
+                preview = self.sandbox.diff_preview(prepared["path"], prepared["content"])
+                preview.update({
+                    "append": append, "chunk_chars": len(content),
+                    "content_chars": len(prepared["content"]),
+                    "content_sha256": prepared["sha256_after"],
+                    "created": prepared["created"],
+                    "sha256_before": prepared["sha256_before"],
+                    "precondition": prepared["precondition"],
+                })
+                return preview
             except Exception as error:  # noqa: BLE001 — preview refusals must be visible
-                return {"path": path, "created": True, "additions": 0, "removals": 0,
+                message = f"{getattr(error, 'code', type(error).__name__)}: {error}"
+                return {"path": path, "append": append, "chunk_chars": len(content),
+                        "created": True, "additions": 0, "removals": 0,
                         "truncated": False, "diff": "",
-                        "error": f"{getattr(error, 'code', type(error).__name__)}: {error}"}
+                        "error": message, "preview_error": message}
         if tool == "edit_file":
             path = str(arguments.get("path") or "")
             old_text = str(arguments.get("old_text") or "")
@@ -1017,9 +1032,10 @@ class RunDriver:
             try:
                 return self.sandbox.edit_preview(path, old_text, str(arguments.get("new_text") or ""))
             except Exception as error:  # noqa: BLE001
+                message = f"{getattr(error, 'code', type(error).__name__)}: {error}"
                 return {"path": path, "created": False, "additions": 0, "removals": 0,
                         "truncated": False, "diff": "",
-                        "error": f"{getattr(error, 'code', type(error).__name__)}: {error}"}
+                        "error": message, "preview_error": message}
         if tool == "browser_act":
             url = str(arguments.get("url") or "")
             action = str(arguments.get("action") or "")

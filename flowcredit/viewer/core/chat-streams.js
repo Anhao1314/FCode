@@ -123,6 +123,7 @@ export function applyChatEvent(threadRef, assistant, event) {
         block.status = "awaiting";
         block.approval = {
           approval_id: event.approval_id,
+          canRemember: event.can_remember !== false,
           preview: event.preview || null,
           mode: event.mode || "consequential",
         };
@@ -161,6 +162,7 @@ export function applyChatEvent(threadRef, assistant, event) {
       if (event.partial) assistant.text = event.partial;
       return { render: true };
     case "stopped":
+      if (Array.isArray(event.blocks)) assistant.blocks = event.blocks;
       assistant.status = "cancelled";
       return { render: true };
     default:

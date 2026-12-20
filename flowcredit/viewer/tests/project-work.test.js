@@ -153,14 +153,19 @@ test("project delivery puts images and video in the conversation answer", () => 
       { status: "M", path: "render.py" },
       { status: "A", path: "preview.gif" },
       { status: "A", path: "demo.mp4" },
+      { status: "A", path: "icon.svg" },
     ] },
   });
   assert.match(html, /data-project-delivery/);
-  assert.match(html, /3 个文件/);
+  assert.match(html, /4 个文件/);
   assert.match(html, /workspace-media\?path=preview.gif/);
   assert.match(html, /<img[^>]+src=/);
   assert.match(html, /<video[^>]+controls/);
   assert.match(html, /render.py/);
+  // Non-media file rows keep the workspace open action (and a preview action
+  // when the kind is previewable, e.g. SVG), so a delivered file is reachable.
+  assert.match(html, /data-artifact-path="render\.py" data-artifact-run="run-1"/);
+  assert.match(html, /data-preview-path="icon\.svg" data-preview-run="run-1"/);
   // A non-project trace (or a run with no changes) has nothing to deliver.
   assert.equal(ui.projectDeliveryHtml({ task: { id: "task-1" } }), "");
   const hostile = ui.projectDeliveryHtml({

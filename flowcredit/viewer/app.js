@@ -38,7 +38,7 @@ import { createReviewUI } from "./app/review.js";
 import { createChatRuns } from "./app/chat-runs.js";
 import { createRunEvidence } from "./app/run-evidence.js";
 import { createProjectWork, isProjectTrace } from "./app/project-work.js";
-import { goalStatusHtml } from "./core/goal-status.js";
+import { goalSatisfied, goalStatusHtml } from "./core/goal-status.js";
 import { createChatConfig } from "./app/chat-config.js";
 import { createChatUI } from "./app/chat-ui.js";
 import { createArtifactWorkspace } from "./app/artifact-workspace.js";
@@ -416,6 +416,7 @@ function newWorkThread() {
   // Work 的新线程从统一输入舞台开始：sendTask 分流纯对话与任务。
   // 任务仍走 intake → /api/runs；审批/模型/Fast 仍由 Work chrome 显示。
   viewGate.begin();
+  previewRetainRun(null);
   if (intake.active) closeIntake(false);
   if (settingsOpen) closeSettingsPage(false);
   if (activeSession()) detachLive();
@@ -659,6 +660,9 @@ function renderMode(mode, payload = {}) {
   // 通过 internalView 避免把自身误判成陈旧请求。
   if (!payload.internalView) viewGate.begin();
   closeWorkspaceMention();
+  // A preview belongs to the run it was opened for: non-run views (and demo
+  // traces) release the mounted document so it cannot linger as stale state.
+  if (mode !== "run") previewRetainRun(null);
   if (mode !== "chat") leaveChat();
   const entry = MODE_ENTRY[mode];
   if (!entry) throw new Error(`unknown view mode: ${mode}`);
@@ -1119,14 +1123,28 @@ function threadFailureHtml(trace, terminal) {
 
 function generalResultHtml(trace, result, artifacts) {
   const plan = result.plan || {};
+  const goal = result.goal && typeof result.goal === "object" ? result.goal : null;
+  const passed = goalSatisfied(goal);
+  const count = `${artifacts.length} 个文件`;
+  // Keep the two facts apart: the runtime recomputed file state (exists,
+  // bytes, hash), and the host goal gate verified the user's deliverable.
+  // Only the second earns "目标已验证"; without a goal we say so.
+  const badge = passed
+    ? `<span class="badge pass" style="margin-left:2px">${doodleSvg("shield-check", "draw")}<span>目标已验证</span></span>`
+    : `<span class="badge" style="margin-left:2px"><span>文件状态已复核</span></span>`;
+  const verdict = passed
+    ? `运行已成功结束；宿主校验确认用户目标已满足，${count}通过 Runtime 文件状态复核（存在、大小与哈希）。`
+    : goal
+      ? `运行已成功结束；${count}通过 Runtime 文件状态复核，但用户目标尚未通过宿主校验。`
+      : `运行已成功结束；${count}通过 Runtime 文件状态复核（存在、大小与哈希）；未声明独立的用户目标校验。`;
   return `<div class="card result">
     <div class="card-head">
       <span class="card-title">${ICON.inkTick} 产物</span>
-      <span class="badge pass" style="margin-left:2px">${doodleSvg("shield-check", "draw")}<span>已验证</span></span>
+      ${badge}
       <span class="grow"></span>
       <span class="card-meta">${esc(result.verification || "runtime-recomputed")}</span>
     </div>
-    <p class="result-answer">任务已完成；${artifacts.length} 个文件通过 Runtime 文件状态复核。</p>
+    <p class="result-answer">${verdict}</p>
     ${goalStatusHtml(result.goal)}
     <div class="metrics">
       ${artifacts.map(entry => `<div class="metric"><div class="k">${esc(entry.path)}</div><div class="v">${num(entry.bytes)} B</div></div>`).join("")}
@@ -1398,6 +1416,7 @@ function setMobileNavigation(open) {
 
 /* RENDER LAYER — 纯 UI 开关：侧栏折叠与证据浮层不接触运行状态。 */
 let previewCollapse = () => {};
+let previewRetainRun = () => {};
 function setChromeState({ sidebar = null, rail = null } = {}) {
   if (rail !== null) {
     railOpen = rail;
@@ -1864,6 +1883,7 @@ const {
   verifyChain, setChainBadge, renderRail,
   shortObjective, tplTitle,
   setLedgerOpen: value => { ledgerOpen = value; },
+  retainPreview: id => previewRetainRun(id),
 });
 
 function renderTabs() {
@@ -2515,6 +2535,7 @@ async function initLive() {
 
 async function selectRun(id) {
   const ticket = viewGate.begin();
+  previewRetainRun(id);
   leaveChat();
   if (intake.active) closeIntake(false);
   if (settingsOpen) closeSettingsPage(false);
@@ -2589,6 +2610,7 @@ async function select(key, label) {
   if (intake.active) closeIntake(false);
   if (settingsOpen) closeSettingsPage(false);
   if (key.startsWith("run:")) return selectRun(key.slice(4));
+  previewRetainRun(null);
   ledgerOpen = false;
   evExpanded.clear();
   if (activeSession()) detachLive();
@@ -5632,7 +5654,7 @@ const {
   rememberChatMemory, refreshChatMemory, deleteChatMemory,
   detachChatChrome, switchToChat, newChat, openChat, renderChat,
   renderChatAttachChips, handleChatFiles, paintSendState, restoreSendButton, setChatStreaming,
-  stopChat, sendChatFromComposer, streamChat, beginChatEdit, cancelChatEdit, saveChatEdit,
+  stopChat, decideChatTool, sendChatFromComposer, streamChat, beginChatEdit, cancelChatEdit, saveChatEdit,
   regenerateChat, copyChatMessage, delegateChatMessage,
 } = createChatUI({
   chat, chatModelChoice, esc, chatSectionHtml, chatRowsHtml, isChatPinned, toast, intake,
@@ -5653,6 +5675,7 @@ const {
   getChatConfig: () => chatConfig,
   getSettingsOpen: () => settingsOpen,
   setLedgerOpen: value => { ledgerOpen = value; },
+  retainPreview: () => previewRetainRun(null),
   getViewEpoch: () => viewGate.sequence,
   invalidateView: () => viewGate.invalidate(),
 });
@@ -6965,26 +6988,10 @@ function bindGlobalActions() {
     // G2 治理台发现卡:处置下拉 change 事件在 document 级委托(见下方
     // bindGovDisposition),落 POST /api/audit/disposition → 服务端原子写盘+落链。
     // 对话内写工具的逐调用审批（agentic chat）
-    const toolAct = event.target.closest("[data-tool-allow], [data-tool-deny], [data-tool-remember]");
+    const toolAct = event.target.closest("[data-tool-approval]");
     if (toolAct) {
       event.stopPropagation();
-      const approvalId = toolAct.dataset.toolApproval;
-      const threadId = chat.current && chat.current.id;
-      if (!approvalId || !threadId) return;
-      const allow = toolAct.hasAttribute("data-tool-allow");
-      const remember = toolAct.hasAttribute("data-tool-remember");
-      const card = toolAct.closest(".chat-tool");
-      if (card) {
-        for (const button of card.querySelectorAll(".chat-tool-approval-actions button")) {
-          button.disabled = true;
-        }
-      }
-      fetch(`/api/chat/threads/${encodeURIComponent(threadId)}/tool-decision`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approvalId, allow, remember }),
-      }).catch(() => {
-        if (card) for (const b of card.querySelectorAll(".chat-tool-approval-actions button")) b.disabled = false;
-      });
+      void decideChatTool(toolAct);
       return;
     }
     const sectionToggle = event.target.closest("[data-section-toggle]");
@@ -7389,6 +7396,7 @@ const previewPane = createPreviewPane({
   onOpen: () => { if (railOpen) closeRailPanel(); },
 });
 previewCollapse = () => previewPane.close();
+previewRetainRun = (runId) => previewPane.retainRun(runId);
 function openHtmlPreview(runId, path) { previewPane.open(runId, path); }
 
 async function handleProjectControls(event) {

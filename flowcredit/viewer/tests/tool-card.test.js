@@ -142,3 +142,16 @@ test("blocks 按序渲染:文本用 markdown,工具用卡片", () => {
   assert.ok(html.indexOf("<md>先看文件</md>") < toolIndex, "第一段文本在工具卡之前");
   assert.ok(html.indexOf("<md>看完了</md>") > toolIndex, "第二段文本在工具卡之后");
 });
+
+test("审批卡预览失败同时识别 preview_error 与 error 并转义", () => {
+  const chat = toolCardHtml({
+    type: "tool", call_id: "c1", name: "write_file", arguments: '{"path":"a"}',
+    status: "awaiting", approval: { mode: "consequential", preview: { preview_error: "超限 <x>" } },
+  });
+  assert.match(chat, /预览失败：超限 &lt;x&gt;/);
+  const edit = toolCardHtml({
+    type: "tool", call_id: "c2", name: "edit_file", arguments: '{"path":"a"}',
+    status: "awaiting", approval: { mode: "consequential", preview: { error: "SANDBOX_EDIT_ANCHOR_NOT_FOUND: <y>" } },
+  });
+  assert.match(edit, /预览失败：SANDBOX_EDIT_ANCHOR_NOT_FOUND: &lt;y&gt;/);
+});

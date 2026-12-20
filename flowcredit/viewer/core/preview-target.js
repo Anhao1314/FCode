@@ -1,8 +1,10 @@
 /* Preview targets: which workspace files the right-hand preview pane renders
  * live, and the sandboxed URLs it uses. Pure functions only — no DOM.
  *
- * HTML/SVG go through the sandboxed `preview-frame` route (opaque origin,
- * scripts allowed); media reuses the existing byte-serving routes. */
+ * HTML/SVG go through the sandboxed `preview/<path>` route (opaque origin,
+ * scripts allowed). The workspace path stays in the URL path — encoded per
+ * segment — so a multi-file page resolves its relative stylesheets, scripts
+ * and images inside the same jailed route. Media reuses the byte routes. */
 import { esc } from "./format.js";
 
 const validRunId = id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
@@ -33,7 +35,8 @@ const enc = encodeURIComponent;
 
 export function previewFrameUrl(runId, path) {
   if (!validRunId(runId) || !validPreviewPath(path)) return "";
-  return `/api/runs/${enc(runId)}/preview-frame?path=${enc(path)}`;
+  const relative = path.split("/").map(enc).join("/");
+  return `/api/runs/${enc(runId)}/preview/${relative}`;
 }
 
 export function previewMediaUrl(runId, path) {

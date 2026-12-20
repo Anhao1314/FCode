@@ -47,7 +47,7 @@ import traceback
 import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlencode, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 VIEWER_DIR = Path(__file__).resolve().parent
 if str(VIEWER_DIR) not in sys.path:
@@ -323,6 +323,18 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _serve_preview_redirect(self, location: str) -> None:
+        """Canonicalise a preview URL (trailing slash) under the preview's own
+        header regime: the console's CSP and ``X-Frame-Options: DENY`` must
+        never block a redirect the preview pane follows."""
+        self._preview_frame_headers = True
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", PREVIEW_FRAME_CSP)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
 
     def _read_body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -871,6 +883,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._stream(run)
             if action == "trace":
                 return self._run_trace(run)
+            if action == "delivery":
+                # Derived, read-only projection (fcode.delivery/v1); ?check=1
+                # re-probes the live workspace without touching trace.json.
+                from flowagent.delivery import build_delivery  # noqa: E402
+
+                query = parse_qs(urlparse(self.path).query)
+                check = str((query.get("check") or [""])[0] or "").strip().lower() in (
+                    "1", "true", "yes",
+                )
+                return self._json(build_delivery(RUNS_DIR / run.id, check=check))
             if action == "":
                 payload = run.to_json(detail=True)
                 notes_path = RUNS_DIR / run.id / "media-previews" / "notes.json"
@@ -998,10 +1020,58 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": str(result)}, 415)
                 self._serve_media_range(Path(result), "video/mp4")
                 return
+            if action == "preview" or action.startswith("preview/"):
+                # Path-preserving live preview: /api/runs/<id>/preview/<rel>.
+                # Keeping the workspace path in the URL lets a multi-file page
+                # resolve its relative stylesheets, scripts and images inside
+                # the same sandboxed route. A directory (or "/") maps to its
+                # index.html; directory URLs are canonicalised to end in "/"
+                # so relative references resolve inside the directory.
+                if mgr.runtime is None:
+                    return self._json({"error": mgr.runtime_error}, 503)
+
+                def canonical(relative: str, *, directory: bool) -> str:
+                    encoded = "/".join(
+                        quote(part, safe="") for part in relative.split("/") if part)
+                    base = f"/api/runs/{quote(run.id, safe='')}/preview/"
+                    if encoded:
+                        base += encoded + ("/" if directory else "")
+                    return base
+
+                raw = urlparse(self.path)
+                relative = action[len("preview"):]
+                if relative.startswith("/"):
+                    relative = relative[1:]
+                if relative.startswith("/"):
+                    return self._json({"error": "preview not found"}, 404)
+                directory_request = relative == "" or relative.endswith("/")
+                if directory_request:
+                    relative = relative.rstrip("/")
+                target_rel = (
+                    (f"{relative}/index.html" if relative else "index.html")
+                    if directory_request else relative
+                )
+                sandbox = mgr.runtime.WorkspaceSandbox(RUNS_DIR / run.id / "workspace")
+                try:
+                    target_path, _ = sandbox.resolve(target_rel)
+                except Exception as error:  # noqa: BLE001 — jail refusal, not a crash
+                    code = getattr(error, "code", "")
+                    return self._json({"error": code or str(error)}, 404)
+                if directory_request or target_path.is_dir():
+                    location = canonical(relative, directory=True)
+                    if raw.path != location:
+                        if raw.query:
+                            location += "?" + raw.query
+                        return self._serve_preview_redirect(location)
+                content_type = PREVIEW_FRAME_TYPES.get(target_path.suffix.lower())
+                if content_type is None or not target_path.is_file():
+                    return self._json({"error": "preview not found"}, 404)
+                self._serve_preview_frame(target_path, content_type)
+                return
             if action == "preview-frame":
-                # Live, sandboxed preview of a delivered web page (or one of
-                # its assets) for the right-hand preview pane. Same workspace
-                # jail as workspace-media; only browser-renderable types.
+                # Legacy query URL: keep it working by redirecting to the
+                # path-preserving route, so old links load multi-file pages
+                # with their relative assets intact.
                 if mgr.runtime is None:
                     return self._json({"error": mgr.runtime_error}, 503)
                 query = parse_qs(urlparse(self.path).query)
@@ -1010,15 +1080,23 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": "path is required"}, 400)
                 sandbox = mgr.runtime.WorkspaceSandbox(RUNS_DIR / run.id / "workspace")
                 try:
-                    target_path, _ = sandbox.resolve(relative)
+                    target_path, _ = sandbox.resolve(relative.rstrip("/") or "index.html")
                 except Exception as error:  # noqa: BLE001 — jail refusal, not a crash
                     code = getattr(error, "code", "")
                     return self._json({"error": code or str(error)}, 404)
+                directory = relative.endswith("/") or target_path.is_dir()
                 content_type = PREVIEW_FRAME_TYPES.get(target_path.suffix.lower())
-                if content_type is None or not target_path.is_file():
+                if not target_path.is_dir() and (content_type is None or not target_path.is_file()):
                     return self._json({"error": "preview not found"}, 404)
-                self._serve_preview_frame(target_path, content_type)
-                return
+                parts = [
+                    quote(part, safe="")
+                    for part in relative.strip("/").split("/") if part
+                ]
+                encoded = "/".join(parts)
+                location = f"/api/runs/{quote(run.id, safe='')}/preview/"
+                if encoded:
+                    location += encoded + ("/" if directory else "")
+                return self._serve_preview_redirect(location)
             if action == "quality-frame":
                 # The deterministic probe's contact sheet, generated by the
                 # host outside the workspace. Only flat PNG names are accepted;

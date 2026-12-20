@@ -45,7 +45,13 @@ export function fileMark(path) {
   return `<span class="fc-file-mark" aria-hidden="true">${esc(ext)}</span>`;
 }
 
-function receipts(tools) {
+function receipts(tools) { return fileReceiptsHtml(tools); }
+
+/* The file-write receipts, derived from every tool block shown for a message.
+ * Exported so the long-message display path (render-budget) can keep the same
+ * delivery summary when ordinary tool cards are omitted for space. */
+export function fileReceiptsHtml(blocks) {
+  const tools = (blocks || []).filter(b => b && b.type === "tool");
   const files = new Map();
   for (const t of tools) {
     const r = t.result;

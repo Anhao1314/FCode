@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { goalStatusHtml } from "../core/goal-status.js";
+import { goalSatisfied, goalStatusHtml } from "../core/goal-status.js";
 import { mirrorFrom, runMirrorHtml } from "../core/run-card.js";
 
 const missingGoal = {
@@ -149,4 +149,19 @@ test("rejected video shows the decoder reason alongside the requested path", () 
   }] });
   assert.match(html, /bad.mp4 · 视频画面全黑 &lt;test&gt;/);
   assert.match(html, /未通过/);
+});
+
+test("goalSatisfied is true only for a host-verified, non-legacy goal", () => {
+  assert.equal(goalSatisfied(missingGoal), false);
+  assert.equal(goalSatisfied(null), false);
+  assert.equal(goalSatisfied({}), false);
+  assert.equal(goalSatisfied({ ...missingGoal, satisfied: true }), true);
+  // A legacy video item is never promoted to verified, even if satisfied.
+  assert.equal(goalSatisfied({ ...missingGoal, satisfied: true, required: [{
+    kind: "video", status: "verified", evidence: { kind: "video" },
+  }] }), false);
+  assert.equal(goalSatisfied({ ...missingGoal, satisfied: true, required: [{
+    kind: "video", status: "verified",
+    evidence: { kind: "video", probe: "host-video-frames", video: { sampledFrames: 4 } },
+  }] }), true);
 });

@@ -29,6 +29,7 @@ import re
 import secrets
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -307,7 +308,9 @@ class ChatService:
         #: 宿主可选的 MCP bridge 提供者（返回 bridge 或 None）；对话只注入
         #: 宿主已经审过的 mcp.json 工具，写工具仍走逐调用审批。
         self.mcp_provider = None
-        #: 写工具的逐调用审批注册表：approval_id → {thread_id, payload, decision}
+        # Protect active turns and approvals with the same condition. No lock
+        # is held across a stream yield, provider request or tool execution.
+        self._turns: dict[tuple[str, str], threading.Event] = {}
         self._approvals: dict[str, dict[str, Any]] = {}
         self._approvals_cv = threading.Condition()
         self._lock = threading.RLock()
@@ -391,47 +394,71 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
 
     # --------------------------------------------------- 写工具审批通道
 
-    def request_tool_approval(self, thread_id: str, approval_id: str,
-                              payload: dict[str, Any],
-                              timeout: float = 300.0) -> dict[str, Any]:
-        """注册一个待批工具调用并阻塞等待操作员决定（或超时）。
+    def stop_turn(self, thread_id: str, assistant_id: str) -> bool:
+        """Request a cooperative stop for one answer, never its successor."""
+        with self._approvals_cv:
+            stop = self._turns.get((thread_id, assistant_id))
+            if stop is None:
+                return False
+            stop.set()
+            self._approvals_cv.notify_all()
+            return True
 
-        approval_id 由调用方（工具循环）生成，SSE 事件与注册表共用同一个
-        id——操作员的 POST 靠它找到待批项。返回 {"allow", "remember",
-        "reason"}。线程 id 不匹配或被取消（流断开）按拒绝处理。
-        """
+    @contextmanager
+    def pending_approval(self, thread_id: str, assistant_id: str,
+                         payload: dict[str, Any], *, timeout: float = 300.0) -> Iterator[str]:
+        # Provider call IDs are not unique across turns or threads.
+        approval_id = f"ap-{secrets.token_hex(16)}"
         with self._approvals_cv:
             self._approvals[approval_id] = {
-                "thread_id": thread_id, "payload": payload, "decision": None,
+                "thread_id": thread_id, "assistant_id": assistant_id,
+                "stop": self._turns[(thread_id, assistant_id)],
+                "payload": payload, "decision": None, "deadline": time.monotonic() + timeout,
             }
-        deadline = time.monotonic() + max(1.0, float(timeout))
-        decision = None
-        while decision is None:
+        try:
+            yield approval_id
+        finally:
             with self._approvals_cv:
-                record = self._approvals.get(approval_id)
-                if record is None:
-                    break  # 已被取消
-                if record["decision"] is not None:
-                    decision = record["decision"]
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                self._approvals_cv.wait(remaining)
+                self._approvals.pop(approval_id, None)
+
+    def request_tool_approval(self, thread_id: str, approval_id: str,
+                              payload: dict[str, Any],
+                              timeout: float = 2.0) -> dict[str, Any] | None:
+        """Wait one heartbeat interval. Polling never renews the approval."""
         with self._approvals_cv:
-            self._approvals.pop(approval_id, None)
-        return decision or {"allow": False, "remember": False, "reason": "timeout"}
+            record = self._approvals[approval_id]
+            if record["thread_id"] != thread_id or record["payload"] is not payload:
+                raise ValueError("approval belongs to another call")
+            self._approvals_cv.wait_for(
+                lambda: record["decision"] is not None or record["stop"].is_set(),
+                timeout=min(timeout, max(0.0, record["deadline"] - time.monotonic())),
+            )
+            if record["decision"] is None:
+                if not record["stop"].is_set() and time.monotonic() < record["deadline"]:
+                    return None
+                reason = "stream cancelled" if record["stop"].is_set() else "timeout"
+                record["decision"] = {"allow": False, "remember": False, "reason": reason}
+            return dict(record["decision"])
+
+    def approval_pending(self, thread_id: str, approval_id: str) -> bool:
+        with self._approvals_cv:
+            record = self._approvals.get(approval_id)
+            return (record is not None and record["thread_id"] == thread_id
+                    and record["decision"] is None and not record["stop"].is_set()
+                    and time.monotonic() < record["deadline"])
 
     def decide_tool(self, thread_id: str, approval_id: str,
                     allow: bool, remember: bool = False) -> dict[str, Any] | None:
-        """操作员对某个待批调用的决定；返回被决定的记录（供 404 判别）。"""
+        """Consume one live approval exactly once."""
         with self._approvals_cv:
-            record = self._approvals.get(approval_id)
-            if record is None or record["thread_id"] != thread_id:
+            if not isinstance(allow, bool) or not isinstance(remember, bool) or (remember and not allow):
                 return None
-            record["decision"] = {"allow": bool(allow), "remember": bool(remember)}
+            if not self.approval_pending(thread_id, approval_id):
+                return None
+            decision = {"allow": allow, "remember": remember}
+            self._approvals[approval_id]["decision"] = decision
             self._approvals_cv.notify_all()
-        return dict(record["decision"])
+            return dict(decision)
 
     def cancel_thread_approvals(self, thread_id: str) -> None:
         """流断开/取消时，撤销该线程的所有待批调用（按拒绝处理）。"""
@@ -1552,9 +1579,10 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                 reasoning = str(detail.get("reasoning") or "")
                 existing = by_id.get(target)
                 if existing is not None:
-                    existing["status"] = "cancelled"
-                    existing["text"] = text or existing["text"]
-                    existing["reasoning"] = reasoning or existing.get("reasoning", "")
+                    message = existing
+                    message["status"] = "cancelled"
+                    message["text"] = text or message["text"]
+                    message["reasoning"] = reasoning or message.get("reasoning", "")
                 else:
                     message = {
                         "id": target or f"a-{seq}",
@@ -1572,12 +1600,15 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                     }
                     messages.append(message)
                     by_id[message["id"]] = message
+                if isinstance(detail.get("blocks"), list) and detail["blocks"]:
+                    message["blocks"] = list(detail["blocks"])
             elif kind == "chat_error":
                 target = str(detail.get("assistant_id") or "")
                 existing = by_id.get(target)
                 if existing is not None:
-                    existing["status"] = "error"
-                    existing["error"] = {
+                    message = existing
+                    message["status"] = "error"
+                    message["error"] = {
                         "code": str(detail.get("code") or "CHAT_FAILED"),
                         "message": str(detail.get("message") or ""),
                     }
@@ -1601,6 +1632,10 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                     }
                     messages.append(message)
                     by_id[message["id"]] = message
+                # A failed turn keeps the blocks it already produced (tool cards,
+                # write receipts) so a reload does not erase visible evidence.
+                if isinstance(detail.get("blocks"), list) and detail["blocks"]:
+                    message["blocks"] = list(detail["blocks"])
         return [message for message in messages if message["id"] not in superseded]
 
     @staticmethod
@@ -2018,7 +2053,15 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
     ) -> Iterator[dict[str, Any]]:
         from .chat_answer import AnswerStream
 
-        yield from AnswerStream(self, thread, user_message, model, approval, effort).events()
+        answer = AnswerStream(self, thread, user_message, model, approval, effort)
+        key = (thread.id, answer.assistant_id)
+        with self._approvals_cv:
+            self._turns[key] = answer.stop_requested
+        try:
+            yield from answer.events()
+        finally:
+            with self._approvals_cv:
+                self._turns.pop(key, None)
 
     def send(
         self,

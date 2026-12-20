@@ -179,17 +179,43 @@ def post_chat_budget(handler, thread_id: str):
     return apply_chat_budget(handler, chat, thread_id)
 
 
+def post_chat_stop(handler, thread_id: str):
+    chat = _chat(handler)
+    if chat is None:
+        return None
+    body = handler._read_body()
+    assistant_id = body.get("assistantId") if isinstance(body, dict) else None
+    if not isinstance(assistant_id, str) or not assistant_id:
+        return handler._json({"error": "assistantId is required"}, 400)
+    if not chat.stop_turn(thread_id, assistant_id):
+        return handler._json({"error": "turn is no longer active"}, 404)
+    return handler._json({"stopRequested": True}, 202)
+
+
+def post_chat_tool_status(handler, thread_id: str):
+    chat = _chat(handler)
+    if chat is None:
+        return None
+    body = handler._read_body()
+    approval_id = body.get("approvalId") if isinstance(body, dict) else None
+    if not isinstance(approval_id, str) or not approval_id:
+        return handler._json({"error": "approvalId is required"}, 400)
+    return handler._json({"pending": chat.approval_pending(thread_id, approval_id)})
+
+
 def post_chat_tool_decision(handler, thread_id: str):
     """写工具的逐调用审批：允许/拒绝（可记住本回合）。"""
     chat = _chat(handler)
     if chat is None:
         return None
     body = handler._read_body()
-    approval_id = body.get("approvalId")
+    approval_id = body.get("approvalId") if isinstance(body, dict) else None
     if not isinstance(approval_id, str) or not approval_id:
         return handler._json({"error": "approvalId is required"}, 400)
-    allow = bool(body.get("allow"))
-    remember = bool(body.get("remember"))
+    allow = body.get("allow")
+    remember = body.get("remember", False)
+    if not isinstance(allow, bool) or not isinstance(remember, bool) or (remember and not allow):
+        return handler._json({"error": "invalid approval decision"}, 400)
     decision = chat.decide_tool(thread_id, approval_id, allow, remember)
     if decision is None:
         return handler._json({"error": "approval not found"}, 404)

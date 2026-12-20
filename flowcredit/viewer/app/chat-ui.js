@@ -298,6 +298,7 @@ export function createChatUI(deps) {
   }
 
   function switchToChat() {
+    d.retainPreview?.();
     if (chat.current && (chat.current.messages || []).length) {
       chat.active = true;
       chat.editing = null;
@@ -345,6 +346,7 @@ export function createChatUI(deps) {
 
   function newChat() {
     d.invalidateView();
+    d.retainPreview?.();
     openChatSeq += 1;
     leaveChat();
     resetForChat();
@@ -363,6 +365,7 @@ export function createChatUI(deps) {
 
   async function openChat(threadId) {
     d.invalidateView();
+    d.retainPreview?.();
     const ticket = ++openChatSeq;
     const epoch = d.getViewEpoch();
     const stillCurrent = () => ticket === openChatSeq && epoch === d.getViewEpoch();
@@ -493,10 +496,11 @@ export function createChatUI(deps) {
     const btn = document.getElementById("send");
     if (!btn || !chat.active) return;
     if (chat.streaming) {
-      btn.disabled = false;
+      const stopping = !!streamFor(chat.current)?.stopping;
+      btn.disabled = stopping;
       btn.classList.add("stop");
-      btn.title = "停止生成";
-      btn.setAttribute("aria-label", "停止生成");
+      btn.title = stopping ? "正在停止，等待执行结果" : "停止生成";
+      btn.setAttribute("aria-label", btn.title);
       btn.innerHTML = `<span class="stop-glyph"></span>`;
       return;
     }
@@ -532,10 +536,76 @@ export function createChatUI(deps) {
     paintSendState();
   }
 
-  function stopChat() {
+  async function postControl(threadId, action, body) {
+    const response = await fetch(`/api/chat/threads/${encodeURIComponent(threadId)}/${action}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+
+  async function stopChat() {
     const entry = streamFor(chat.current);
-    if (!entry) return;
-    try { entry.controller.abort(); } catch { /* settled */ }
+    if (!entry || entry.stopping) return;
+    // A legacy stream has no server-side stop endpoint. Once a new server
+    // supplies a turn ID, keep reading until its terminal event arrives.
+    if (!entry.canStop) {
+      entry.controller.abort();
+      return;
+    }
+    entry.stopping = true;
+    paintSendState();
+    try {
+      const reply = await postControl(entry.thread.id, "stop", { assistantId: entry.assistant.id });
+      if (!reply.stopRequested) throw new Error("stop not acknowledged");
+    } catch {
+      if (streamFor(entry.thread) !== entry) return;
+      entry.stopping = false;
+      if (visible(entry.thread)) {
+        paintSendState();
+        d.toast("未能确认停止请求，请重试或核对执行状态");
+      }
+    }
+  }
+
+  async function decideChatTool(button) {
+    const entry = streamFor(chat.current);
+    const approvalId = button.dataset.toolApproval;
+    if (!entry || entry.stopping || !approvalId || !entry.thread.id) return;
+    const block = entry.assistant.blocks?.find(b =>
+      b.status === "awaiting" && b.approval?.approval_id === approvalId);
+    if (!block) return;
+    const gate = block.approval;
+    const refresh = button.hasAttribute("data-tool-refresh");
+    if (gate.locked && !(gate.checkOnly && refresh)) return;
+    const update = (notice, locked, checkOnly = false) => {
+      if (streamFor(entry.thread) !== entry || block.status !== "awaiting") return;
+      Object.assign(gate, { notice, locked, checkOnly });
+      if (visible(entry.thread)) renderChat();
+    };
+    if (!refresh) {
+      const remember = button.hasAttribute("data-tool-remember");
+      const allow = remember || button.hasAttribute("data-tool-allow");
+      if (!allow && !button.hasAttribute("data-tool-deny")) return;
+      update("正在提交审批…", true);
+      try {
+        const reply = await postControl(entry.thread.id, "tool-decision", { approvalId, allow, remember });
+        if (reply.ok === true) {
+          update("已提交，等待工具回执", true);
+          return;
+        }
+      } catch { /* Only a status read is safe after an ambiguous response. */ }
+    }
+    update("正在核对审批状态…", true);
+    try {
+      const state = await postControl(entry.thread.id, "tool-status", { approvalId });
+      if (state.pending === true) update("审批未提交，请重新选择", false);
+      else if (state.pending === false) update("此审批已处理或失效，请核对工具回执", true);
+      else throw new Error("invalid approval status");
+    } catch {
+      update("无法确认审批状态，尚未重复提交", true, true);
+    }
   }
 
   function scheduleChatPaint(entry) {
@@ -762,6 +832,7 @@ export function createChatUI(deps) {
 
   function handleChatEvent(event, assistant, threadRef, entry) {
     if (!threadRef) return;
+    if (event.type === "start") entry.canStop = !!(event.can_stop && event.assistant_id && event.thread_id);
     const outcome = applyChatEvent(threadRef, assistant, event);
     if (!visible(threadRef)) {
       if (outcome.render) renderChats();
@@ -890,7 +961,7 @@ export function createChatUI(deps) {
     loadChatThreads, renderChats, handleChatDelete, leaveChat, paintChatChrome, renderChatHead,
     detachChatChrome, switchToChat, newChat, openChat, renderChat,
     renderChatAttachChips, handleChatFiles, paintSendState, restoreSendButton, setChatStreaming,
-    stopChat, sendChatFromComposer, streamChat, beginChatEdit, cancelChatEdit, saveChatEdit,
+    stopChat, decideChatTool, sendChatFromComposer, streamChat, beginChatEdit, cancelChatEdit, saveChatEdit,
     regenerateChat, copyChatMessage, delegateChatMessage,
     rememberChatMemory, refreshChatMemory, deleteChatMemory,
   };

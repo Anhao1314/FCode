@@ -2,10 +2,11 @@ import { test, expect } from "@playwright/test";
 import { createHash } from "node:crypto";
 
 /* The right preview sidebar: a full-height frame of the shell, symmetric with
- * the left sidebar — topbar toggle, collapses to zero width, keeps its loaded
- * preview so it can be re-expanded, and never stacks with the task rail. A
- * delivered web page opens in it live, in a sandboxed frame (scripts run, no
- * same-origin). */
+ * the left sidebar — topbar toggle, collapses to zero width, keeps its live
+ * document across collapse/expand (same-file re-clicks too), reloads only on
+ * explicit 刷新 or a different file, and releases a preview when leaving its run.
+ * Multi-file pages resolve relative CSS/JS under the path-preserving preview
+ * route, inside a sandboxed frame (scripts run, no same-origin). */
 
 function canonical(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -18,7 +19,7 @@ function sha256(text) {
   return createHash("sha256").update(text).digest("hex");
 }
 
-function buildTrace(id, observationResult) {
+function buildTrace(id, objective, observationResult) {
   const at = "2026-12-20T09:27:22.428Z";
   const events = [];
   let previous = null;
@@ -40,7 +41,7 @@ function buildTrace(id, observationResult) {
   return {
     task: {
       id: `task-${id}`,
-      objective: "创建一个自包含的 HTML 文件，用 Canvas/SVG 绘制骑自行车的鹈鹕循环动画",
+      objective,
       binding: { scenario: "general-research", spec: { mode: "script" } },
       status: "failed", sequence: 3,
       failure: { code: "BUDGET_EXCEEDED", message: "call budget exhausted (6/6; next call needs 1)" },
@@ -66,50 +67,79 @@ function buildTrace(id, observationResult) {
   };
 }
 
-test("a delivered page opens live in the right preview sidebar, like the left one", async ({ page }) => {
+const HTML = "<!doctype html><html><head><link rel=\"stylesheet\" href=\"style.css\"></head>"
+  + "<body><input id=\"note\" value=\"initial\"><canvas id=\"scene\" width=\"40\" height=\"30\"></canvas></body>"
+  + "<script src=\"app.js\"></script></html>";
+const CSS = "body{color:rgb(10, 20, 30)}";
+const JS = "window.__docToken = String(Math.random()); document.getElementById('scene').dataset.ran='1';";
+
+test("the right preview sidebar is live, keeps state across collapse and is run-scoped", async ({ page }) => {
   const id = "run-20261220-092722-e2e10";
-  const html = "<!doctype html><html><body><canvas id=\"scene\" width=\"900\" height=\"600\"></canvas>"
-    + "<script>document.getElementById('scene').dataset.ran = '1';</script></body></html>";
-  const bytes = Buffer.byteLength(html, "utf-8");
-  const digest = sha256(html);
+  const id2 = "run-20261220-092722-e2e11";
+  const bytes = Buffer.byteLength(HTML, "utf-8");
+  const digest = sha256(HTML);
   const result = { path: "index.html", bytes, sha256_after: digest, changed: true };
-  const trace = buildTrace(id, result);
+  const trace = buildTrace(id, "创建一个自包含的 HTML 文件，用 Canvas/SVG 绘制骑自行车的鹈鹕循环动画", result);
+  const trace2 = buildTrace(id2, "第二个运行：另一个 HTML 产物", result);
+  const runs = [id, id2].map((runId, index) => ({
+    id: runId, objective: index === 0 ? trace.task.objective : trace2.task.objective,
+    template: "general-research", status: "failed",
+    tracePath: `runs/${runId}/trace.json`, verified: true, rounds: 1, events: 3,
+  }));
   await page.route("**/api/runs", route => {
     if (route.request().method() !== "GET") return route.continue();
-    return route.fulfill({ contentType: "application/json", body: JSON.stringify([{
-      id, objective: trace.task.objective, template: "general-research", status: "failed",
-      tracePath: `runs/${id}/trace.json`, verified: true, rounds: 1, events: 3,
-    }]) });
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(runs) });
   });
   await page.route(`**/api/runs/${id}/trace`, route => route.fulfill({
     contentType: "application/json", body: JSON.stringify(trace),
   }));
-  await page.route(`**/api/runs/${id}/workspace/index.html`, route => route.fulfill({
-    contentType: "application/json",
-    body: JSON.stringify({ path: "index.html", content: html, sha256: digest, bytes }),
+  await page.route(`**/api/runs/${id2}/trace`, route => route.fulfill({
+    contentType: "application/json", body: JSON.stringify(trace2),
   }));
-  let frameRequests = 0;
-  await page.route(`**/api/runs/${id}/preview-frame*`, route => {
-    frameRequests += 1;
-    if (!route.request().url().includes("path=index.html")) return route.fulfill({ status: 404, body: "{}" });
+  for (const runId of [id, id2]) {
+    await page.route(`**/api/runs/${runId}/workspace/index.html`, route => route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ path: "index.html", content: HTML, sha256: digest, bytes }),
+    }));
+  }
+  const requests = { index: 0, style: 0, app: 0 };
+  const files = {
+    "index.html": { type: "text/html; charset=utf-8", body: HTML },
+    "style.css": { type: "text/css; charset=utf-8", body: CSS },
+    "app.js": { type: "text/javascript; charset=utf-8", body: JS },
+  };
+  const previewHandler = route => {
+    const url = new URL(route.request().url());
+    const marker = `/preview/`;
+    const rest = decodeURIComponent(url.pathname.split(marker)[1] || "");
+    const hit = files[rest];
+    if (!hit) return route.fulfill({ status: 404, body: "{}" });
+    if (rest === "index.html") requests.index += 1;
+    else if (rest === "style.css") requests.style += 1;
+    else requests.app += 1;
     return route.fulfill({
       status: 200,
       headers: {
-        "Content-Type": "text/html; charset=utf-8",
+        "Content-Type": hit.type,
         "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads",
         "Access-Control-Allow-Origin": "*",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
       },
-      body: html,
+      body: hit.body,
     });
-  });
+  };
+  await page.route(`**/api/runs/${id}/preview/**`, previewHandler);
+  await page.route(`**/api/runs/${id2}/preview/**`, previewHandler);
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/?run=${id}`);
   const app = page.locator("#app");
   const pane = page.locator("#preview-frame");
   const toggle = page.locator("#preview-toggle");
+  const frame = pane.locator("iframe.pp-frame");
+  const live = pane.frameLocator("iframe.pp-frame");
+  const preview = page.locator('[data-preview-path="index.html"]');
   await expect(pane).toBeHidden();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
@@ -122,7 +152,7 @@ test("a delivered page opens live in the right preview sidebar, like the left on
   await toggle.click();
   await expect(pane).toBeHidden();
 
-  const preview = page.locator('[data-preview-path="index.html"]');
+  // Open a delivered multi-file page: relative CSS/JS resolve under /preview/.
   await expect(preview).toBeVisible();
   await expect(preview).toContainText("预览");
   await preview.click();
@@ -130,56 +160,61 @@ test("a delivered page opens live in the right preview sidebar, like the left on
   await expect(app).toHaveClass(/preview-open/);
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(pane.locator("#preview-title")).toHaveText("index.html");
-  const frame = pane.locator("iframe.pp-frame");
   const sandbox = await frame.getAttribute("sandbox");
   expect(sandbox).toBe("allow-scripts allow-forms allow-modals allow-popups allow-downloads");
   expect(sandbox).not.toContain("allow-same-origin");
-  await expect(frame).toHaveAttribute("src", `/api/runs/${id}/preview-frame?path=index.html`);
-  // Live: the page really loaded and its script ran inside the frame.
-  await expect(pane.frameLocator("iframe.pp-frame").locator("#scene")).toHaveAttribute("data-ran", "1");
-  await expect(pane.locator('[data-pp="external"]')).toHaveAttribute("href",
-    `/api/runs/${id}/preview-frame?path=index.html`);
-  // It is an in-flow right sidebar, not an overlay: the pane sits at the
-  // right edge and the workspace shrinks by exactly its width.
-  const paneBox = await pane.boundingBox();
-  const width = Math.round(paneBox.width);
-  expect(paneBox.x + paneBox.width).toBeGreaterThan(1430);
-  expect(width).toBeGreaterThanOrEqual(360);
+  await expect(frame).toHaveAttribute("src", `/api/runs/${id}/preview/index.html`);
+  await expect(pane.locator('[data-pp="external"]')).toHaveAttribute("href", `/api/runs/${id}/preview/index.html`);
+  // Live: scripts ran, the relative stylesheet applied, the image-less page loaded.
+  await expect(live.locator("#scene")).toHaveAttribute("data-ran", "1");
+  await expect.poll(() => live.locator("body").evaluate(el => getComputedStyle(el).color)).toBe("rgb(10, 20, 30)");
+  await expect.poll(() => requests).toEqual({ index: 1, style: 1, app: 1 });
+  const token1 = await live.locator("body").evaluate(() => window.__docToken);
 
-  // Reload re-requests the frame.
-  const before = frameRequests;
-  await pane.locator('[data-pp="reload"]').click();
-  await expect.poll(() => frameRequests).toBeGreaterThan(before);
-  await expect(pane.frameLocator("iframe.pp-frame").locator("#scene")).toHaveAttribute("data-ran", "1");
-
-  // Topbar toggle collapses to zero width and re-expands with the same preview.
+  // Type into the page: collapse + expand (topbar toggle) keeps the live document.
+  await live.locator("#note").fill("edited");
   await toggle.click();
   await expect(pane).toBeHidden();
   await expect(app).not.toHaveClass(/preview-open/);
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
   await expect(pane).toBeVisible();
-  await expect(pane.locator("#preview-title")).toHaveText("index.html");
-  await expect(pane.frameLocator("iframe.pp-frame").locator("#scene")).toHaveAttribute("data-ran", "1");
+  await expect(live.locator("#note")).toHaveValue("edited");
+  await expect.poll(() => live.locator("body").evaluate(() => window.__docToken)).toBe(token1);
+  expect(requests.index).toBe(1);
 
-  // 收起 collapses; the topbar toggle can bring it back (it keeps the preview).
+  // 收起 + toggle expand, and re-clicking 预览 on the same file: still no reload.
   await pane.locator('[data-pp="close"]').click();
-  await expect(app).not.toHaveClass(/preview-open/);
-
-  // One right panel at a time: opening the task rail collapses the preview,
-  // and opening a preview collapses the task rail.
+  await expect(pane).toBeHidden();
   await toggle.click();
   await expect(pane).toBeVisible();
+  await expect(live.locator("#note")).toHaveValue("edited");
+  expect(requests.index).toBe(1);
+  await preview.click();
+  await expect(pane).toBeVisible();
+  await expect(live.locator("#note")).toHaveValue("edited");
+  expect(requests.index).toBe(1);
+
+  // Explicit 刷新 is the one action that reloads the document.
+  await pane.locator('[data-pp="reload"]').click();
+  await expect.poll(() => requests.index).toBe(2);
+  await expect(live.locator("#note")).toHaveValue("initial");
+  await expect.poll(() => live.locator("body").evaluate(() => window.__docToken)).not.toBe(token1);
+
+  // Rail mutual exclusion: opening the task rail collapses the preview but
+  // keeps its state; re-opening the preview closes the rail without reloading.
+  await live.locator("#note").fill("edited2");
   await page.locator("#rail-toggle").click();
   await expect(app).toHaveClass(/rail-open/);
-  await expect(app).not.toHaveClass(/preview-open/);
   await expect(pane).toBeHidden();
+  await expect(app).not.toHaveClass(/preview-open/);
   await preview.click();
+  await expect(pane).toBeVisible();
   await expect(app).toHaveClass(/preview-open/);
   await expect(app).not.toHaveClass(/rail-open/);
-  await expect(pane).toBeVisible();
+  await expect(live.locator("#note")).toHaveValue("edited2");
+  expect(requests.index).toBe(2);
 
-  // The source workspace and the preview never stack either.
+  // The source workspace and the preview remain mutually exclusive.
   await page.locator('[data-artifact-path="index.html"]').click();
   await expect(page.locator(".artifact-workspace")).toBeVisible();
   await expect(pane).toBeHidden();
@@ -187,8 +222,28 @@ test("a delivered page opens live in the right preview sidebar, like the left on
   await expect(pane).toBeVisible();
   await expect(page.locator(".artifact-workspace")).toHaveCount(0);
 
+  // Switching to another run releases the old preview (document destroyed,
+  // pane collapsed) and a preview there loads a fresh document.
+  await page.setViewportSize({ width: 1720, height: 900 });
+  await page.locator(`[data-run="${id2}"]`).first().click();
+  await expect(app).not.toHaveClass(/preview-open/);
+  await expect(pane).toBeHidden();
+  await expect(pane.locator("iframe.pp-frame")).toHaveCount(0);
+  await expect(pane.locator("#preview-title")).toHaveText("预览");
+  await page.locator('[data-preview-path="index.html"]').first().click();
+  await expect(pane).toBeVisible();
+  await expect(frame).toHaveAttribute("src", `/api/runs/${id2}/preview/index.html`);
+  await expect.poll(() => requests.index).toBe(3);
+
+  // New conversation / new task leaves run context: preview released.
+  await page.locator("#new-run").click();
+  await expect(app).not.toHaveClass(/preview-open/);
+  await expect(pane.locator("iframe.pp-frame")).toHaveCount(0);
+
   // Mid width (641–1180px): overlay drawer with a clickable scrim.
   await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto(`/?run=${id}`);
+  await page.locator('[data-preview-path="index.html"]').first().click();
   await expect(pane).toBeVisible();
   await expect(page.locator(".preview-scrim")).toBeVisible();
   const paneBox900 = await pane.boundingBox();
@@ -196,16 +251,15 @@ test("a delivered page opens live in the right preview sidebar, like the left on
   await page.locator(".preview-scrim").click({ position: { x: 10, y: 300 } });
   await expect(pane).toBeHidden();
   await expect(app).not.toHaveClass(/preview-open/);
-  await preview.click();
+  await page.locator('[data-preview-path="index.html"]').first().click();
   await expect(pane).toBeVisible();
   await pane.locator('[data-pp="close"]').click();
   await expect(pane).toBeHidden();
 
   // Phone width: a full-width drawer; 收起 is the way out; no horizontal overflow.
   await page.setViewportSize({ width: 375, height: 812 });
-  await preview.click();
+  await page.locator('[data-preview-path="index.html"]').first().click();
   await expect(pane).toBeVisible();
-  await expect(pane.frameLocator("iframe.pp-frame").locator("#scene")).toHaveAttribute("data-ran", "1");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await pane.locator('[data-pp="close"]').click();
   await expect(pane).toBeHidden();

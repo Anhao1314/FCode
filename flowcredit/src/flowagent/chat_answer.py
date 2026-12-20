@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 import time
 from typing import Any, Iterator
 
@@ -32,6 +33,7 @@ from .chat_usage import AnswerAccounting
 from .core.contracts import AgentError
 from .core.context_budget import fit_chat_history, measure_request, policy_from_env
 from .pacing import pace_key, reserve_slot
+from .preview_contract import preview_matches, preview_problem
 from .tools.base import EFFECT_READ, validate_arguments
 from .tools.bounds import json_preview
 from .tools.trust import trust_for_tool
@@ -60,12 +62,155 @@ def _max_tool_rounds() -> int:
 MAX_CHAIN_RESULT_CHARS = 16_000
 
 
+def _json_len(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
+_IDENTITY_KEYS = (
+    "path", "bytes", "changed", "sha256_after", "sha256_before", "commit",
+    "status", "created", "append", "computed", "lines_added", "lines_removed",
+    "additions", "removals", "content_chars", "chunk_chars", "content_sha256",
+    "format", "kind", "name", "error",
+)
+
+
+def _fit_json_prefix(out: dict[str, Any], key: str, text: str, ceiling: int) -> int | None:
+    """Longest prefix of ``text`` whose JSON length stays within ``ceiling``."""
+    base = dict(out)
+    base[key] = ""
+    if _json_len(base) > ceiling:
+        return None
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        candidate = dict(out)
+        candidate[key] = text[:mid]
+        if _json_len(candidate) <= ceiling:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def _structured_bound(value: dict[str, Any], limit: int) -> tuple[dict[str, Any], str, bool]:
+    """Bound a structured record without losing its identity/evidence fields.
+
+    Every serialized layer stays valid JSON and <= ``limit``: identity fields
+    are added first (long ones shortened by binary search), then other small
+    fields while they fit, then large free-text/nested fields share whatever
+    room is left. Fields that cannot fit are dropped rather than raw-slicing
+    the serialized JSON. ``truncated`` and ``original_chars`` record the fact.
+    """
+    full = json.dumps(value, ensure_ascii=False, default=str)
+    if len(full) <= limit:
+        return value, full, False
+    out: dict[str, Any] = {"truncated": True, "original_chars": len(full)}
+    small: list[tuple[str, Any]] = []
+    big: list[tuple[str, str]] = []
+
+    # Identity fields first: scalar/short ones in priority order, then long
+    # strings (e.g. a very long path) fitted into what remains.
+    identity_keys = [key for key in _IDENTITY_KEYS if key in value]
+    for key in identity_keys:
+        item = value[key]
+        if isinstance(item, str) and len(item) <= 120:
+            candidate = dict(out)
+            candidate[key] = item
+            if _json_len(candidate) <= limit:
+                out[key] = item
+        elif isinstance(item, (int, float, bool, type(None))):
+            candidate = dict(out)
+            candidate[key] = item
+            if _json_len(candidate) <= limit:
+                out[key] = item
+        elif not isinstance(item, str):
+            encoded = json.dumps(item, ensure_ascii=False, default=str)
+            if len(encoded) <= 160:
+                candidate = dict(out)
+                candidate[key] = item
+                if _json_len(candidate) <= limit:
+                    out[key] = item
+            else:
+                big.insert(0, (key, encoded))
+    for key in identity_keys:
+        item = value[key]
+        if isinstance(item, str) and len(item) > 120:
+            prefix = _fit_json_prefix(out, key, item, limit)
+            if prefix is not None:
+                out[key] = item[:prefix]
+
+    # Other fields: small scalars/containers keep their original order; large
+    # strings/containers wait for the remaining room.
+    for key, item in value.items():
+        if key in _IDENTITY_KEYS or key in ("truncated", "original_chars"):
+            continue
+        if isinstance(item, str) and len(item) > 120:
+            big.append((key, item))
+        elif isinstance(item, (str, int, float, bool, type(None))):
+            small.append((key, item))
+        else:
+            encoded = json.dumps(item, ensure_ascii=False, default=str)
+            if len(encoded) > 160:
+                big.append((key, encoded))
+            else:
+                small.append((key, item))
+    for key, item in small:
+        candidate = dict(out)
+        candidate[key] = item
+        if _json_len(candidate) <= limit:
+            out[key] = item
+
+    # Large fields share what remains; reserve each later key's minimal JSON
+    # overhead so every large field can keep at least a useful prefix.
+    for index, (key, text) in enumerate(big):
+        if key in out:
+            continue
+        remaining_keys = [name for name, _ in big[index + 1:] if name not in out]
+        reserved = sum(len(json.dumps(name, ensure_ascii=False)) + 4 for name in remaining_keys) + 4
+        ceiling = limit - reserved
+        base = dict(out)
+        base[key] = ""
+        if _json_len(base) > ceiling:
+            continue
+        prefix = _fit_json_prefix(out, key, text, ceiling)
+        if prefix is None:
+            continue
+        out[key] = text[:prefix]
+
+    # Final safety guard: trim only string field values, never the outer JSON.
+    guard = 0
+    while _json_len(out) > limit and guard < 128:
+        guard += 1
+        candidates = [name for name in out
+                      if name not in ("truncated", "original_chars")
+                      and isinstance(out[name], str) and out[name]]
+        if not candidates:
+            break
+        key = max(candidates, key=lambda name: len(out[name]))
+        overflow = _json_len(out) - limit
+        keep = max(0, len(out[key]) - max(1, overflow))
+        if keep:
+            out[key] = out[key][:keep]
+        else:
+            del out[key]
+    text = json.dumps(out, ensure_ascii=False, default=str)
+    return out, text, True
+
+
 def _bounded_value(value: Any, limit: int) -> tuple[Any, str, bool]:
-    """Return ``(bounded_value, json_text, truncated)`` without full dumps."""
+    """Return ``(bounded_value, json_text, truncated)`` with valid JSON text."""
+    if isinstance(value, dict):
+        return _structured_bound(value, limit)
     text, chars, truncated = json_preview(value, limit)
     if not truncated:
         return value, text, False
-    return {"truncated": True, "chars": chars, "preview": text[:limit]}, text[:limit], True
+    # Wrap a large scalar/list preview as a JSON object so the model-facing
+    # text is parseable and the whole serialization (not just the preview
+    # fragment) stays within the requested budget.
+    base: dict[str, Any] = {"truncated": True, "chars": chars}
+    prefix = _fit_json_prefix({**base, "preview": ""}, "preview", text, limit)
+    bounded = {**base, "preview": text[:prefix if prefix is not None else 0]}
+    return bounded, json.dumps(bounded, ensure_ascii=False, default=str), True
 
 
 def _preview(value: Any, limit: int = MAX_RESULT_CHARS) -> Any:
@@ -75,10 +220,20 @@ def _preview(value: Any, limit: int = MAX_RESULT_CHARS) -> Any:
 
 
 def _bounded_result(value: Any) -> tuple[Any, Any, str, bool]:
-    """Bound one chat tool result for SSE/model and for the durable chain."""
-    preview, model_text, _ = _bounded_value(value, MAX_RESULT_CHARS)
-    stored, _stored_text, truncated = _bounded_value(value, MAX_CHAIN_RESULT_CHARS)
-    return preview, stored, model_text, truncated
+    """Bound one chat tool result for SSE/model and for the durable chain.
+
+    Both projections keep identity/evidence fields; only free text shrinks
+    (``_bounded_value``). ``result_truncated`` is the chain's notice that a
+    projection was bounded — the stored chain copy can still hold the full
+    record when it fits its own 16k budget.
+    """
+    preview, model_text, preview_truncated = _bounded_value(value, MAX_RESULT_CHARS)
+    stored, _stored_text, stored_truncated = _bounded_value(value, MAX_CHAIN_RESULT_CHARS)
+    return preview, stored, model_text, (preview_truncated or stored_truncated)
+
+
+class _TurnStopped(Exception):
+    """A cooperative cancellation boundary, before any further dispatch."""
 
 
 class AnswerStream:
@@ -103,12 +258,17 @@ class AnswerStream:
         self.usage: dict[str, Any] = {}
         self.finish_reason = ""
         self.finalised = False
+        self.stop_requested = threading.Event()
         #: Ordered answer content: {"type":"text","text"} / {"type":"tool",...}
         self.blocks: list[dict[str, Any]] = []
         self.round_usages: list[dict[str, Any]] = []
         self.tool_rounds = 0
 
     # ------------------------------------------------------------------ lifecycle
+
+    def _check_stop(self) -> None:
+        if self.stop_requested.is_set():
+            raise _TurnStopped
 
     def events(self) -> Iterator[dict[str, Any]]:
         try:
@@ -185,14 +345,20 @@ class AnswerStream:
         except AgentError as error:
             yield from self._budget_error(error)
             return
-        yield self._start_event()
-        yield from self._wait_for_slot()
         try:
+            yield self._start_event()
+            self._check_stop()
+            yield from self._wait_for_slot()
+            self._check_stop()
             if tool_ctx is not None:
                 yield from self._tool_loop(messages, tool_ctx)
             else:
                 yield from self._consume(messages)
+            self._check_stop()
             yield self._complete()
+        except _TurnStopped:
+            self._cancel()
+            yield {"type": "stopped", "assistant_id": self.assistant_id, "blocks": list(self.blocks)}
         except Exception as error:  # noqa: BLE001 — malformed provider chunks are errors
             yield self._stream_error(error)
         finally:
@@ -243,7 +409,7 @@ class AnswerStream:
 
     def _start_event(self) -> dict[str, Any]:
         return {
-            "type": "start",
+            "type": "start", "can_stop": True,
             "thread_id": self.thread_id,
             "thread_title": self.thread.objective or "新对话",
             "user": self.service._public_message(self.user_message),
@@ -266,7 +432,8 @@ class AnswerStream:
             yield {"type": "wait", "seconds": int(wait + 0.999), "provider": self.config.label}
             remaining = wait
             while remaining > 0:
-                time.sleep(min(0.25, remaining))
+                if self.stop_requested.wait(min(0.25, remaining)):
+                    raise _TurnStopped
                 remaining -= 0.25
 
     # ------------------------------------------------------------------ content
@@ -284,6 +451,7 @@ class AnswerStream:
         """Single-pass text turn (providers without tool support)."""
         round_started = time.monotonic()
         for item in self.provider.stream(messages):
+            self._check_stop()
             if "delta" in item:
                 chunk = str(item["delta"])
                 self._append_text(chunk)
@@ -373,6 +541,7 @@ class AnswerStream:
         tool_defs = tool_ctx["tool_defs"]
         max_rounds = _max_tool_rounds()
         for round_index in range(1, max_rounds + 1):
+            self._check_stop()
             messages = repair_tool_protocol(messages)
             if round_index > 1:
                 self._check_context(messages, tool_defs, round_index)
@@ -388,6 +557,7 @@ class AnswerStream:
             round_text_parts: list[str] = []
             calls: list[dict[str, Any]] = []
             for item in self.provider.stream(messages, tools=tool_defs):
+                self._check_stop()
                 if "delta" in item:
                     chunk = str(item["delta"])
                     self._append_text(chunk)
@@ -405,6 +575,7 @@ class AnswerStream:
                 elif "finish_reason" in item:
                     self.finish_reason = str(item["finish_reason"])
             self._settle_round(round_started, "".join(round_text_parts))
+            self._check_stop()
             if not calls:
                 return
             if len(calls) > MAX_CALLS_PER_ROUND:
@@ -417,6 +588,7 @@ class AnswerStream:
             tool_messages: list[dict[str, Any]] = []
             seen_call_ids = used_tool_call_ids(messages)
             for position, call in enumerate(calls):
+                self._check_stop()
                 call_id = str(call.get("id") or "").strip()
                 if not call_id or call_id in seen_call_ids:
                     fallback = f"call_{round_index}_{position}"
@@ -457,6 +629,7 @@ class AnswerStream:
                     "arguments": arguments, "round": round_index,
                     "assistant_id": self.assistant_id,
                 }
+                self._check_stop()
                 # 参数先解析：坏参数在审批/执行前就被拒（可修复错误）。
                 try:
                     parsed = json.loads(arguments or "{}")
@@ -519,25 +692,30 @@ class AnswerStream:
                 )
                 if needs_approval:
                     preview = approval_preview(tool_ctx, name, parsed)
-                    approval_id = f"ap-{round_index}-{position}-{call_id[:8]}"
-                    self._append_chain("chat_tool_approval", {
-                        "call_id": call_id, "name": name, "round": round_index,
-                        "arguments": arguments, "preview": _preview(preview, 2000),
-                        "mode": self.approval_mode,
-                    })
-                    yield {
-                        "type": "tool_approval", "approval_id": approval_id,
-                        "call_id": call_id, "name": name, "arguments": arguments,
-                        "preview": _preview(preview, 2000), "round": round_index,
-                        "mode": self.approval_mode,
-                        "assistant_id": self.assistant_id,
-                    }
-                    decision = self.service.request_tool_approval(
-                        self.thread_id, approval_id,
-                        {"call_id": call_id, "name": name, "arguments": arguments,
-                         "preview": preview},
-                        timeout=300.0,
-                    )
+                    payload = {"call_id": call_id, "name": name, "arguments": arguments,
+                               "preview": preview}
+                    with self.service.pending_approval(
+                        self.thread_id, self.assistant_id, payload,
+                    ) as approval_id:
+                        self._check_stop()
+                        approval = {
+                            "approval_id": approval_id, "call_id": call_id, "name": name,
+                            "arguments": arguments, "preview": _preview(preview, 2000),
+                            "round": round_index, "mode": self.approval_mode,
+                            "can_remember": bool(rkey),
+                        }
+                        self._append_chain("chat_tool_approval", approval)
+                        block["status"] = "awaiting"
+                        yield {"type": "tool_approval", **approval, "assistant_id": self.assistant_id}
+                        while True:
+                            decision = self.service.request_tool_approval(
+                                self.thread_id, approval_id, payload,
+                            )
+                            if decision is not None:
+                                break
+                            # Give the SSE writer a chance to detect a closed
+                            # tab without a worker thread or a new tool event.
+                            yield {"type": "approval_wait", "assistant_id": self.assistant_id}
                     self._append_chain("chat_tool_decision", {
                         "approval_id": approval_id, "call_id": call_id,
                         "allow": bool(decision.get("allow")),
@@ -561,27 +739,78 @@ class AnswerStream:
                                 "code": "OPERATOR_DENIED",
                                 "message": reason_text or "操作员拒绝了这个工具调用",
                             }
-                        block.update(status="denied", error=error_info)
+                        status = "cancelled" if reason_text == "stream cancelled" else "denied"
+                        block.update(status=status, error=error_info)
                         self._append_chain("chat_tool_result", {
                             "call_id": call_id, "name": name, "round": round_index,
-                            "status": "denied", "error": error_info,
+                            "status": status, "error": error_info,
                         })
-                        yield {"type": "tool_result", "call_id": call_id, "status": "error",
+                        yield {"type": "tool_result", "call_id": call_id,
+                               "status": "cancelled" if status == "cancelled" else "error",
                                "error": error_info, "round": round_index,
                                "assistant_id": self.assistant_id}
+                        if status == "cancelled":
+                            raise _TurnStopped
                         tool_messages.append({
                             "role": "tool", "tool_call_id": call_id,
                             "content": f"ERROR {error_info['code']}: {error_info['message']}",
                         })
                         continue
-                    if decision.get("remember") and rkey:
-                        # 空键 = 不可记忆（terminal 等）：存进去等于放行后续一切调用
-                        self.remembered.add(rkey)
+                remember_after = ""
+                if needs_approval and name in ("write_file", "edit_file"):
+                    # Both write and edit approvals bind a pre-state. A preview
+                    # that never established one cannot authorize execution, and
+                    # a target that drifted while waiting is refused: the model
+                    # must look again and produce a fresh proposal/preview.
+                    problem = preview_problem(preview)
+                    code = ""
+                    message = ""
+                    if problem:
+                        code = "TOOL_PREVIEW_UNAVAILABLE"
+                        message = (f"审批预览未建立有效前置状态（{problem}），本次批准不生效；"
+                                   "请重新提案生成新预览")
+                    else:
+                        current = approval_preview(tool_ctx, name, parsed)
+                        current_problem = preview_problem(current)
+                        if current_problem or not preview_matches(preview, current):
+                            reason = current_problem or "目标文件内容在审批期间发生了变化"
+                            code = "TOOL_PRECONDITION_CHANGED"
+                            message = (f"审批后文件状态已变，本次写入未执行（{reason}）；"
+                                       "请重新读取文件后再提案")
+                    if code:
+                        error_info = {"code": code, "message": message}
+                        block.update(status="error", error=error_info)
+                        self._append_chain("chat_tool_result", {
+                            "call_id": call_id, "name": name, "round": round_index,
+                            "status": "error", "error": error_info,
+                        })
+                        yield {"type": "tool_result", "call_id": call_id,
+                               "status": "error", "error": error_info,
+                               "round": round_index, "assistant_id": self.assistant_id}
+                        tool_messages.append({
+                            "role": "tool", "tool_call_id": call_id,
+                            "content": f"ERROR {error_info['code']}: {error_info['message']}",
+                        })
+                        continue
+                if needs_approval and decision.get("remember") and rkey:
+                    # 空键 = 不可记忆（terminal 等）：存进去等于放行后续一切调用。
+                    # 记忆只在预览/前置状态校验通过后生效；执行失败则回滚。
+                    remember_after = rkey
+                # Stop is cooperative. A dispatched operation keeps its real
+                # result, while later tools and provider rounds cannot start.
+                self._check_stop()
+                newly_remembered = False
+                if remember_after:
+                    newly_remembered = remember_after not in self.remembered
+                    self.remembered.add(remember_after)
+                block["status"] = "running"
                 observation, error = execute_chat_tool(
                     registry, permissions, self.accounting.budget, name, parsed,
                     tool_call_id=f"tc-{call_id}",
                 )
                 if error is not None and error.get("outcome") == "unknown":
+                    if newly_remembered:
+                        self.remembered.discard(remember_after)
                     # 与 Work 同一条规则（runtime.tool_outcome）：调用已分发但结果
                     # 无法证明——不得当成失败继续，也不得让模型换个说法重发。
                     # 回合在这里终止，链上留下可对账的未知事件与终态码。
@@ -610,6 +839,8 @@ class AnswerStream:
                                  "outcome": "unknown"},
                     )
                 if error is not None:
+                    if newly_remembered:
+                        self.remembered.discard(remember_after)
                     block.update(status="error", error=error)
                     self._append_chain("chat_tool_result", {
                         "call_id": call_id, "name": name, "round": round_index,
@@ -646,7 +877,7 @@ class AnswerStream:
                     }
                     tool_messages.append({
                         "role": "tool", "tool_call_id": call_id,
-                        "content": model_text[:MAX_RESULT_CHARS],
+                        "content": model_text,
                     })
             messages.append({
                 "role": "assistant", "content": "", "tool_calls": tool_calls_payload,
@@ -801,20 +1032,20 @@ class AnswerStream:
         }
 
     def _cancel(self) -> None:
-        # A stream closed while a tool block is still "running" never dispatched
-        # or never got a terminal result; close it explicitly so the chain does
-        # not leave an open call waiting for restart recovery.
+        # Only a pending approval proves non-dispatch here. Preserve outcomes
+        # already observed (including unknown) instead of rewriting history.
         for block in self.blocks:
-            if block.get("type") != "tool" or block.get("status") != "running":
+            if block.get("type") != "tool" or block.get("status") not in ("running", "awaiting"):
                 continue
+            waiting = block["status"] == "awaiting"
             error_info = {
-                "code": "CHAT_CANCELLED",
-                "message": "对话流已取消，此工具调用未完成",
+                "code": "APPROVAL_CANCELLED" if waiting else "CHAT_CANCELLED",
+                "message": "审批已取消，工具调用未执行" if waiting else "对话流已取消，此工具调用未完成",
             }
-            block.update(status="error", error=error_info)
+            block.update(status="cancelled" if waiting else "error", error=error_info)
             self._append_chain("chat_tool_result", {
                 "call_id": block.get("call_id"), "name": block.get("name"),
-                "round": block.get("round"), "status": "error", "error": error_info,
+                "round": block.get("round"), "status": block["status"], "error": error_info,
             })
         detail = {
             "assistant_id": self.assistant_id,
@@ -828,3 +1059,4 @@ class AnswerStream:
         if self.blocks:
             detail["blocks"] = list(self.blocks)
         self.service._append(self.thread, "chat_cancelled", detail)
+        self.finalised = True

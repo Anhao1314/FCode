@@ -4,7 +4,13 @@
  * a sandboxed frame, or an image/video/audio file. The frame never gets the
  * console's origin: scripts run, but nothing in the preview can read console
  * data (the server sends the sandbox CSP; the iframe repeats it).
- * Pure helpers live in core/preview-target.js; this file is the DOM shell. */
+ * Pure helpers live in core/preview-target.js; this file is the DOM shell.
+ *
+ * Lifecycle: the stage is repainted only when the rendered key
+ * (`runId + path`) changes or the user asks for an explicit refresh, so
+ * collapse/expand, the topbar toggle and re-clicking 预览 on the same file keep
+ * the live document (input, script state, playback) intact. Switching to a
+ * different run or leaving run context releases the document (`retainRun`). */
 import { previewKind, previewUrl, validPreviewPath } from "../core/preview-target.js";
 
 const WIDTH_KEY = "fa.previewWidth";
@@ -13,6 +19,17 @@ const DEFAULT_WIDTH = 600, MIN_WIDTH = 360, MAX_WIDTH = 960;
 export const PREVIEW_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-downloads";
 const EMPTY_HTML = '<p class="pp-empty">还没有打开预览：在产物条目上点「预览」，或从顶栏随时展开这个侧栏。</p>';
 const validRunId = id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+
+//: The identity of a rendered preview document. Pure, so node:test can pin it.
+export function previewKey(runId, path) {
+  return runId && path ? `${runId}\u0000${path}` : "";
+}
+
+//: Whether the stage must be repainted: only a different document or an
+//: explicit refresh; collapse/expand and the same file are a no-op.
+export function shouldRepaint(renderedKey, nextKey, { force = false } = {}) {
+  return !!force || String(renderedKey || "") !== String(nextKey || "");
+}
 
 export function previewStageHtml(kind, url, path, esc) {
   if (kind === "html") {
@@ -39,6 +56,8 @@ export function createPreviewPane({ onOpen, onCollapse } = {}) {
   const resizer = document.getElementById("preview-resizer");
   const toggle = document.getElementById("preview-toggle");
   let current = null;
+  //: Key of the document currently mounted in #pp-stage ("" = empty state).
+  let rendered = "";
   let preferredWidth = DEFAULT_WIDTH;
 
   function viewportMaxWidth() {
@@ -82,40 +101,78 @@ export function createPreviewPane({ onOpen, onCollapse } = {}) {
     toggle?.setAttribute("aria-expanded", String(open));
     if (open) { applyWidth(false); onOpen?.(); } else { onCollapse?.(); }
   }
-  function paint() {
-    if (!stage) return;
+  function updateHeader() {
+    if (!title) return;
     if (!current) {
-      stage.dataset.previewKind = "";
-      stage.innerHTML = EMPTY_HTML;
-      if (title) title.textContent = "预览";
+      title.textContent = "预览";
       if (reload) reload.disabled = true;
       if (external) { external.hidden = true; external.removeAttribute("href"); }
       return;
     }
-    stage.dataset.previewKind = current.kind;
-    stage.innerHTML = previewStageHtml(current.kind, current.url, current.path, escText);
-    if (title) title.textContent = current.path;
+    title.textContent = current.path;
     if (reload) reload.disabled = false;
     if (external) { external.hidden = false; external.setAttribute("href", current.url); }
+  }
+  function paint({ force = false } = {}) {
+    if (!stage) return;
+    const key = previewKey(current?.runId, current?.path);
+    const mounted = !!stage.querySelector(".pp-frame, .pp-media");
+    if (!shouldRepaint(rendered, key, { force }) && (key === "" || mounted)) {
+      // Same document already mounted: keep the live frame and its state,
+      // only make sure the header reflects it.
+      updateHeader();
+      return;
+    }
+    stage.dataset.previewKind = current ? current.kind : "";
+    if (!current) {
+      stage.innerHTML = EMPTY_HTML;
+      rendered = "";
+      updateHeader();
+      return;
+    }
+    stage.innerHTML = previewStageHtml(current.kind, current.url, current.path, escText);
+    rendered = key;
+    updateHeader();
   }
   function open(runId, path) {
     if (!validRunId(runId) || !validPreviewPath(path)) return;
     const kind = previewKind(path);
     const url = previewUrl(runId, path);
     if (!kind || !url) return;
-    current = { runId, path, kind, url };
-    paint();
+    const same = !!current && current.runId === runId && current.path === path;
+    if (!same) current = { runId, path, kind, url };
+    paint();  // idempotent: re-clicking 预览 on the open file keeps its state
     setOpen(true);
   }
-  // Collapse keeps the loaded preview so the toggle (or a button) can bring it back.
+  // Collapse keeps the loaded preview (and its live document) so the toggle or
+  // a 预览 button can bring it back without reloading.
   function close() { setOpen(false); }
   function toggleOpen() {
     if (isOpen()) { close(); return; }
-    paint();
+    paint();  // no-op when a preview is mounted; placeholder only when empty
     setOpen(true);
   }
+  // Explicit refresh: the one action that rebuilds the document.
+  function refresh() { if (current) paint({ force: true }); }
+  // Release the mounted document without changing the open/closed state.
+  function clear() {
+    if (!current && !rendered && !stage?.querySelector(".pp-frame, .pp-media")) return false;
+    current = null;
+    paint();  // key "" differs from rendered → placeholder, old frame destroyed
+    return true;
+  }
+  // Keep the preview only while the shown context is this run: returning true
+  // means the old document was released (and the pane collapsed — the panel
+  // belongs to the run it was opened for).
+  function retainRun(runId) {
+    if (!current) return false;
+    if (runId && current.runId === runId) return false;
+    clear();
+    close();
+    return true;
+  }
   toggle?.addEventListener("click", toggleOpen);
-  reload?.addEventListener("click", () => { if (current) paint(); });
+  reload?.addEventListener("click", refresh);
   frame?.querySelector('[data-pp="close"]')?.addEventListener("click", close);
   document.querySelectorAll("[data-preview-close]").forEach(node => node.addEventListener("click", close));
   frame?.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
@@ -151,5 +208,5 @@ export function createPreviewPane({ onOpen, onCollapse } = {}) {
     resizer.addEventListener("pointerup", up);
     resizer.addEventListener("pointercancel", up);
   });
-  return { open, close, toggle: toggleOpen, isOpen };
+  return { open, close, toggle: toggleOpen, isOpen, refresh, clear, retainRun, renderedKey: () => rendered };
 }

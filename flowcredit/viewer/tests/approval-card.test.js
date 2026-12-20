@@ -68,6 +68,10 @@ test("approvalDiffHtml:按行分类着色;沙箱拒绝时如实显示错误", ()
   const denied = approvalDiffHtml({ error: "SANDBOX DENY" });
   assert.ok(denied.includes("预览被沙箱拒绝"));
   assert.ok(denied.includes("SANDBOX DENY"));
+  // Chat-style preview_error is shown by the same card.
+  const chatDenied = approvalDiffHtml({ preview_error: "预览超限 <x>" });
+  assert.ok(chatDenied.includes("预览被沙箱拒绝"));
+  assert.ok(chatDenied.includes("预览超限 &lt;x&gt;"));
 });
 
 test("approvalImpactHtml:影响对象命中目标键,空值行被过滤,值转义", () => {

@@ -856,6 +856,36 @@ class RunControl:
         self._publish()
         return task, approval
 
+    def _approval_preview_failure(self, approval, tool: str, step: dict):
+        """Why this write/edit approval cannot be honored (None = valid).
+
+        A preview that failed or never established a pre-state cannot authorize
+        execution; a preview whose target/pre-state/proposed bytes changed is
+        refused as well. Both write_file and edit_file share this contract.
+        """
+        if tool not in ("write_file", "edit_file") or self.preview is None:
+            return None
+        from flowagent.preview_contract import preview_matches, preview_problem
+
+        previous = approval.get("preview") if isinstance(approval, dict) else None
+        problem = preview_problem(previous)
+        if problem:
+            return ("TOOL_PREVIEW_UNAVAILABLE",
+                    f"审批预览未建立有效前置状态（{problem}）；本次批准不生效，请重新提案生成新预览")
+        try:
+            fresh = self.preview(tool, step.get("arguments") or {})
+        except Exception as error:  # noqa: BLE001 — cannot confirm the pre-state
+            return ("TOOL_PRECONDITION_CHANGED",
+                    f"无法重新核对目标文件前置状态：{error}")
+        fresh_problem = preview_problem(fresh)
+        if fresh_problem:
+            return ("TOOL_PRECONDITION_CHANGED",
+                    f"审批后无法重新核对目标文件状态（{fresh_problem}）；本次写入未执行，请重新提案")
+        if not preview_matches(previous, fresh):
+            return ("TOOL_PRECONDITION_CHANGED",
+                    "目标文件内容在审批期间发生了变化；本次写入未执行，请重新读取文件后再提案")
+        return None
+
     def apply_approval_response(self, *, round_no: int, task, step: dict, response: dict):
         """before_tool 的收尾段：提交 granted（回 running）/ denied / aborted。
 
@@ -863,6 +893,7 @@ class RunControl:
         ``{"stop": True}``（操作员停止）/ ``{"code", "reason"}``（拒绝）/ None（放行）。"""
         tool = step["tool"]
         with self._lock:
+            approval = self._approval
             result = dict(response) if response else {"allow": False, "timeout": True}
             self._approval = None
         self._publish()
@@ -880,6 +911,15 @@ class RunControl:
             )
             return task, False, {"stop": True}
         if result.get("allow"):
+            failure = self._approval_preview_failure(approval, tool, step)
+            if failure:
+                code, reason = failure
+                task = self.harness.record(
+                    task,
+                    "approval_denied",
+                    {"round": round_no, "tool": tool, "by": "operator", "code": code},
+                )
+                return task, False, {"code": code, "reason": reason}
             remember_key = self._remember_key(tool, step.get("arguments") or {})
             remember = bool(result.get("remember")) and bool(remember_key)
             task = self.harness.transition(

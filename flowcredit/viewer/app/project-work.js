@@ -373,7 +373,7 @@ export function createProjectWork({ esc }) {
       .filter(file => !media.some(item => item.path === file.path)
         && !htmlFiles.some(item => item.path === file.path))
       .slice(0, 12)
-      .map(file => `<span class="th-delivery-file"><b>${esc(file.status)}</b>${esc(file.path)}</span>`)
+      .map(file => `<span class="th-delivery-file"><b>${esc(file.status)}</b>${esc(file.path)}${artifactButton(file.path, runId)}${previewButton(file.path, runId)}</span>`)
       .join("");
     const qualityHtml = qualityBlockHtml(trace?.project?.quality, runId);
     return `<section class="th-delivery" data-project-delivery aria-label="交付物">

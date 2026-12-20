@@ -457,22 +457,13 @@ def build_general_tools(
                 f"{relative!r} was already written in this run; repair it with "
                 "edit_file, append=true, or pass rewrite=true for a deliberate full replacement",
             )
-        target, _ = sandbox.resolve(str(arguments["path"]))
-        if append and target.is_file():
-            try:
-                existing = sandbox.read(
-                    relative, max_bytes=MAX_WRITE_CHARS,
-                )["content"]
-            except AgentError as error:
-                if error.code == "SANDBOX_FILE_TOO_LARGE":
-                    raise AgentError(
-                        "WRITE_TOO_LARGE_USE_EDIT",
-                        f"{relative!r} is already too large to append within the "
-                        f"{MAX_WRITE_CHARS}-character write cap; use edit_file for a bounded change",
-                    ) from None
-                raise
-            content = existing + content
-        record = sandbox.write(arguments["path"], content)
+        # The same rule as the approval preview (sandbox.effective_write_content):
+        # append merges the existing text and refusals carry identical codes, so
+        # the approved diff cannot drift from the bytes written here.
+        prepared = sandbox.effective_write_content(
+            str(arguments["path"]), content, append=append,
+        )
+        record = sandbox.write(prepared["path"], prepared["content"])
         written_paths.add(str(record.get("path") or relative))
         if rewrite:
             rewritten_paths.add(relative)
@@ -496,11 +487,19 @@ def build_general_tools(
                 "fill the section in several anchored edits, re-adding the "
                 "SECTION anchor comment at the end of each new_text",
             )
-        record = sandbox.edit(
+        # The same rule as the approval preview (sandbox.effective_edit):
+        # the edit is resolved against the current file once and that exact
+        # content is what gets written, with one shared precondition.
+        prepared = sandbox.effective_edit(
             arguments["path"],
             arguments["old_text"],
             new_text,
         )
+        record = sandbox.write(prepared["path"], prepared["content"])
+        record.update({
+            "lines_added": prepared["additions"],
+            "lines_removed": prepared["removals"],
+        })
         record["computed"] = True
         return record
 

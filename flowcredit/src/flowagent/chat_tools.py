@@ -193,17 +193,35 @@ def approval_preview(ctx, name: str, parsed: dict[str, Any]) -> dict[str, Any]:
                 str(parsed.get("new_text") or ""),
             )
         if name == "write_file" and sandbox is not None:
-            import hashlib
             content = str(parsed.get("content") or "")
             path = str(parsed.get("path") or "")
-            info = {
-                "path": path,
-                "content_chars": len(content),
-                "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            append = bool(parsed.get("append"))
+            info: dict[str, Any] = {
+                "path": path, "append": append, "chunk_chars": len(content),
             }
             try:
-                # diff_preview 与 write 同一 jail/归一化——审批所见即所写。
-                info.update(sandbox.diff_preview(path, content))
+                # The preview and the handler share one rule for the bytes that
+                # will be written: append merges the existing text, and refusals
+                # (over-cap, directory, oversized append) carry the same codes.
+                # Approving this card therefore approves exactly what executes;
+                # sha256_before / created are the precondition checked again
+                # right before dispatch in case the file drifts while waiting.
+                prepared = sandbox.effective_write_content(path, content, append=append)
+                info.update({
+                    "path": prepared["path"],
+                    "content_chars": len(prepared["content"]),
+                    "content_sha256": prepared["sha256_after"],
+                    "created": prepared["created"],
+                    "append": append,
+                    "chunk_chars": len(content),
+                    "sha256_before": prepared["sha256_before"],
+                    "precondition": prepared["precondition"],
+                })
+                try:
+                    # diff_preview 与 write 同一 jail/归一化——审批所见即所写。
+                    info.update(sandbox.diff_preview(prepared["path"], prepared["content"]))
+                except AgentError as error:
+                    info["preview_error"] = error.message
             except AgentError as error:
                 info["preview_error"] = error.message
             return info

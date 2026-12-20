@@ -89,10 +89,11 @@ export function approvalSpawnHtml(preview) {
 
 /* write_file / edit_file 审批：主机在执行前算好的真实 git diff，默认展开 */
 export function approvalDiffHtml(preview) {
-  if (preview.error) {
+  const previewFailure = preview.error || preview.preview_error;
+  if (previewFailure) {
     return `<div class="apv-impact">
       <div class="apv-impact-head">写入影响 · 预览被沙箱拒绝</div>
-      <div class="apv-diff"><div class="diff-line err">${esc(preview.error)}</div></div>
+      <div class="apv-diff"><div class="diff-line err">${esc(previewFailure)}</div></div>
     </div>`;
   }
   const lines = String(preview.diff || "").split("\n").map(line => {

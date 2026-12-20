@@ -142,3 +142,103 @@ test("历史对话:权限菜单可键盘切换,下一条消息携带新档位", 
   expect(runtimeErrors).toEqual([]);
   expect(failedResponses).toEqual([]);
 });
+
+async function approvalFor(page, title) {
+  await newChat(page);
+  await page.locator("#composer-ta").fill(title);
+  await page.locator("#composer-ta").press("Enter");
+  const card = page.locator(".chat-tool-approval");
+  await expect(card).toBeVisible();
+  return card;
+}
+
+test("本回合记住同时允许本次写入", async ({ page }) => {
+  const card = await approvalFor(page, "允许并记住");
+  const request = page.waitForRequest(r => r.url().endsWith("/tool-decision"));
+  await card.locator("[data-tool-remember]").click();
+  expect((await request).postDataJSON()).toMatchObject({ allow: true, remember: true });
+  await expect(page.locator(".chat-tool").first()).toContainText("完成");
+});
+
+test("相同模型调用编号的两个窗口可独立拒绝和允许", async ({ page, context }) => {
+  const second = await context.newPage();
+  const a = await approvalFor(page, "第一个窗口");
+  const b = await approvalFor(second, "第二个窗口");
+  const key = card => card.locator("[data-tool-allow]").getAttribute("data-tool-approval");
+  expect(await key(a)).not.toEqual(await key(b));
+  await a.locator("[data-tool-deny]").click();
+  await expect(a).toHaveCount(0);
+  await expect(b).toBeVisible();
+  await b.locator("[data-tool-allow]").click();
+  await expect(second.locator(".chat-tool").first()).toContainText("完成");
+});
+
+test("审批中停止会终止服务端回合并保留未执行记录", async ({ page }) => {
+  const card = await approvalFor(page, "停止等待");
+  const approvalId = await card.locator("[data-tool-allow]").getAttribute("data-tool-approval");
+  const stop = page.waitForResponse(r => r.url().endsWith("/stop"), { timeout: 4000 });
+  await page.locator("#send.stop").click();
+  const response = await stop;
+  expect(response.status()).toBe(202);
+  await expect(card).toHaveCount(0);
+  await expect(page.locator(".chat-msg").last()).toContainText("已停止生成");
+  await expect(page.locator(".chat-msg").last()).toContainText("工具调用未执行");
+  const thread = response.url().slice(0, -"/stop".length);
+  const state = await (await page.request.get(thread)).json();
+  expect(state.messages.at(-1)).toMatchObject({ status: "cancelled" });
+  const late = await page.request.post(thread + "/tool-decision", { data: { approvalId, allow: true } });
+  expect(late.status()).toBe(404);
+});
+
+for (const status of [404, 503]) {
+  test("审批 HTTP " + status + " 后仅在仍待批时恢复按钮", async ({ page }) => {
+    const card = await approvalFor(page, "临时失败");
+    await page.route("**/tool-decision", route => route.fulfill({ status, json: { error: "test" } }), { times: 1 });
+    await card.locator("[data-tool-allow]").click();
+    await expect(card).toContainText("请重新选择", { timeout: 4000 });
+    await expect(card.locator("button:enabled")).toHaveCount(3);
+    await card.locator("[data-tool-deny]").click();
+    await expect(card).toHaveCount(0);
+  });
+}
+
+test("审批页关闭后服务端结束等待，旧请求不再有效", async ({ page, context }) => {
+  const card = await approvalFor(page, "关闭审批页");
+  const approvalId = await card.locator("[data-tool-allow]").getAttribute("data-tool-approval");
+  const thread = (await page.request.get("/api/chat/threads").then(r => r.json())).threads
+    .find(t => t.title === "关闭审批页");
+  const url = "/api/chat/threads/" + thread.id;
+  await page.close();
+  await expect.poll(async () => {
+    const data = await (await context.request.get(url)).json();
+    return data.messages.at(-1).status;
+  }, { timeout: 12000 }).toBe("cancelled");
+  const response = await context.request.post(url + "/tool-status", { data: { approvalId } });
+  expect(await response.json()).toEqual({ pending: false });
+});
+
+test("状态查询断线只允许重新核对，不重发决定", async ({ page }) => {
+  const card = await approvalFor(page, "网络中断");
+  let votes = 0;
+  await page.route("**/tool-decision", route => { votes++; return route.abort(); });
+  await page.route("**/tool-status", route => route.abort(), { times: 1 });
+  await card.locator("[data-tool-allow]").click();
+  await expect(card.locator("[data-tool-allow]")).toHaveCount(0);
+  await card.getByRole("button", { name: "重新核对" }).click();
+  await expect(card.locator("button:enabled")).toHaveCount(3);
+  expect(votes).toBe(1);
+  await page.locator("#send.stop").click();
+  await expect(card).toHaveCount(0);
+});
+
+test("停止请求未送达时保留原回合并允许再次停止", async ({ page }) => {
+  const card = await approvalFor(page, "停止重试");
+  await page.route("**/stop", route => route.fulfill({ status: 503, json: { error: "test" } }), { times: 1 });
+  const stop = page.locator("#send.stop");
+  await stop.click();
+  await expect(stop).toBeEnabled();
+  await expect(card).toBeVisible();
+  await stop.click();
+  await expect(page.locator(".chat-msg").last()).toContainText("已停止生成");
+  await expect(card).toHaveCount(0);
+});

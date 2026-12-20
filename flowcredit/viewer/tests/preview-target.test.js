@@ -4,7 +4,7 @@ import {
   previewButton, previewFrameUrl, previewKind, previewMediaUrl, previewUrl,
   validPreviewPath,
 } from "../core/preview-target.js";
-import { PREVIEW_SANDBOX, previewStageHtml } from "../app/preview-pane.js";
+import { PREVIEW_SANDBOX, previewKey, previewStageHtml, shouldRepaint } from "../app/preview-pane.js";
 
 const esc = value => String(value).replace(/[&<>"']/g, ch => (
   { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
@@ -34,9 +34,17 @@ test("paths are jailed and ids are validated before any URL is built", () => {
   assert.equal(previewUrl("run-1", "tool.py"), "");
 });
 
-test("URLs route HTML to the sandboxed frame and media to byte routes", () => {
-  assert.equal(previewFrameUrl("run-1", "index.html"),
-    "/api/runs/run-1/preview-frame?path=index.html");
+test("URLs route HTML to the sandboxed path route and media to byte routes", () => {
+  assert.equal(previewFrameUrl("run-1", "index.html"), "/api/runs/run-1/preview/index.html");
+  assert.equal(previewFrameUrl("run-1", "pages/about.html"),
+    "/api/runs/run-1/preview/pages/about.html");
+  // The path stays in the URL path, encoded per segment, so a multi-file page
+  // resolves relative assets under the same jailed route.
+  assert.equal(previewFrameUrl("run-1", "pages/页面 一.html"),
+    `/api/runs/run-1/preview/pages/${encodeURIComponent("页面 一")}.html`);
+  assert.equal(previewFrameUrl("run-1", "weird/a#b?c.html"),
+    `/api/runs/run-1/preview/weird/${encodeURIComponent("a#b?c.html")}`);
+  assert.equal(previewUrl("run-1", "index.html"), "/api/runs/run-1/preview/index.html");
   assert.equal(previewUrl("run-1", "shots/a b.png"),
     "/api/runs/run-1/workspace-media?path=shots%2Fa%20b.png");
   assert.equal(previewUrl("run-1", "rendered.avi"),
@@ -57,7 +65,7 @@ test("a preview button is emitted only for valid previewable artifacts", () => {
 });
 
 test("the iframe carries a sandbox without allow-same-origin", () => {
-  const html = previewStageHtml("html", "/api/runs/r/preview-frame?path=index.html", "index.html", esc);
+  const html = previewStageHtml("html", "/api/runs/r/preview/index.html", "index.html", esc);
   assert.match(html, /<iframe /);
   assert.match(html, new RegExp(`sandbox="${PREVIEW_SANDBOX}"`));
   assert.doesNotMatch(PREVIEW_SANDBOX, /allow-same-origin/);
@@ -67,4 +75,20 @@ test("the iframe carries a sandbox without allow-same-origin", () => {
   assert.match(video, /<video [^>]*controls/);
   const audio = previewStageHtml("audio", "/api/runs/r/workspace-media?path=a.mp3", "a.mp3", esc);
   assert.match(audio, /<audio [^>]*controls/);
+});
+
+test("the stage repaints only for a different document or an explicit refresh", () => {
+  assert.equal(previewKey("run-1", "index.html"), "run-1\u0000index.html");
+  assert.equal(previewKey("", "index.html"), "");
+  assert.equal(previewKey("run-1", ""), "");
+  const same = previewKey("run-1", "index.html");
+  // Collapse/expand and same-file re-clicks keep the live document.
+  assert.equal(shouldRepaint(same, same), false);
+  assert.equal(shouldRepaint("", ""), false);
+  // Switching file or run paints a new document; 刷新 forces it.
+  assert.equal(shouldRepaint(same, previewKey("run-1", "other.html")), true);
+  assert.equal(shouldRepaint(same, previewKey("run-2", "index.html")), true);
+  assert.equal(shouldRepaint(same, same, { force: true }), true);
+  // Releasing the preview (empty key) clears the stage.
+  assert.equal(shouldRepaint(same, ""), true);
 });
