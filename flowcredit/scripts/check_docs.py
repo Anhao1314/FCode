@@ -4,6 +4,7 @@ This is deliberately small: it catches the failures that make a README
 lie without turning documentation into a second test suite.
 
 * relative Markdown links must resolve;
+* the root AGENTS.md must fit the runtime instruction loader;
 * current product docs must mention the REA artifact adapter and the audit
   console;
 * stale counts/claims that survived a migration are refused.
@@ -18,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +34,9 @@ def _label(path: Path) -> str:
             return "../" + str(path.relative_to(ROOT.parent))
         except ValueError:
             return str(path)
+
+
+GUIDE = ROOT.parent / "AGENTS.md"
 CURRENT_DOCS = [
     ROOT.parent / "README.md",
     ROOT / "README.md",
@@ -43,7 +48,7 @@ CURRENT_DOCS = [
     ROOT / "docs" / "architecture-map.md",
 ]
 MARKDOWN_FILES = sorted(
-    {*CURRENT_DOCS, *ROOT.glob("docs/**/*.md"), ROOT / "audit-rules" / "README.md"}
+    {GUIDE, *CURRENT_DOCS, *ROOT.glob("docs/**/*.md"), ROOT / "audit-rules" / "README.md"}
 )
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 STALE = (
@@ -83,6 +88,8 @@ def _relative_links(path: Path) -> list[str]:
 def check_links() -> list[str]:
     errors: list[str] = []
     for path in MARKDOWN_FILES:
+        if path == GUIDE and (path.is_symlink() or not path.is_file()):
+            continue  # check_project_guide reports this without following the link
         for target in _relative_links(path):
             resolved = (path.parent / target).resolve()
             if not resolved.exists():
@@ -113,8 +120,28 @@ def check_required_surface() -> list[str]:
     return errors
 
 
+def check_project_guide(path: Path = GUIDE) -> list[str]:
+    """Exercise the production reader without traversing local state or archives."""
+    sys.path.insert(0, str(ROOT / "viewer"))
+    try:
+        from project_instructions import MAX_FILE_CHARS, collect_project_instructions
+    finally:
+        sys.path.pop(0)
+
+    if path.is_symlink() or not path.is_file():
+        return ["AGENTS.md: expected a regular file at the repository root"]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "AGENTS.md").write_bytes(path.read_bytes())
+        loaded = collect_project_instructions(tmp)
+    if not loaded:
+        return ["AGENTS.md: the runtime skipped the file"]
+    if loaded[0].truncated:
+        return [f"AGENTS.md: runtime truncates the guide (limit {MAX_FILE_CHARS} characters)"]
+    return []
+
+
 def main() -> int:
-    errors = [*check_links(), *check_stale_claims(), *check_required_surface()]
+    errors = [*check_project_guide(), *check_links(), *check_stale_claims(), *check_required_surface()]
     if errors:
         for error in errors:
             print(error)

@@ -11,7 +11,7 @@ import sys
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
-ROOT_FILES = {".gitignore", "LICENSE", "README.md", "mcp.json.example"}
+ROOT_FILES = {".gitignore", "AGENTS.md", "LICENSE", "README.md", "mcp.json.example"}
 PROJECT = set(""".github .gitignore GOVERNANCE.md README.md audit-rules audit.py
 computer.json.example config demo.py desktop docs fixtures labs pyproject.toml
 requirements-computer.txt scripts sft src tests viewer""".split())

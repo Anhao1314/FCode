@@ -39,6 +39,20 @@ class DevelopmentBaselineTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             baseline.restore(files, output)
 
+    def test_snapshot_preserves_root_instructions_without_local_handoffs(self):
+        guide = "FCode 协作约定\n".encode("utf-8")
+        (self.root / "AGENTS.md").write_bytes(guide)
+        work = self.root / "flowcredit/work"
+        work.mkdir()
+        (work / "ACTIVE.md").write_text("local")
+        self.names.extend(["AGENTS.md", "flowcredit/work/ACTIVE.md"])
+        digest = baseline.capture(self.root, self.archive)
+        _, files = baseline.read_snapshot(self.archive, digest)
+        self.assertNotIn("flowcredit/work/ACTIVE.md", files)
+        output = self.root / "restored"
+        baseline.restore(files, output)
+        self.assertEqual((output / "AGENTS.md").read_bytes(), guide)
+
     def test_modified_archive(self):
         digest = baseline.capture(self.root, self.archive)
         self.archive.write_bytes(self.archive.read_bytes() + b"extra")
