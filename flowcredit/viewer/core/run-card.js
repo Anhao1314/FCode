@@ -32,36 +32,460 @@ export function modeLabel(mode) {
   return found ? found[1] : RUN_MODES[0][1];
 }
 
+export const DELIVERY_VIEW_VERSION = "fcode.delivery/v1";
+export const DELIVERED_WRITE_NOTE = "已写入 · 未声明质量验证";
+const RECOMPUTED_VERIFICATION_KINDS = new Set([
+  "file-state-recomputed", "git-history-recomputed", "command-result-recomputed",
+]);
+
+function cleanPath(value) {
+  return String(value ?? "").trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
+}
+
+function numeric(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function latestField(list, key) {
+  if (!Array.isArray(list)) return "";
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const value = list[index]?.[key];
+    if (value !== undefined && value !== null && value !== "") return value;
+  }
+  return "";
+}
+
+function latestNumber(list, key) {
+  if (!Array.isArray(list)) return null;
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const value = numeric(list[index]?.[key]);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+export function hasDeliveryView(delivery) {
+  return !!delivery && typeof delivery === "object"
+    && delivery.version === DELIVERY_VIEW_VERSION
+    && Array.isArray(delivery.items);
+}
+
+/* Official fcode.delivery/v1 items are the first source of truth. The
+   frontend only narrows their claims; it never upgrades a state on its own. */
+function deliveryViewItems(delivery, keep) {
+  if (!hasDeliveryView(delivery)) return null;
+  const items = [];
+  for (const raw of delivery.items) {
+    if (!raw || typeof raw !== "object" || typeof raw.path !== "string" || !raw.path) continue;
+    const path = cleanPath(raw.path);
+    if (!path || (keep && !keep({ ...raw, path }))) continue;
+    const expected = raw.expected && typeof raw.expected === "object" ? raw.expected : {};
+    const observed = raw.observed && typeof raw.observed === "object" ? raw.observed : null;
+    const fileState = raw.file_state && typeof raw.file_state === "object" ? raw.file_state : null;
+    const verification = raw.verification && typeof raw.verification === "object" ? raw.verification : {};
+    const history = Array.isArray(raw.history) ? raw.history : [];
+    const evidence = Array.isArray(raw.evidence) ? raw.evidence : [];
+    let state = String(raw.state || "written");
+    if (expected.source === "conflict") state = "conflict";
+    else if (observed && observed.exists === false) state = "deleted";
+    else if (observed && observed.matches === false) state = "changed";
+    else if (state === "verified" && ((fileState && fileState.verified === false)
+      || verification.verified === false)) state = "unverified";
+    const bytes = numeric(expected.bytes) ?? numeric(observed?.bytes)
+      ?? latestNumber(history, "bytes") ?? latestNumber(evidence, "bytes");
+    const commit = String(expected.commit || latestField(history, "commit")
+      || latestField(evidence, "commit") || "");
+    const sha256 = String(expected.sha256 || observed?.sha256
+      || latestField(history, "sha256") || latestField(evidence, "sha256") || "");
+    const openable = !["missing", "deleted"].includes(state)
+      && !(observed && observed.exists === false);
+    items.push({
+      path, bytes, sha256, commit, state,
+      verificationKind: String(verification.kind || ""),
+      verificationSource: String(verification.source || expected.source || ""),
+      verification, fileState, expected, observed, evidence, history,
+      versions: history.length
+        ? history.map(entry => ({
+          sha256: String(entry?.sha256 || ""), bytes: numeric(entry?.bytes),
+          commit: String(entry?.commit || ""), source: String(entry?.source || ""),
+          tool: String(entry?.tool || ""), round: entry?.round ?? null,
+          sequence: entry?.eventSequence ?? null,
+        }))
+        : [{ sha256, bytes, commit, source: String(expected.source || "delivery"), tool: "", round: null, sequence: null }],
+      conflict: state === "conflict",
+      role: String(raw.role || ""),
+      kind: String(raw.kind || ""),
+      required: !!raw.required,
+      deliverableId: String(raw.deliverableId || ""),
+      preview: raw.preview && typeof raw.preview === "object" ? raw.preview : {},
+      status: String(raw.role || ""),
+      source: "delivery-view",
+      openable,
+      verified: state === "verified",
+    });
+  }
+  return items;
+}
+
+function resultVerification(result, path, status) {
+  const terminalOk = !status || status === "succeeded";
+  if (!terminalOk) return { state: "written", verificationKind: "none", verificationSource: "result" };
+  const quality = result?.quality && typeof result.quality === "object" ? result.quality : null;
+  const primary = cleanPath(result?.artifact?.path || result?.path || "");
+  if (quality) {
+    if (quality.status === "pass" && path && path === primary) {
+      return { state: "verified", verificationKind: "motion-quality", verificationSource: "capability" };
+    }
+    if (path && path === primary && ["fail", "unverified"].includes(String(quality.status || ""))) {
+      return { state: "unverified", verificationKind: "motion-quality", verificationSource: "capability" };
+    }
+    return { state: "written", verificationKind: "none", verificationSource: "capability" };
+  }
+  const marker = String(result?.verification || result?.file_state || "");
+  const verified = result?.verified === true
+    || (result?.verified !== false && RECOMPUTED_VERIFICATION_KINDS.has(marker));
+  if (verified) {
+    return {
+      state: "verified",
+      verificationKind: RECOMPUTED_VERIFICATION_KINDS.has(marker) ? marker : "file-state-recomputed",
+      verificationSource: "result",
+    };
+  }
+  return { state: "written", verificationKind: "none", verificationSource: "result" };
+}
+
+function resultFacts(result, { status = "", includeDirectResult = true } = {}) {
+  if (!result || typeof result !== "object") return [];
+  const facts = [];
+  const rows = Array.isArray(result.results)
+    ? result.results.filter(row => row && typeof row === "object")
+    : [];
+  const addResult = (row, fallbackPath = "") => {
+    const path = cleanPath(row.path || fallbackPath);
+    if (!path) return;
+    const verification = resultVerification(result, path, status);
+    facts.push({
+      path,
+      bytes: row.bytes,
+      sha256: row.sha256_after || row.sha256 || "",
+      commit: row.commit || "",
+      status: "文件",
+      source: "result",
+      tool: "",
+      round: null,
+      sequence: null,
+      ...verification,
+    });
+  };
+  const goal = result.goal && typeof result.goal === "object" ? result.goal : null;
+  if (goal) {
+    const verifiedItems = [
+      ...(Array.isArray(goal.verified) ? goal.verified : []),
+      ...(Array.isArray(goal.required) ? goal.required : []),
+    ];
+    for (const item of verifiedItems) {
+      if (!item || typeof item !== "object") continue;
+      const evidence = item.evidence && typeof item.evidence === "object" ? item.evidence : {};
+      const path = cleanPath(evidence.path || item.path);
+      if (!path) continue;
+      const historicVideo = legacyVideo(item);
+      const verified = status === "succeeded" && result.verified !== false
+        && item.status === "verified" && !historicVideo;
+      const delegated = item.status === "delegated";
+      const explicitMiss = status === "succeeded" && ["missing", "unverified"].includes(String(item.status || ""));
+      facts.push({
+        path,
+        bytes: evidence.bytes ?? item.bytes,
+        sha256: evidence.sha256 || item.sha256 || "",
+        commit: evidence.commit || item.commit || "",
+        status: String(item.kind || item.label || "交付物"),
+        source: "goal",
+        tool: "",
+        round: null,
+        sequence: null,
+        state: verified ? "verified" : (delegated ? "delegated" : (explicitMiss ? "unverified" : "written")),
+        verificationKind: historicVideo ? "legacy-video-header" : (verified ? "goal" : "none"),
+        verificationSource: verified ? "goal" : "",
+      });
+    }
+    for (const item of Array.isArray(goal.artifacts) ? goal.artifacts : []) {
+      if (!item || typeof item !== "object" || !item.path) continue;
+      facts.push({
+        path: item.path,
+        bytes: item.bytes,
+        sha256: item.sha256 || "",
+        commit: item.commit || "",
+        status: String(item.kind || "文件"),
+        source: "goal-inventory",
+        tool: "",
+        round: null,
+        sequence: null,
+        state: "written",
+        verificationKind: "none",
+        verificationSource: "",
+      });
+    }
+  }
+  if (rows.length) {
+    for (const row of rows) addResult(row);
+  } else if (includeDirectResult && result.path) {
+    addResult(result);
+  }
+  if (result.artifact && typeof result.artifact === "object" && result.artifact.path) {
+    addResult(result.artifact);
+  }
+  return facts;
+}
+
+function observationFacts(observation, meta = {}) {
+  if (!observation || typeof observation !== "object") return [];
+  const facts = [];
+  const tool = String(observation.tool || "");
+  const result = observation.result && typeof observation.result === "object" ? observation.result : {};
+  const args = observation.arguments && typeof observation.arguments === "object" ? observation.arguments : {};
+  if (["write_file", "edit_file"].includes(tool)) {
+    const rows = Array.isArray(result.results) ? result.results : [result];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      if ((row.changed ?? result.changed) === false) continue;
+      const path = cleanPath(row.path || args.path);
+      if (!path) continue;
+      facts.push({
+        path,
+        bytes: row.bytes ?? result.bytes,
+        sha256: row.sha256_after || row.sha256 || result.sha256_after || result.sha256 || "",
+        commit: row.commit || result.commit || "",
+        status: "文件",
+        source: "observation",
+        tool,
+        state: "written",
+        verificationKind: "none",
+        verificationSource: tool,
+        ...meta,
+      });
+    }
+  }
+  if (tool === "run_command" || tool === "terminal") {
+    const hashes = result.new_hashes;
+    if (hashes && typeof hashes === "object" && !Array.isArray(hashes)) {
+      for (const [key, value] of Object.entries(hashes)) {
+        if (value && typeof value === "object") {
+          if (value.changed === false || !(value.sha256_after || value.sha256)) continue;
+          const path = cleanPath(value.path || key);
+          if (!path) continue;
+          facts.push({
+            path,
+            bytes: value.bytes,
+            sha256: value.sha256 || value.sha256_after || "",
+            commit: value.commit || "",
+            status: "命令产物",
+            source: "command",
+            tool,
+            state: "written",
+            verificationKind: "none",
+            verificationSource: tool,
+            ...meta,
+          });
+        } else if (typeof value === "string" && value) {
+          const path = cleanPath(key);
+          if (!path) continue;
+          facts.push({
+            path, bytes: null, sha256: value, commit: "",
+            status: "命令产物", source: "command", tool,
+            state: "written", verificationKind: "none", verificationSource: tool,
+            ...meta,
+          });
+        }
+      }
+    }
+  }
+  return facts;
+}
+
+function traceObservationFacts(trace) {
+  let facts = [];
+  const rounds = Array.isArray(trace?.rounds) ? trace.rounds : [];
+  for (const round of rounds) {
+    if (!round || typeof round !== "object") continue;
+    const batch = Array.isArray(round.observations) && round.observations.length
+      ? round.observations
+      : (round.observation ? [round.observation] : []);
+    for (const observation of batch) {
+      facts.push(...observationFacts(observation, { round: round.index ?? null }));
+    }
+  }
+  if (!facts.length && Array.isArray(trace?.events)) {
+    for (const event of trace.events) {
+      if (!event || event.type !== "tool_succeeded") continue;
+      const detail = event.payload && event.payload.detail;
+      if (!detail || typeof detail !== "object") continue;
+      facts.push(...observationFacts(
+        { tool: detail.tool, arguments: detail.arguments, result: detail.result },
+        { round: detail.round ?? null, sequence: event.sequence ?? null },
+      ));
+    }
+  }
+  return facts;
+}
+
+function aggregateFacts(facts, keep = () => true) {
+  const map = new Map();
+  for (const fact of facts || []) {
+    if (!fact || !fact.path) continue;
+    const path = cleanPath(fact.path);
+    if (!path) continue;
+    const view = { ...fact, path };
+    if (typeof keep === "function" && !keep(view)) continue;
+    const bytes = numeric(fact.bytes);
+    const sha256 = String(fact.sha256 || "");
+    const commit = String(fact.commit || "");
+    let item = map.get(path);
+    if (!item) {
+      item = {
+        path, bytes, sha256, commit,
+        state: String(fact.state || "written"),
+        verificationKind: String(fact.verificationKind || "none"),
+        verificationSource: String(fact.verificationSource || ""),
+        status: String(fact.status || ""),
+        source: String(fact.source || "trace"),
+        evidence: [], history: [], versions: [],
+        expected: { sha256: "", bytes: null, commit: "", source: String(fact.source || "") },
+        observed: null, fileState: null, preview: {},
+        conflict: false, verified: false, openable: true,
+      };
+      map.set(path, item);
+    } else {
+      if (item.bytes == null && bytes != null) item.bytes = bytes;
+      if (!item.sha256 && sha256) item.sha256 = sha256;
+      if (!item.commit && commit) item.commit = commit;
+      if (!item.status && fact.status) item.status = String(fact.status);
+      const next = String(fact.state || "written");
+      if (next === "verified" && item.state !== "verified" && item.state !== "conflict") {
+        item.state = "verified";
+        item.verificationKind = String(fact.verificationKind || "none");
+        item.verificationSource = String(fact.verificationSource || "");
+      } else if (item.state === "written" && !["written", "verified"].includes(next)) {
+        item.state = next;
+        item.verificationKind = String(fact.verificationKind || "none");
+        item.verificationSource = String(fact.verificationSource || "");
+      }
+    }
+    const version = {
+      sha256, bytes, commit, source: String(fact.source || ""),
+      tool: String(fact.tool || ""), round: fact.round ?? null, sequence: fact.sequence ?? null,
+    };
+    item.versions.push(version);
+    item.history.push(version);
+    item.evidence.push({ ...version, state: String(fact.state || "written") });
+    if (!item.expected.sha256 && sha256) item.expected.sha256 = sha256;
+    if (item.expected.bytes == null && bytes != null) item.expected.bytes = bytes;
+    if (!item.expected.commit && commit) item.expected.commit = commit;
+  }
+  const items = [...map.values()];
+  for (const item of items) {
+    const digests = new Set(item.versions.map(entry => entry.sha256).filter(Boolean));
+    if (digests.size > 1) {
+      item.conflict = true;
+      item.state = "conflict";
+      item.verificationKind = "none";
+      item.verificationSource = "";
+    }
+    item.verified = item.state === "verified";
+    item.openable = !["missing", "deleted"].includes(item.state);
+  }
+  return items;
+}
+
+function legacyTraceItems(trace, { keep = () => true, status = "" } = {}) {
+  const terminal = trace?.terminal && typeof trace.terminal === "object" ? trace.terminal : {};
+  const result = terminal.result && typeof terminal.result === "object" ? terminal.result : {};
+  const failure = terminal.failure && typeof terminal.failure === "object" ? terminal.failure : {};
+  const goal = (result.goal && typeof result.goal === "object" ? result.goal : null)
+    || (failure.goal && typeof failure.goal === "object" ? failure.goal : null);
+  const resultWithGoal = goal && result.goal !== goal ? { ...result, goal } : result;
+  const facts = [...resultFacts(resultWithGoal, { status })];
+  const project = trace?.project && typeof trace.project === "object" ? trace.project : {};
+  for (const file of Array.isArray(project.filesChanged) ? project.filesChanged : []) {
+    if (!file || typeof file !== "object" || !file.path) continue;
+    facts.push({
+      path: file.path,
+      bytes: file.bytes,
+      sha256: file.sha256 || file.sha256_after || "",
+      commit: file.commit || "",
+      status: String(file.status || "文件"),
+      source: "project",
+      tool: "",
+      state: "written",
+      verificationKind: "none",
+      verificationSource: "project-diff",
+    });
+  }
+  const observedFacts = traceObservationFacts(trace);
+  facts.push(...observedFacts);
+  return aggregateFacts(facts, keep);
+}
+
+/* One shared conservative fallback for traces without a delivery view. It
+   merges results, project changes and every recorded write/edit/command hash;
+   stdout or a bare filename never becomes a file fact. */
+export function deliveryItemsForTrace(trace, { keep = () => true, status } = {}) {
+  const terminalStatus = status !== undefined
+    ? String(status || "")
+    : String(trace?.terminal?.status || "").trim();
+  const fromView = deliveryViewItems(trace?.delivery, keep);
+  if (fromView !== null) return fromView;
+  return legacyTraceItems(trace, { keep, status: terminalStatus });
+}
+
+export function artifactCanOpen(item) {
+  if (!item) return false;
+  if (["missing", "deleted"].includes(String(item.state || ""))) return false;
+  if (item.observed && item.observed.exists === false) return false;
+  if (item.openable === false) return false;
+  return true;
+}
+
+export function artifactStateLabel(item, { status = "", previewNote = null } = {}) {
+  if (previewNote?.repaired) return "修复预览 · 原片未验收";
+  const state = String(item?.state || "written");
+  const runtimeStatus = String(status || "").trim();
+  if (state === "conflict") return "版本冲突";
+  if (state === "deleted") return "已删除";
+  if (state === "missing") return "缺少原件";
+  if (state === "changed") {
+    return item?.verificationSource === "project-diff" ? DELIVERED_WRITE_NOTE : "文件已变更";
+  }
+  if (state === "delegated") return "专项验收";
+  if (state === "unverified") {
+    if (item?.verificationKind === "legacy-video-header") return "画面未验证";
+    return runtimeStatus && runtimeStatus !== "succeeded" ? "未验收" : "未通过验收";
+  }
+  if (state === "verified" && runtimeStatus && runtimeStatus !== "succeeded") return "未验收";
+  if (state === "verified") {
+    const kind = String(item?.verificationKind || "");
+    if (kind === "legacy-video-header") return "画面未验证";
+    if (kind === "motion-quality") return "质量通过";
+    if (kind === "host-probe-video-frames") return "抽帧通过";
+    if (kind === "host-header" || kind === "goal" || item?.verificationSource === "goal") return "目标已验证";
+    if (kind === "command-result-recomputed") return "功能验证通过";
+    if (RECOMPUTED_VERIFICATION_KINDS.has(kind) || item?.verificationSource === "result"
+      || item?.verificationSource === "capability") return "文件状态已复核";
+    return "已验证";
+  }
+  if (runtimeStatus && runtimeStatus !== "succeeded") return "未验收";
+  if (item?.source === "goal-inventory") return `已有产物 · ${DELIVERED_WRITE_NOTE}`;
+  return DELIVERED_WRITE_NOTE;
+}
+
 /* General/open runs put their verified outcome in result.goal rather than the
-   project or capability `results` list. Fold all three shapes into one list so
-   Chat, Work and failure cards show the same files. */
+   project or capability `results` list. Fold all result-level shapes into one
+   list so Chat, Work and failure cards show the same files. */
 export function deliveryArtifacts(result, keep = () => true) {
-  const resultList = Array.isArray(result?.results) ? result.results.filter(entry => entry && entry.path && keep(entry)) : [];
-  if (resultList.length) {
-    return resultList.map(entry => ({ path: entry.path, bytes: entry.bytes ?? null }));
-  }
-  const artifact = result?.artifact;
-  if (artifact && artifact.path && keep(artifact)) {
-    return [{ path: artifact.path, bytes: artifact.bytes ?? null }];
-  }
-  const goal = result?.goal || {};
-  const byPath = new Map();
-  const verifiedItems = [
-    ...(Array.isArray(goal.verified) ? goal.verified : []),
-    ...(Array.isArray(goal.required) ? goal.required : []),
-  ];
-  for (const item of verifiedItems) {
-    const evidence = item?.evidence;
-    if (item?.status === "verified" && evidence?.path && keep({ path: evidence.path })) {
-      byPath.set(evidence.path, { path: evidence.path, bytes: evidence.bytes ?? null });
-    }
-  }
-  for (const item of Array.isArray(goal.artifacts) ? goal.artifacts : []) {
-    if (item?.path && keep(item) && !byPath.has(item.path)) {
-      byPath.set(item.path, { path: item.path, bytes: item.bytes ?? null });
-    }
-  }
-  return [...byPath.values()];
+  const items = aggregateFacts(
+    resultFacts(result, { status: "", includeDirectResult: false }),
+    keep,
+  );
+  return items.map(item => ({ path: item.path, bytes: item.bytes ?? null }));
 }
 
 const IMAGE_EXTS = new Set(["gif", "png", "jpg", "jpeg", "webp"]);
@@ -215,32 +639,16 @@ export function mirrorFrom(snapshot, live = {}, describeRow = null) {
   const keep = artifactPathFilter(trace.project);
   const artifact = terminalResult.artifact || {};
   const goal = terminalResult.goal || (terminal.failure || {}).goal || null;
+  const status = String(live.status || terminal.status || "").trim();
   const answer = String(
     terminalResult.answer || terminalResult.summary || terminalResult.final_response || "",
   ).trim() || (keep(artifact) ? `已生成 ${artifact.path}（${num(artifact.bytes || 0)} B）。` : "");
-  let artifacts = deliveryArtifacts({ ...terminalResult, goal }, keep);
-  if (!artifacts.length) {
-    // A failed/stopped run often has no terminal.result. Preserve the
-    // artifacts that the trace itself recorded (project files or write/edit
-    // observations) and keep them explicitly unverified.
-    const paths = new Map();
-    for (const file of trace.project?.filesChanged || []) {
-      if (keep(file)) paths.set(String(file.path), null);
-    }
-    if (!paths.size) {
-      for (const round of rounds) {
-        const observation = round?.observation || {};
-        if (!["write_file", "edit_file"].includes(String(observation.tool || ""))) continue;
-        const observed = observation.result || {};
-        if (keep(observed) && observed.changed !== false) {
-          paths.set(String(observed.path), observed.bytes ?? null);
-        }
-      }
-    }
-    artifacts = [...paths.entries()].map(([path, bytes]) => ({ path, bytes }));
-  }
-  const artifactsUnverified = artifacts.length > 0
-    && String(live.status || terminal.status || "").trim() !== "succeeded";
+  const deliveryItems = deliveryItemsForTrace(trace, {
+    keep, status: status || String(terminal.status || "").trim(),
+  });
+  const artifacts = deliveryItems.map(item => ({ path: item.path, bytes: item.bytes ?? null }));
+  const artifactsUnverified = deliveryItems.length > 0
+    && deliveryItems.some(item => item.state !== "verified");
   const recent = rounds.slice(-96).map(round => {
       const observation = round.observation;
       const tool = (observation || {}).tool
@@ -264,8 +672,9 @@ export function mirrorFrom(snapshot, live = {}, describeRow = null) {
     rounds: rounds.length,
     artifacts,
     artifactsUnverified,
+    deliveryItems,
     answer,
-    status: String(live.status || terminal.status || "").trim(),
+    status,
     verified: (terminal.result || {}).verified === true,
     goal,
     previewNotes: (trace.previewNotes && typeof trace.previewNotes === "object") ? trace.previewNotes : {},
@@ -343,18 +752,26 @@ export function runMirrorHtml(message, mirror = {}, anchors = {}) {
     : `<div class="run-card-rows waiting"><span class="run-card-hint">${mirror.finished ? "这次运行没有留下可读的轮次" : "等待 Runtime 的第一个轮次…"}</span></div>`;
   const runId = String(run.id || "");
   const verifiedPaths = verifiedGoalPaths(mirror.goal);
+  const richByPath = new Map(
+    (Array.isArray(mirror.deliveryItems) ? mirror.deliveryItems : [])
+      .map(item => [String(item.path || ""), item]),
+  );
   const mediaItems = [], otherItems = [];
   for (const item of mirror.artifacts || []) {
     const path = String(item.path || "");
     const kind = inlineMediaKind(path);
-    if (kind && runId) mediaItems.push({ ...item, path, kind });
-    else otherItems.push(item);
+    const rich = richByPath.get(path);
+    const openable = !rich || artifactCanOpen(rich);
+    if (kind && runId && openable) mediaItems.push({ ...item, path, kind });
+    else otherItems.push({ ...item, path, openable });
   }
   const mediaUrl = path => `/api/runs/${encodeURIComponent(runId)}/workspace-media?path=${encodeURIComponent(path)}`;
   const previewUrl = path => `/api/runs/${encodeURIComponent(runId)}/workspace-preview?path=${encodeURIComponent(path)}`;
   const artifactState = path => {
     if (mirror.previewNotes?.[path]?.repaired) return "修复预览 · 原片未验收";
     if (legacy.some(item => item.evidence?.path === path)) return "画面未验证";
+    const rich = richByPath.get(path);
+    if (rich) return artifactStateLabel(rich, { status: state, previewNote: mirror.previewNotes?.[path] });
     if (mirror.artifactsUnverified) return "未验收";
     if (!verifiedPaths.has(path)) return "已有产物";
     return inlineMediaKind(path) === "video" ? "抽帧通过" : "已验证";
@@ -378,13 +795,14 @@ export function runMirrorHtml(message, mirror = {}, anchors = {}) {
     ? `<div class="run-card-artifacts">${otherItems.map(item => {
         const path = String(item.path || "");
         const ext = extensionOf(path);
+        const openable = item.openable !== false;
         const textOpenable = /\.(md|markdown|txt|html|htm|svg|css|js|ts|py|json|csv|yaml|yml|rs|c|cpp|sh|sql|diff|patch)$/i.test(path);
-        const open = runId && textOpenable
+        const open = openable && runId && textOpenable
           ? `<button type="button" class="artifact-open-btn" data-artifact-path="${esc(path)}" data-artifact-run="${esc(runId)}">打开工作区</button>`
-          : (runId && OPENABLE_MEDIA_EXTS.has(ext)
+          : (openable && runId && OPENABLE_MEDIA_EXTS.has(ext)
             ? `<a class="artifact-open-btn run-card-file-open" href="${esc(mediaUrl(path))}" target="_blank" rel="noopener">打开文件</a>`
             : "");
-        const preview = runId ? previewButton(path, runId) : "";
+        const preview = openable && runId ? previewButton(path, runId) : "";
         return `<div class="run-card-artifact">${fileMark(path)}<span class="path">${esc(path)}</span>
           <span class="grow"></span><span class="bytes">${item.bytes == null ? "大小未记录" : `${num(item.bytes || 0)} B`}</span><span class="run-card-hint">${esc(artifactState(path))}</span>${open}${preview}${open || preview ? "" : `<button type="button" class="chat-act" data-path-copy="${esc(path)}">复制路径</button>`}</div>`;
       }).join("")}</div>`

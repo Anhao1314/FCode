@@ -1263,6 +1263,18 @@ async function loadProjectDelivery(trace) {
   finally { if (trace.project) delete trace.project.loading; }
 }
 
+async function loadRunDelivery(trace, runId = projectRunId(trace)) {
+  if (!trace || !runId || trace.delivery?.version === "fcode.delivery/v1" || trace.deliveryLoading) return;
+  trace.deliveryLoading = true;
+  try {
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/delivery`, { cache: "no-store" });
+    if (!response.ok) return;
+    const delivery = await response.json();
+    if (delivery && delivery.version === "fcode.delivery/v1") trace.delivery = delivery;
+  } catch { /* A missing view keeps the conservative trace fallback. */ }
+  finally { delete trace.deliveryLoading; }
+}
+
 async function loadProjectWorkspace(trace) {
   if (!isProjectTrace(trace) || trace.projectWorkspace || trace.projectWorkspaceLoading) return;
   const runId = projectRunId(trace);
@@ -1457,6 +1469,8 @@ const { paintThread, threadMountHtml, projectRunHtml } = threadSurface;
 
 async function render(trace, title) {
   const epoch = viewGate.sequence;
+  const runId = store.key && store.key.startsWith("run:") ? store.key.slice(4) : "";
+  if (runId) await loadRunDelivery(trace, runId);
   const check = await verifyChain(trace);
   // 验证链是异步的；期间用户可能已选了别的页面。旧 trace 不得写标题、
   // 主区、状态栏或 store。
@@ -1677,6 +1691,10 @@ function liveApply(s, data) {
       s.resultLoaded = true;
       loadReviewProfile(trace);
       loadProjectDelivery(trace);
+      loadRunDelivery(trace, s.id).then(() => {
+        if (activeSession() === s && s.trace === trace) paintThread(s, trace, { live: false });
+        if (store.trace === trace) renderRail(trace, store.check);
+      });
     }
   }
 

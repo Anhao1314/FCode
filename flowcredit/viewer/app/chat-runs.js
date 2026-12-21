@@ -174,12 +174,14 @@ export function createChatRuns(deps) {
     await Promise.all(anchored.map(async message => {
       if (chat.mirrors.has(message.id)) return;
       const runId = message.run.id;
-      const [record, trace] = await Promise.all([
+      const [record, trace, delivery] = await Promise.all([
         fetch(`/api/runs/${encodeURIComponent(runId)}`, { cache: "no-store" })
           .then(response => response.ok ? response.json() : null).catch(() => null),
         // The trace is what the mirror actually shows (rounds + terminal);
         // the history record alone would leave it saying "waiting" forever.
         fetch(`/api/runs/${encodeURIComponent(runId)}/trace`, { cache: "no-store" })
+          .then(response => response.ok ? response.json() : null).catch(() => null),
+        fetch(`/api/runs/${encodeURIComponent(runId)}/delivery`, { cache: "no-store" })
           .then(response => response.ok ? response.json() : null).catch(() => null),
       ]);
       if (chat.current !== thread) return;
@@ -189,6 +191,7 @@ export function createChatRuns(deps) {
         merged.events = trace.events || merged.events;
         merged.terminal = trace.terminal || merged.terminal;
       }
+      if (delivery && delivery.version === "fcode.delivery/v1") merged.delivery = delivery;
       seedMirror(message.id, merged);
     }));
   }
@@ -200,6 +203,10 @@ export function createChatRuns(deps) {
     entry.runId = run.id;
     // A fetched trace is the mirror's own fact set; keep it for rendering.
     if (!entry.trace && Array.isArray(run.rounds)) entry.trace = run;
+    if (entry.trace && run.delivery) {
+      entry.trace = Object.assign({}, entry.trace, { delivery: run.delivery });
+      entry.deliveryRequested = true;
+    }
     entry.live = Object.assign({}, entry.live, {
       status: status || entry.live.status || "",
       error: run.error || (terminal.failure || {}).message || entry.live.error || "",
@@ -209,6 +216,19 @@ export function createChatRuns(deps) {
     chat.mirrors.set(messageId, entry);
     attachMirror(messageId, entry);
     return entry;
+  }
+
+  function loadMirrorDelivery(messageId, entry) {
+    if (!entry || !entry.runId || entry.deliveryRequested) return;
+    entry.deliveryRequested = true;
+    fetch(`/api/runs/${encodeURIComponent(entry.runId)}/delivery`, { cache: "no-store" })
+      .then(response => response.ok ? response.json() : null)
+      .then(delivery => {
+        if (!delivery || delivery.version !== "fcode.delivery/v1") return;
+        entry.trace = Object.assign({}, entry.trace || {}, { delivery });
+        paintCard(messageId);
+      })
+      .catch(() => { entry.deliveryRequested = false; });
   }
 
   function attachMirror(messageId, entry) {
@@ -234,6 +254,9 @@ export function createChatRuns(deps) {
         entry.live.deciding = null;
       }
       paintCard(messageId);
+      if (entry.live.finished || TERMINAL_STATUS.includes(String(entry.live.status || ""))) {
+        loadMirrorDelivery(messageId, entry);
+      }
     };
     es.addEventListener("snapshot", event => {
       let data;

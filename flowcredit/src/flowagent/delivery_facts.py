@@ -21,7 +21,7 @@ __all__ = [
     "write_facts",
 ]
 
-WRITE_TOOLS = ("write_file", "edit_file")
+WRITE_TOOLS = ("write_file", "edit_file", "run_command", "terminal")
 
 
 def normalize_path(value: Any) -> str:
@@ -78,6 +78,16 @@ def _result_facts(result: Any, *, tool: str, arguments: dict[str, Any],
         return []
     parent_changed = result.get("changed")
     rows = result.get("results")
+    if tool in ("run_command", "terminal"):
+        hashes = result.get("new_hashes")
+        if not isinstance(hashes, dict):
+            return []
+        rows = []
+        for key, value in sorted(hashes.items()):
+            row = value if isinstance(value, dict) else {"sha256": value}
+            digest = row.get("sha256_after") or row.get("sha256")
+            if isinstance(digest, str) and digest.strip():
+                rows.append({**row, "path": row.get("path") or key})
     if isinstance(rows, list):
         items = [(index, row, False) for index, row in enumerate(rows)
                  if isinstance(row, dict)]

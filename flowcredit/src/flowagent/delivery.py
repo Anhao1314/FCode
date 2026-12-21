@@ -669,13 +669,13 @@ def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
 
     # 5. Attach write history and fill the expected identity from receipts.
     # A failed/legacy run with no store verdict still keeps observable writes.
-    if not is_project:
+    if not is_project or status != "succeeded":
         for path in history_map:
             if path in items:
                 continue
             item = touch(path, "supporting")
             verification = _verification(
-                "none", "write_file", verified_at=verified_at, event_sequence=terminal_seq,
+                "none", history_map[path][-1]["tool"], verified_at=verified_at, event_sequence=terminal_seq,
                 reason="仅记录写入收据，未作为最终交付物验收", source="write-receipt",
             )
             set_primary(item, "written", verification, 10)
