@@ -322,3 +322,15 @@ test("negative: hostile artifact paths stay escaped in the unified delivery rend
   assert.ok(!html.includes("<img src=x>"));
   assert.match(html, /&lt;img src=x&gt;/);
 });
+
+test("stale capability verdict cannot overrule a changed original", () => {
+  const t = { terminal: { status: "succeeded", result: {
+    artifact: {path:"report.md", bytes:108}, quality:{status:"pass",score:100}
+  }}, delivery: view([viewItem({observed:{exists:true, matches:false}})]) };
+  assert.doesNotMatch(surface().answerTextFor(t), /质量检查通过|状态复核/);
+});
+
+test("a thread missing terminal status cannot publish a pass", () => {
+  const t = {terminal:{result:{path:"file.md"}}};
+  assert.match(surface().threadOptions(t, null).answerText(t), /无法确认验收结果/);
+});

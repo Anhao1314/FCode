@@ -93,11 +93,14 @@ export function createThreadSurface(deps) {
       const required = Array.isArray(coverage.required) ? coverage.required.length : 0;
       const coverageText = required ? `，覆盖 ${covered}/${required}` : "";
       const prefix = `已生成 \`${capabilityArtifact.path}\`（${Number(capabilityArtifact.bytes || 0).toLocaleString("en-US")} B）`;
+      const item = deliveryItemsForAnswer(trace, status)
+        .find(entry => entry.path === String(capabilityArtifact.path));
+      if (quality.status === "pass" && (item?.state !== "verified" || result.verified === false
+        || (status && status !== "succeeded"))) return "历史质量检查不适用于当前产物，请重新复核。";
       if (quality.status === "pass") return `${prefix}。质量检查通过：${score}/100${coverageText}。`;
       if (quality.status === "unverified") return `${prefix}。质量未完全验证${coverageText}。`;
       if (quality.status === "fail") return `${prefix}。质量检查未通过：${score}/100。`;
-      const item = deliveryItemsForAnswer(trace, status)
-        .find(entry => entry.path === String(capabilityArtifact.path));
+
       if (item && item.state === "verified") {
         const kind = String(item.verificationKind || "");
         if (kind === "motion-quality") return `${prefix}。质量检查通过。`;
@@ -214,7 +217,8 @@ export function createThreadSurface(deps) {
           live: running,
         })
         : "",
-      answerText: source => answerTextFor(source),
+      answerText: source => source?.terminal && !source.terminal.status
+        ? "运行状态缺失，无法确认验收结果。" : answerTextFor(source),
       answerDeliveryHtml: source => answerDeliveryFor(source),
       answerDetailTitle: source => answerDetailTitleFor(source),
       answerDetailHtml: source => answerDetailFor(source),

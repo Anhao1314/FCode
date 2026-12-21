@@ -612,7 +612,7 @@ class GeneralWorld:
     def build_tools(self) -> list[ToolSpec]:
         runner = self.command_runner
         if runner is None:
-            runner = CommandRunner(self.sandbox, load_command_config(self.command_config))
+            runner = CommandRunner(self.sandbox, load_command_config(self.command_config), track_outputs=True)
             self.command_runner = runner
         if self.verification is not None:
             # Refuse a declaration the host's own command policy would refuse.

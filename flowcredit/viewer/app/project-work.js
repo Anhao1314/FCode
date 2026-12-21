@@ -340,6 +340,9 @@ export function createProjectWork({ esc }) {
         return `<span class="th-delivery-file"><b>${esc(file.status || "文件")}</b>${esc(file.path)}${open}${preview}</span>`;
       })
       .join("");
+    const staleQuality = result.quality?.status === "pass" && (result.verified === false
+      || (status && status !== "succeeded")
+      || artifacts.some(file => file.path === result.artifact?.path && file.state !== "verified"));
     return `<section class="th-delivery" data-capability-delivery aria-label="交付物">
       <div class="th-delivery-head"><span>交付物</span><span>${artifacts.length} 个文件</span><span class="grow"></span><span class="th-delivery-isolated">本次运行</span></div>
       ${goalStatusHtml(result.goal)}
@@ -348,7 +351,7 @@ export function createProjectWork({ esc }) {
       ${mediaHtml ? `<div class="th-delivery-media-grid">${mediaHtml}</div>` : ""}
       ${htmlHtml ? `<div class="th-delivery-html">${htmlHtml}</div>` : ""}
       ${filesHtml ? `<div class="th-delivery-files">${filesHtml}</div>` : ""}
-      ${qualityBlockHtml(result.quality, runId)}
+      ${staleQuality ? "当前产物需要重新复核" : qualityBlockHtml(result.quality, runId)}
     </section>`;
   }
 
