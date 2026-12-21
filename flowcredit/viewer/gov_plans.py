@@ -44,6 +44,7 @@ from gov_capabilities import (
     PLAN_CALL_BUDGET_CAP,
     validate_agents,
     validate_envelope,
+    verify_step_spec,
 )
 from gov_checks import GOV_CHECKS, GOV_CHECK_DEFAULTS, run_gov_checks
 
@@ -738,10 +739,44 @@ class GovPlanService:
         self._threads[plan_id] = thread
         thread.start()
 
+    def cancel(self, plan_id: str) -> dict:
+        """Operator cancel: stop the queue, never kill a dispatched run.
+
+        Already-running steps keep their truthful state; pending steps become
+        skipped and the plan ends ``cancelled`` with a chained event.
+        """
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            plan = self.get(plan_id)
+            if plan is None:
+                raise ValueError("plan not found")
+            if plan["status"] == "cancelled":
+                return plan
+            if plan["status"] in ("completed", "failed", "rejected"):
+                raise ValueError("plan is already terminal")
+            self._db.execute(
+                "UPDATE gov_plan_steps SET status='skipped', finished_at=?"
+                " WHERE plan_id=? AND status IN ('pending','ready')",
+                (_now(), plan_id),
+            )
+            self._db.execute(
+                "UPDATE gov_plans SET status='cancelled', executed_at=?,"
+                " error=COALESCE(error,'cancelled by operator') WHERE id=?",
+                (_now(), plan_id),
+            )
+            self._record_event(plan_id, "plan.cancelled", {
+                "cancelled_by": "operator",
+                "proposal_sha256": plan["events"][-1]["sha256"] if plan.get("events") else "",
+            })
+        return self.get(plan_id) or {}
+
     def _pump(self, plan_id: str) -> None:
         try:
             self._update(plan_id, status="executing")
             while not self._stop.is_set():
+                plan = self.get(plan_id) or {}
+                if plan.get("status") == "cancelled":
+                    return
                 step = self._next_ready(plan_id)
                 if step is None:
                     if self._has_running(plan_id):
@@ -812,15 +847,64 @@ class GovPlanService:
             fallback = fallback or audit_id
         return fallback
 
+    def _dispatch_budget_ok(self, plan_id: str, step: dict, plan: dict) -> tuple[bool, str]:
+        """Enforce the approved envelope across dispatched steps, before spawn."""
+        envelope = plan.get("envelope") or {}
+        max_total = int(envelope.get("max_total_calls") or PLAN_CALL_BUDGET_CAP)
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT agent_type, label, capabilities, definition_json, spec_sha256"
+                " FROM gov_plan_steps WHERE plan_id=? AND status IN ('succeeded','running')",
+                (plan_id,),
+            ).fetchall()
+        used = 0
+        for row in rows:
+            spec = self._step(row)
+            if spec.get("definition_json"):
+                try:
+                    used += int((json.loads(spec["definition_json"]).get("budget") or {}).get("calls") or 0)
+                except ValueError:
+                    continue
+        try:
+            calls = int(((step.get("definition") or {}).get("budget") or {}).get("calls") or 0)
+        except (TypeError, ValueError):
+            calls = 0
+        if used + calls > max_total:
+            return False, (
+                f"declared calls {used + calls} exceed envelope.max_total_calls={max_total}"
+            )
+        return True, ""
+
     def _run_step(self, plan_id: str, step: dict) -> None:
-        with self._lock, self._db:
-            self._mark_step(plan_id, step["seq"], status="running", started_at=_now())
+        ok, reason = verify_step_spec(step)
+        if not ok:
+            self._fail_step_and_plan(plan_id, step["seq"], f"派发前校验失败：{reason}")
+            return
         plan = self.get(plan_id) or {}
+        budget_ok, budget_reason = self._dispatch_budget_ok(plan_id, step, plan)
+        if not budget_ok:
+            self._fail_step_and_plan(plan_id, step["seq"], budget_reason)
+            return
+        with self._lock, self._db:
+            current = self.get(plan_id) or {}
+            if current.get("status") == "cancelled":
+                return
+            self._mark_step(plan_id, step["seq"], status="running", started_at=_now())
         target = self._step_target(plan_id, step, plan)
+        run_kwargs: dict[str, Any] = {}
+        if step.get("ephemeral"):
+            spec = step.get("definition") if isinstance(step.get("definition"), dict) else {}
+            run_kwargs = {
+                "spec": dict(spec, spec_sha256=step.get("spec_sha256") or "",
+                             capabilities=list(step.get("capabilities") or []),
+                             label=step.get("label") or ""),
+                "plan_id": plan_id,
+            }
         try:
             run = self.bots.start_run(
                 step["agent_type"], target,
                 trigger="manual", require_approval=False, source="team",
+                **run_kwargs,
             )
         except Exception as error:  # noqa: BLE001 — dispatch failures are step failures
             self._fail_step_and_plan(plan_id, step["seq"],
@@ -900,6 +984,22 @@ class GovPlanService:
     def _fail_step_and_plan(self, plan_id: str, seq: int, error: str,
                             *, result: dict | None = None) -> None:
         with self._lock, self._db:
+            plan = self.get(plan_id) or {}
+            if plan.get("status") == "cancelled":
+                # Cancellation already skipped the queue; keep the run's own
+                # outcome as a step fact without flipping the plan to failed.
+                self._db.execute(
+                    "UPDATE gov_plan_steps SET status='failed', result_json=?, finished_at=?"
+                    " WHERE plan_id=? AND seq=?",
+                    (json.dumps({"error": error, **(result or {})},
+                                ensure_ascii=False), _now(), plan_id, seq),
+                )
+                self._record_event(plan_id, "step.result", {
+                    "seq": int(seq), "status": "failed",
+                    "result": result or {"error": error},
+                    "after_cancel": True,
+                })
+                return
             self._db.execute(
                 "UPDATE gov_plan_steps SET status='failed', result_json=?, finished_at=?"
                 " WHERE plan_id=? AND seq=?",

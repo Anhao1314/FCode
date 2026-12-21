@@ -24,7 +24,9 @@ __all__ = [
     "LEGACY_CAPABILITY_FOR_AGENT",
     "LEGACY_LABELS",
     "validate_agents",
+    "validate_dispatch_spec",
     "validate_envelope",
+    "verify_step_spec",
 ]
 
 PLAN_AGENT_LIMIT = 6
@@ -302,6 +304,95 @@ def validate_agents(raw_agents: Any, *, plan_target: str,
         seen_ids.add(spec["id"])
         normalized.append(spec)
     return normalized
+
+
+def _adapters_of(capabilities: list[str]) -> set[str]:
+    return {
+        CAPABILITY_CATALOG[name]["agent_type"]
+        for name in capabilities
+        if name in CAPABILITY_CATALOG
+    }
+
+
+def verify_step_spec(step: dict[str, Any]) -> tuple[bool, str]:
+    """Re-check one stored step right before dispatch.
+
+    Approval pins the proposal; this guards the window between approval and
+    dispatch where the plan rows could be edited in SQLite.
+    """
+    raw_definition = str(step.get("definition_json") or "")
+    spec_sha256 = str(step.get("spec_sha256") or "")
+    capabilities = [str(item) for item in (step.get("capabilities") or [])]
+    agent_type = str(step.get("agent_type") or "")
+    if not raw_definition:
+        # Legacy plan rows predate dynamic specs; only the capability mapping
+        # is checkable.
+        expected = LEGACY_CAPABILITY_FOR_AGENT.get(agent_type)
+        if capabilities and expected and capabilities != [expected]:
+            return False, "legacy capabilities do not match the executor"
+        return True, ""
+    if not spec_sha256:
+        return False, "spec definition is missing its hash"
+    digest = hashlib.sha256(raw_definition.encode("utf-8")).hexdigest()
+    if digest != spec_sha256:
+        return False, "spec definition hash mismatch"
+    try:
+        definition = json.loads(raw_definition)
+    except ValueError:
+        return False, "spec definition is not valid JSON"
+    if not isinstance(definition, dict):
+        return False, "spec definition must be an object"
+    if list(definition.get("capabilities") or []) != capabilities:
+        return False, "stored capabilities differ from the approved definition"
+    if str(definition.get("label") or "") != str(step.get("label") or ""):
+        return False, "stored label differs from the approved definition"
+    if str(definition.get("agent_type") or "") != agent_type:
+        return False, "stored executor differs from the approved definition"
+    adapters = _adapters_of(capabilities)
+    if not capabilities or len(adapters) != 1 or agent_type not in adapters:
+        return False, "capabilities cannot map to a single executor"
+    return True, ""
+
+
+def validate_dispatch_spec(spec: dict[str, Any], *, bot_id: str,
+                           target: str) -> dict[str, Any]:
+    """Validate a dynamic spec at the bot-service boundary (defence in depth).
+
+    Returns the fields worth persisting on the run row.
+    """
+    if not isinstance(spec, dict):
+        raise ValueError("dynamic spec must be an object")
+    capabilities = [str(item) for item in (spec.get("capabilities") or [])]
+    if not capabilities:
+        raise ValueError("dynamic run requires capabilities")
+    unknown = [name for name in capabilities if name not in CAPABILITY_CATALOG]
+    if unknown:
+        raise ValueError(f"unknown capability: {unknown[0]!r}")
+    adapters = _adapters_of(capabilities)
+    if adapters != {bot_id}:
+        raise ValueError(
+            f"capabilities {', '.join(capabilities)} do not map to executor {bot_id!r}"
+        )
+    if str(spec.get("agent_type") or bot_id) != bot_id:
+        raise ValueError("spec executor differs from the dispatched bot")
+    spec_target = str(spec.get("target") or "").strip()
+    resolved = str(target or "").strip()
+    if spec_target and spec_target != resolved:
+        raise ValueError("spec target differs from the dispatched target")
+    if (any(CAPABILITY_CATALOG[name]["requires_target"] for name in capabilities)
+            and not resolved):
+        raise ValueError("audit capability needs a target path")
+    return {
+        "label": str(spec.get("label") or "")[:80],
+        "brief": str(spec.get("brief") or "")[:600],
+        "capabilities": capabilities,
+        "spec_sha256": str(spec.get("spec_sha256") or "")[:64],
+        "definition_json": json.dumps(
+            {key: value for key, value in spec.items()
+             if key not in ("definition_json", "spec_sha256", "ephemeral")},
+            sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        ),
+    }
 
 
 def validate_envelope(raw: Any, *, agent_specs: list[dict[str, Any]]) -> dict[str, int]:

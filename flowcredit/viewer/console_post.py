@@ -559,6 +559,17 @@ def post_gov_plan_reject(handler, plan_id):
     return handler._json({"plan": plan})
 
 
+def post_gov_plan_cancel(handler, plan_id):
+    service = getattr(handler, "gov_plans", None)
+    if service is None:
+        return handler._json({"error": "governance plans are unavailable"}, 503)
+    try:
+        plan = service.cancel(plan_id)
+    except ValueError as error:
+        return handler._json({"error": str(error)}, 409)
+    return handler._json({"plan": plan})
+
+
 def post_gov_bot_settings(handler, bot_id):
     service = getattr(handler, "gov_bots", None)
     if service is None:
@@ -881,6 +892,7 @@ def dispatch_post(handler, path: str):
     match = _suffix(path, "/api/gov/plans/", {
         "/approve": post_gov_plan_approve,
         "/reject": post_gov_plan_reject,
+        "/cancel": post_gov_plan_cancel,
     })
     if match is not None:
         plan_id, route = match

@@ -39,22 +39,34 @@ class FakeAudit:
 
 
 class FakeBots:
-    def __init__(self):
+    def __init__(self, *, hang_for=()):
         self.audit = FakeAudit()
         self.started = []
+        self.specs = []
         self.runs = {}
         self.polls = {}
         self.counter = 0
+        self.hang_for = set(hang_for)
 
     def start_run(self, bot_id, target, *, trigger="manual",
-                  require_approval=False, source="team"):
+                  require_approval=False, source="team", spec=None, plan_id=None):
+        if spec is not None:
+            capabilities = list(spec.get("capabilities") or [])
+            if not capabilities:
+                raise ValueError("dynamic run requires capabilities")
         self.counter += 1
         run_id = f"bot-{self.counter}"
+        self.specs.append({"bot_id": bot_id, "spec": spec, "plan_id": plan_id})
         self.runs[run_id] = {
             "run_id": run_id, "bot_id": bot_id, "target": target,
             "status": "queued", "findings": 2, "evidence": 1,
             "audit_id": f"audit-{self.counter}", "chain_intact": True,
             "error": "",
+            "label": str((spec or {}).get("label") or ""),
+            "capabilities": list((spec or {}).get("capabilities") or []),
+            "spec_sha256": str((spec or {}).get("spec_sha256") or ""),
+            "plan_id": plan_id or "",
+            "ephemeral": bool(spec),
         }
         self.started.append((bot_id, target))
         return dict(self.runs[run_id])
@@ -62,7 +74,12 @@ class FakeBots:
     def get_run(self, run_id):
         run = self.runs[run_id]
         self.polls[run_id] = self.polls.get(run_id, 0) + 1
-        if run["status"] == "queued" and self.polls[run_id] >= 2:
+        if run["status"] != "queued":
+            return dict(run)
+        if run["bot_id"] in self.hang_for:
+            run["status"] = "running"
+            return dict(run)
+        if self.polls[run_id] >= 2:
             run["status"] = "done"
             if run["bot_id"] == "analyst":
                 run["triage"] = {"priorities": []}
@@ -407,6 +424,293 @@ class DynamicRejectionTests(unittest.TestCase):
         plan = service.get(result["id"])
         self.assertTrue(plan["steps"][0]["ephemeral"])
         self.assertEqual(plan["steps"][0]["label"], "目标审计员")
+
+
+class DynamicDispatchTests(unittest.TestCase):
+    """P1: the host passes the validated spec to the executor and enforces the
+    plan envelope at dispatch time; cancellation stops the queue."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = pathlib.Path(self.tmp.name) / "governance.sqlite"
+        self.bots = FakeBots()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _service(self, agents=DYNAMIC_AGENTS, envelope=None, bots=None):
+        service = GovPlanService(
+            bots or self.bots, self.db,
+            planner=planner_payload(agents, envelope), poll_interval=0.01,
+        )
+        self.addCleanup(service.shutdown)
+        return service
+
+    def test_dispatch_passes_spec_and_plan_identity(self):
+        service = self._service()
+        plan = service.propose("评估授权目标", target="/tmp/authorized")
+        final = wait_terminal(service, service.approve(plan["id"])["id"])
+        self.assertEqual(final["status"], "completed", final.get("error"))
+        self.assertEqual(len(self.bots.specs), 3)
+        for spec_record, step in zip(self.bots.specs, final["steps"]):
+            self.assertIsNotNone(spec_record["spec"])
+            self.assertEqual(spec_record["plan_id"], plan["id"])
+            self.assertEqual(spec_record["spec"]["label"], step["label"])
+            self.assertEqual(spec_record["spec"]["capabilities"], step["capabilities"])
+            self.assertEqual(spec_record["spec"]["spec_sha256"], step["spec_sha256"])
+        # Runs project the spec so the channel can show what was dispatched.
+        run = self.bots.runs["bot-1"]
+        self.assertEqual(run["label"], "目标审计员")
+        self.assertEqual(run["capabilities"], ["audit.target"])
+
+    def test_envelope_call_budget_is_enforced_at_proposal_and_dispatch(self):
+        # Declared sum is 4 calls; an envelope of 3 is refused at proposal.
+        service = self._service(envelope={"max_agents": 3, "max_total_calls": 3})
+        plan = service.propose("评估授权目标", target="/tmp/authorized")
+        self.assertFalse(plan["ok"], plan)
+        self.assertIn("max_total_calls", plan["error"])
+        self.assertEqual(self.bots.started, [])
+
+        # Tampering the stored envelope also blocks approval: the approved
+        # proposal pins the envelope hash.
+        service2 = self._service(envelope={"max_agents": 3, "max_total_calls": 4})
+        plan = service2.propose("评估授权目标", target="/tmp/authorized")
+        self.assertTrue(plan["ok"], plan.get("error"))
+        with service2._db as db:
+            db.execute(
+                "UPDATE gov_plans SET envelope_json=? WHERE id=?",
+                (json.dumps({"max_agents": 3, "max_total_calls": 2}), plan["id"]),
+            )
+        with self.assertRaises(ValueError):
+            service2.approve(plan["id"])
+        self.assertEqual(self.bots.started, [])
+
+        # Dispatch-time guard: approve a consistent plan with the pump
+        # suppressed, shrink the stored envelope, then run the pump. The
+        # second step must stop before any run is created.
+        from unittest.mock import patch
+        service3 = self._service(envelope={"max_agents": 3, "max_total_calls": 4})
+        plan = service3.propose("评估授权目标", target="/tmp/authorized")
+        self.assertTrue(plan["ok"], plan.get("error"))
+        with patch.object(service3, "_start_pump"):
+            service3.approve(plan["id"])
+        with service3._db as db:
+            db.execute(
+                "UPDATE gov_plans SET envelope_json=? WHERE id=?",
+                (json.dumps({"max_agents": 3, "max_total_calls": 2}), plan["id"]),
+            )
+        service3._pump(plan["id"])
+        final = service3.get(plan["id"])
+        self.assertEqual(final["status"], "failed")
+        self.assertIn("max_total_calls", final["error"])
+        self.assertEqual(len(self.bots.started), 1)
+        statuses = [step["status"] for step in final["steps"]]
+        self.assertEqual(statuses, ["succeeded", "failed", "skipped"])
+
+    def test_cancel_before_approval_never_dispatches(self):
+        service = self._service()
+        plan = service.propose("评估授权目标", target="/tmp/authorized")
+        cancelled = service.cancel(plan["id"])
+        self.assertEqual(cancelled["status"], "cancelled")
+        self.assertEqual(self.bots.started, [])
+        types = [event["type"] for event in cancelled["events"]]
+        self.assertEqual(types, ["plan.proposed", "plan.cancelled"])
+        ok, reason = verify_plan_events(cancelled["events"])
+        self.assertTrue(ok, reason)
+        with self.assertRaises(ValueError):
+            service.approve(plan["id"])
+
+    def test_cancel_during_execution_skips_the_queue_without_killing_the_run(self):
+        hanging = FakeBots(hang_for={"auditor"})
+        service = GovPlanService(
+            hanging, self.db,
+            planner=planner_payload(DYNAMIC_AGENTS), poll_interval=0.01,
+        )
+        self.addCleanup(service.shutdown)
+        plan = service.propose("评估授权目标", target="/tmp/authorized")
+        service.approve(plan["id"])
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not hanging.started:
+            time.sleep(0.02)
+        self.assertEqual(len(hanging.started), 1)
+        cancelled = service.cancel(plan["id"])
+        self.assertEqual(cancelled["status"], "cancelled")
+        time.sleep(0.1)
+        # Only the step that was already running stays running; no new dispatch.
+        self.assertEqual(len(hanging.started), 1)
+        pending = [step for step in cancelled["steps"] if step["seq"] > 1]
+        self.assertTrue(all(step["status"] == "skipped" for step in pending))
+        # The already-dispatched run is not killed by plan cancellation.
+        self.assertEqual(hanging.runs["bot-1"]["status"], "running")
+
+    def test_cancel_is_idempotent_and_refused_after_terminal(self):
+        service = self._service()
+        plan = service.propose("评估授权目标", target="/tmp/authorized")
+        service.cancel(plan["id"])
+        again = service.cancel(plan["id"])
+        self.assertEqual(again["status"], "cancelled")
+        self.assertEqual(service.get(plan["id"])["status"], "cancelled")
+        self.assertEqual(self.bots.started, [])
+
+        other = self._service(agents=[dict(DYNAMIC_AGENTS[0])])
+        finished = wait_terminal(other, other.approve(other.propose(
+            "再一个目标", target="/tmp/authorized")["id"])["id"])
+        self.assertEqual(finished["status"], "completed")
+        with self.assertRaises(ValueError):
+            other.cancel(finished["id"])
+
+
+class BotSpecPersistenceTests(unittest.TestCase):
+    """The bot service re-validates and persists the dynamic spec."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = pathlib.Path(self.tmp.name) / "bots.sqlite"
+        sys.path.insert(0, str(ROOT / "viewer"))
+
+    def tearDown(self):
+        for service in getattr(self, "_services", []):
+            deadline = time.monotonic() + 5
+            while service._threads and time.monotonic() < deadline:
+                time.sleep(0.01)
+            service.shutdown()
+            service._db.close()
+        self.tmp.cleanup()
+
+    def _service(self, audit=None):
+        from gov_bots import GovBotService
+
+        service = GovBotService(audit or FakeBotAudit(), self.db,
+                                start_scheduler=False)
+        self._services = getattr(self, "_services", []) + [service]
+        return service
+
+    def _spec(self, **overrides):
+        base = {
+            "id": "a1",
+            "label": "目标审计员",
+            "brief": "对授权目标执行离线审计。",
+            "capabilities": ["audit.target"],
+            "agent_type": "auditor",
+            "objective": "审计",
+            "target": "/tmp/authorized",
+            "deps": [],
+            "checks": ["bundle.exists"],
+            "done_when": "bundle 产出",
+            "output_schema": "fcode.audit-bundle/v1",
+            "model_lane": "deterministic",
+            "budget": {"calls": 1},
+            "failure_policy": "stop_plan",
+            "spec_sha256": "a" * 64,
+        }
+        base.update(overrides)
+        return base
+
+    def test_dynamic_run_persists_label_capabilities_and_plan(self):
+        service = self._service()
+        run = service.start_run(
+            "auditor", "/tmp/authorized", source="team",
+            spec=self._spec(), plan_id="plan-x",
+        )
+        self.assertEqual(run["label"], "目标审计员")
+        self.assertEqual(run["capabilities"], ["audit.target"])
+        self.assertEqual(run["plan_id"], "plan-x")
+        self.assertTrue(run["ephemeral"])
+        self.assertEqual(run["spec_sha256"], "a" * 64)
+        stored = service.get_run(run["run_id"])
+        self.assertEqual(stored["capabilities"], ["audit.target"])
+
+    def test_capability_bot_and_target_mismatches_are_refused(self):
+        service = self._service()
+        with self.assertRaises(ValueError):
+            service.start_run("auditor", "/tmp/authorized",
+                              spec=self._spec(capabilities=["verify.chain"]))
+        with self.assertRaises(ValueError):
+            service.start_run("auditor", "/tmp/authorized",
+                              spec=self._spec(capabilities=["invented.cap"],
+                                              agent_type="auditor"))
+        with self.assertRaises(ValueError):
+            service.start_run("auditor", "/tmp/authorized",
+                              spec=self._spec(target="/tmp/other"))
+        with self.assertRaises(ValueError):
+            service.start_run("analyst", "audit-1",
+                              spec=self._spec(agent_type="auditor",
+                                              capabilities=["audit.target"]))
+
+    def test_undispatched_verifier_spec_keeps_empty_target(self):
+        service = self._service()
+        spec = self._spec(
+            id="a2", label="证据复核员", capabilities=["verify.chain"],
+            agent_type="verifier", target="", checks=["chain.intact"],
+        )
+        run = service.start_run("verifier", "audit-1", spec=spec)
+        self.assertEqual(run["target"], "audit-1")
+        self.assertEqual(run["capabilities"], ["verify.chain"])
+        self.assertTrue(run["ephemeral"])
+
+    def test_old_bot_runs_table_is_upgraded_additively(self):
+        import sqlite3
+        path = pathlib.Path(self.tmp.name) / "old-bots.sqlite"
+        with sqlite3.connect(path) as conn:
+            conn.executescript("""
+                CREATE TABLE bot_runs (
+                    run_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL,
+                    trigger TEXT NOT NULL DEFAULT 'manual',
+                    source TEXT NOT NULL DEFAULT 'team',
+                    target TEXT NOT NULL, status TEXT NOT NULL,
+                    job_id TEXT, audit_id TEXT, findings INTEGER NOT NULL DEFAULT 0,
+                    evidence INTEGER NOT NULL DEFAULT 0, chain_intact INTEGER,
+                    events INTEGER NOT NULL DEFAULT 0, regression_json TEXT,
+                    error TEXT, parent_run_id TEXT, swarm_id TEXT,
+                    triage_mode TEXT, triage_status TEXT, triage_json TEXT,
+                    triage_error TEXT, triage_run_id TEXT,
+                    started_at TEXT NOT NULL, finished_at TEXT
+                );
+            """)
+            conn.execute(
+                "INSERT INTO bot_runs (run_id,bot_id,target,status,started_at)"
+                " VALUES ('bot-old','auditor','/tmp/old','done','2026-01-01T00:00:00')")
+            conn.commit()
+        from gov_bots import GovBotService
+
+        service = GovBotService(FakeBotAudit(), path, start_scheduler=False)
+        try:
+            cols = {row["name"] for row in service._db.execute(
+                "PRAGMA table_info(bot_runs)").fetchall()}
+            self.assertTrue({"label", "brief", "capabilities", "spec_sha256",
+                             "plan_id", "ephemeral"} <= cols)
+            old = service.get_run("bot-old")
+            self.assertEqual(old["target"], "/tmp/old")
+            self.assertEqual(old["capabilities"], [])
+            self.assertFalse(old["ephemeral"])
+        finally:
+            service.shutdown()
+
+
+class FakeBotAudit:
+    """Minimal audit double: dispatch returns a job that immediately succeeds."""
+
+    def __init__(self):
+        self.jobs = {}
+
+    def bundles(self):
+        return {"bundles": []}
+
+    def chain(self, audit_id):
+        return {"chain_intact": True, "count": 1}
+
+    def start_run(self, target, adapter=None, *, target_md=None, osv_snapshot=None):
+        job_id = f"job-{len(self.jobs) + 1}"
+        self.jobs[job_id] = {"job_id": job_id, "status": "done",
+                             "audit_id": f"audit-{len(self.jobs) + 1}",
+                             "findings": 0, "evidence": 0}
+        return job_id
+
+    def job_status(self, job_id):
+        return dict(self.jobs.get(job_id) or {})
+
+    def bundle(self, audit_id):
+        return {"audit_id": audit_id, "findings": []}
 
 
 class LegacyDatabaseUpgradeTests(unittest.TestCase):

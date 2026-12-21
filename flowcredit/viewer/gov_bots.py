@@ -90,6 +90,12 @@ CREATE TABLE IF NOT EXISTS bot_runs (
     triage_json TEXT,
     triage_error TEXT,
     triage_run_id TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    brief TEXT NOT NULL DEFAULT '',
+    capabilities TEXT NOT NULL DEFAULT '',
+    spec_sha256 TEXT NOT NULL DEFAULT '',
+    plan_id TEXT,
+    ephemeral INTEGER NOT NULL DEFAULT 0,
     started_at TEXT NOT NULL,
     finished_at TEXT
 );
@@ -189,6 +195,14 @@ class GovBotService:
             "triage_json": "TEXT",
             "triage_error": "TEXT",
             "triage_run_id": "TEXT",
+            # Dynamic sub-agent identity: a run created from a plan carries
+            # the approved spec so the channel/detail can show what ran.
+            "label": "TEXT NOT NULL DEFAULT ''",
+            "brief": "TEXT NOT NULL DEFAULT ''",
+            "capabilities": "TEXT NOT NULL DEFAULT ''",
+            "spec_sha256": "TEXT NOT NULL DEFAULT ''",
+            "plan_id": "TEXT",
+            "ephemeral": "INTEGER NOT NULL DEFAULT 0",
         })
         self._ensure_columns("bot_settings", {
             "triage_mode": "TEXT NOT NULL DEFAULT 'off'",
@@ -854,7 +868,9 @@ class GovBotService:
                   parent_run_id: str | None = None,
                   source: str = "team",
                   target_md: str | None = None,
-                  osv_snapshot: str | None = None) -> dict:
+                  osv_snapshot: str | None = None,
+                  spec: dict[str, Any] | None = None,
+                  plan_id: str | None = None) -> dict:
         definition = _BY_ID.get(str(bot_id or ""))
         if definition is None:
             raise ValueError(f"unknown bot: {bot_id!r}")
@@ -864,6 +880,16 @@ class GovBotService:
         if definition["id"] in ("verifier", "analyst") and not resolved:
             resolved = self._latest_audit_dir(
                 "verify" if definition["id"] == "verifier" else "analyze")
+        spec_fields: dict[str, Any] = {}
+        if spec is not None:
+            # Dynamic specs are re-validated here: capability→executor must
+            # still map to this bot and the target must not drift.
+            from gov_capabilities import validate_dispatch_spec
+
+            spec_fields = validate_dispatch_spec(
+                spec, bot_id=definition["id"], target=resolved)
+            spec_fields["plan_id"] = str(plan_id or "")[:80] or None
+            spec_fields["ephemeral"] = 1
         trigger = trigger if trigger in ("manual", "routine") else "manual"
         settings = self.get_settings(definition["id"])
         if self._runs_today(definition["id"]) >= settings["daily_run_limit"]:
@@ -877,12 +903,22 @@ class GovBotService:
         run_id = f"bot-{uuid.uuid4().hex[:12]}"
         source = source if source in ("team", "console", "swarm") else "team"
         with self._lock:
+            columns = ["run_id", "bot_id", "trigger", "source", "target",
+                       "status", "parent_run_id", "started_at"]
+            values: list[Any] = [run_id, definition["id"], trigger, source,
+                                 resolved, status, parent_run_id, _now()]
+            for key in ("label", "brief", "capabilities", "spec_sha256",
+                        "plan_id", "ephemeral"):
+                if key in spec_fields:
+                    columns.append(key)
+                    value = spec_fields[key]
+                    values.append(
+                        ",".join(value) if key == "capabilities" and isinstance(value, list)
+                        else value)
+            placeholders = ",".join("?" for _ in columns)
             self._db.execute(
-                "INSERT INTO bot_runs"
-                " (run_id, bot_id, trigger, source, target, status, parent_run_id, started_at)"
-                " VALUES (?,?,?,?,?,?,?,?)",
-                (run_id, definition["id"], trigger, source, resolved, status,
-                 parent_run_id, _now()),
+                f"INSERT INTO bot_runs ({', '.join(columns)}) VALUES ({placeholders})",
+                values,
             )
             self._db.commit()
         if routine_id:
@@ -1236,4 +1272,7 @@ class GovBotService:
                 item["triage"] = json.loads(triage_raw)
             except ValueError:
                 item["triage"] = {}
+        raw_capabilities = str(item.get("capabilities") or "")
+        item["capabilities"] = [name for name in raw_capabilities.split(",") if name]
+        item["ephemeral"] = bool(item.get("ephemeral") or 0)
         return item
