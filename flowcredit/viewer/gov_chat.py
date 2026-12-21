@@ -450,7 +450,7 @@ class GovChatService(ChatService):
     def policy(self) -> dict[str, Any]:
         return load_policy(self.policy_root)
 
-    def _tool_context(self):
+    def _tool_context(self, thread_id: str | None = None):
         """Read-only JIT tools plus host-approved read-only MCP; never workspace.
 
         The static snapshot is deliberately small. If the operator asks about a

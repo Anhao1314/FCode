@@ -5858,9 +5858,12 @@ async function attachWorkspaceFile(path) {
     renderAddMenu();
     return;
   }
+  const owner = chat.current;
+  const thread = owner?.id ? "&threadId=" + encodeURIComponent(owner.id) : "";
   try {
-    const response = await fetch(`/api/chat/workspace-file?path=${encodeURIComponent(relative)}`);
+    const response = await fetch(`/api/chat/workspace-file?path=${encodeURIComponent(relative)}${thread}`);
     const data = await response.json().catch(() => ({}));
+    if (chat.current !== owner || !chat.active) return;
     if (!response.ok || typeof data.text !== "string") {
       addMenuError = data.error || "读取失败";
       renderAddMenu();
