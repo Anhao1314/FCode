@@ -209,6 +209,19 @@ class ArtifactBookTests(unittest.TestCase):
             self.assertTrue(artifact.path and not artifact.path.startswith("/"))
             self.assertEqual(len(artifact.sha256), 64)
             self.assertIn(artifact.produced_by, ("write_file", "edit_file"))
+    def test_results_array_preserves_every_version_including_same_path_rewrites(self) -> None:
+        trace = self.make_trace()
+        trace["rounds"] = [{"index": 2, "observation": {
+            "tool": "write_file", "result": {"results": [
+                {"path": "a.txt", "sha256_after": "a" * 64, "bytes": 1, "changed": True},
+                {"path": "a.txt", "sha256_after": "b" * 64, "bytes": 1, "changed": True},
+                {"path": "b.txt", "sha256_after": "c" * 64, "bytes": 1, "changed": True},
+            ]},
+        }}]
+        rows = project_artifacts(trace, run_id="run-batch")
+        self.assertEqual([row.path for row in rows], ["a.txt", "a.txt", "b.txt"])
+        self.assertEqual(len({row.artifact_id for row in rows}), 3)
+        self.assertEqual([row.sha256 for row in rows[:2]], ["a" * 64, "b" * 64])
 
 
 if __name__ == "__main__":
