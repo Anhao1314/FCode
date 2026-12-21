@@ -515,10 +515,19 @@ def post_gov_plan_create(handler):
         return handler._json({"error": "objective is required"}, 400)
     target = str(body.get("target") or "").strip()
     steps = body.get("steps")
+    agents = body.get("agents")
+    envelope = body.get("envelope")
     if steps is not None and not isinstance(steps, list):
         return handler._json({"error": "steps must be a list"}, 400)
+    if agents is not None and not isinstance(agents, list):
+        return handler._json({"error": "agents must be a list"}, 400)
+    if envelope is not None and not isinstance(envelope, dict):
+        return handler._json({"error": "envelope must be an object"}, 400)
     try:
-        result = service.propose(objective, target=target, steps=steps)
+        result = service.propose(
+            objective, target=target, steps=steps, agents=agents,
+            envelope=envelope,
+        )
     except ValueError as error:
         return handler._json({"error": str(error)}, 400)
     if not result.get("ok"):
