@@ -595,6 +595,8 @@ function paintGovChrome(gov) {
   const ta = document.getElementById("composer-ta");
   const tools=document.getElementById("gov-composer-tools");
   if(tools)tools.hidden=!govComposerActive();
+  const security = document.getElementById("gov-security-open");
+  if (security) security.hidden = !(health?.ok && health?.live && health.govSecurityReview === true);
   closeGovPicker();
   const oldMenu=document.getElementById("slash-menu");
   if(oldMenu)oldMenu.hidden=true;

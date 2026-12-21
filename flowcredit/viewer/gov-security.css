@@ -1,0 +1,32 @@
+#gov-security-open[hidden] { display: none !important; }
+#gov-security {
+  box-sizing: border-box; width: min(560px, 94vw); max-height: 90dvh; padding: clamp(16px, 4vw, 26px);
+  margin: auto; border: 1px solid var(--line); border-radius: 20px; background: var(--panel);
+  color: var(--text-1); font: 14px/1.6 var(--font-ui); box-shadow: 0 24px 84px #0003;
+}
+#gov-security::backdrop { background: rgb(12 18 26 / 42%); }
+#gov-security .gs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#gov-security h2 { margin: 0; font: 600 20px/1.4 var(--font-ui); }
+#gov-security label { font-weight: 600; }
+#gov-security button { padding: 7px 10px; color: var(--text-2); font: inherit; border-radius: 10px; }
+#gov-security button:hover { background: var(--raised); }
+#gov-security button:disabled { opacity: .46; cursor: default; }
+#gov-security .gs-model { margin: 4px 0; font-size: 13px; color: var(--text-2); }
+#gov-security .gs-model span { margin-left: 6px; padding: 2px 8px; border-radius: 8px; background: var(--raised); }
+#gs-info { margin: 12px 0 18px; color: var(--text-2); }
+#gov-security textarea {
+  box-sizing: border-box; display: block; width: 100%; margin: 6px 0 12px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--inset);
+  font: 14px/1.6 var(--font-mono); color: inherit; resize: vertical;
+}
+#gov-security :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#gov-security #gs-run { flex: none; padding: 9px 16px; background: var(--text-1); color: var(--panel); }
+#gs-status, #gs-limit, #gs-result small { color: var(--text-2); font-size: 12px; }
+#gs-status:not(:empty) { margin-top: 16px; }
+#gs-result { margin-top: 10px; background: var(--raised); border-radius: 12px; padding: 16px; }
+#gs-result p { margin: 8px 0; }
+#gs-lines { overflow-wrap: anywhere; font: 13px/1.6 var(--font-mono); color: var(--text-2); }
+@media (max-width: 600px) {
+  #app #gov-security-open { font-size: 12px; padding: 0 8px; }
+  #app #gov-security-open .gs-prefix { display: none; }
+}

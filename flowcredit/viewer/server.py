@@ -449,6 +449,10 @@ class Handler(SimpleHTTPRequestHandler):
                     ),
                     "identity": identity,
                     "identityStatus": identity.get("status", "unavailable"),
+                    "govSecurityReview": bool(
+                        live and self.client_address[0] in ("127.0.0.1", "::1")
+                        and getattr(self, "gov_chat", None) is not None
+                    ),
                 }
             )
         if path == "/api/evolution":

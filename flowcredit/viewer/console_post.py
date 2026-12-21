@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from gov_cases import post_work_case
+from gov_security import post_gov_security
 from console_post_chat import (
     post_intake_classify,
     post_intake_route,
@@ -653,6 +654,7 @@ _STATIC = {
     "/api/settings/chat-config": post_chat_config,
     "/api/settings/model-config/test": post_chat_config_test,
     "/api/chat/send": post_chat_send,
+    "/api/gov/security/review": post_gov_security,
     "/api/gov/chat/send": post_gov_chat_send,
     "/api/gov/cases": post_work_case,
     "/api/intake/classify": post_intake_classify,

@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="governance-code.css?v=8">
     <link rel="stylesheet" href="kimi-align.css?v=9">
     <link rel="stylesheet" href="gov-kimi.css?v=7">
+    <link rel="stylesheet" href="gov-security.css?v=1">
     <link rel="stylesheet" href="kimi-components.css?v=4">
     <link rel="stylesheet" href="product-layout.css?v=4">
     <link rel="stylesheet" href="conversation.css?v=1">
@@ -191,6 +192,7 @@
               <div id="gov-command-menu" class="gov-command-menu" role="listbox" aria-label="治理命令" hidden></div>
               <div class="composer-bar">
                 <div id="gov-composer-tools" class="gov-composer-tools" hidden>
+                  <button type="button" class="c-btn" id="gov-security-open" hidden aria-haspopup="dialog" aria-controls="gov-security" aria-label="网络安全专项"><span><span class="gs-prefix">网络</span>安全专项</span></button>
                   <span id="gov-composer-hint" class="gov-composer-hint" role="status"></span>
                 </div>
                 <button class="c-icon" id="composer-open" title="添加内容" aria-expanded="false">
@@ -483,6 +485,33 @@
     <iframe class="report-frame" id="report-frame" sandbox="" title="报告预览"></iframe>
   </div>
 </div>
+
+<dialog id="gov-security" aria-labelledby="gs-title" aria-describedby="gs-info">
+  <div class="gs-row">
+    <h2 id="gs-title">网络安全专项</h2>
+    <button id="gs-close" type="button" aria-label="关闭并清空">关闭</button>
+  </div>
+  <p class="gs-model">本机 · fcode-cyber-9b <span>只读分诊</span></p>
+  <p id="gs-info">仅分析下方记录，不读取对话或项目，不调用工具。请先移除密钥、个人信息和内部地址。关闭后清空面板。</p>
+  <div class="gs-row">
+    <label for="gs-records">脱敏告警或审计日志</label>
+    <button type="button" id="gs-example">填入示例</button>
+  </div>
+  <textarea id="gs-records" rows="6" autocomplete="off" autocorrect="off" spellcheck="false"
+    placeholder="每行一条记录，保留事件顺序" aria-describedby="gs-limit" autofocus></textarea>
+  <div class="gs-row">
+    <span id="gs-limit">最多 40 行、3,000 字符、6 KB</span>
+    <button id="gs-run" type="button" disabled>本机研判</button>
+  </div>
+  <div role="status" aria-live="polite" id="gs-status"></div>
+  <section id="gs-result" hidden>
+    <strong id="gs-label"></strong>
+    <div id="gs-lines"></div>
+    <p id="gs-guidance"></p>
+    <small>仅供人工复核，不改变治理结论或审批状态。</small>
+  </section>
+</dialog>
+<script src="app/gov-security.js?v=1" type="module"></script>
 
 <script src="report.js?v=58"></script>
 <script src="icons-doodle.js?v=54"></script>
