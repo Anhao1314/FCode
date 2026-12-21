@@ -852,3 +852,100 @@
   .gov-shadow-row summary span { grid-column:2; }
 }
 /* Reduce the decorative header so the actual work is above the fold. */
+
+/* ---------------------------------------------------------------- 动态子代理计划 */
+.gov-plan {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  min-width: 0;
+}
+.gov-plan + .gov-plan { margin-top: 10px; }
+.gov-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.gov-plan-objective { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.gov-plan-state {
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-selected);
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.gov-plan-state.ok { color: var(--ok); background: var(--ok-soft); }
+.gov-plan-state.bad { color: var(--bad); background: var(--bad-soft); }
+.gov-plan-state.warn { color: var(--warn); background: var(--warn-soft); }
+.gov-plan-state.live { color: var(--accent); background: var(--accent-soft); }
+.gov-plan-chain { color: var(--text-3); font-size: 11px; }
+.gov-plan-chain.bad { color: var(--bad-ink); }
+.gov-plan-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.gov-plan-facts code { color: var(--text-2); font-size: 11px; overflow-wrap: anywhere; }
+.gov-plan-error {
+  margin: 0;
+  padding: 6px 9px;
+  border-left: 2px solid var(--bad);
+  color: var(--bad-ink);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.gov-plan-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gov-plan-step {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--panel);
+  min-width: 0;
+}
+.gov-plan-step.running { border-color: var(--accent-line); }
+.gov-plan-step.failed { border-color: var(--bad); }
+.gov-plan-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.gov-plan-step-no { color: var(--text-4); font: 500 10.5px var(--font-mono); }
+.gov-plan-step-head b { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.gov-plan-step-head .gov-plan-state { margin-left: auto; }
+.gov-plan-run { color: var(--text-3); font-size: 10.5px; overflow-wrap: anywhere; }
+.gov-plan-step-brief { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.gov-plan-step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+.gov-plan-step-meta code { color: var(--text-2); font-size: 10.5px; }
+.gov-plan-caps { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.gov-plan-caps code {
+  padding: 0 5px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: var(--raised);
+}
+.gov-plan-step-error { margin: 2px 0 0; color: var(--bad-ink); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.gov-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.gov-plan-note { margin: 0; color: var(--text-4); font-size: 10.5px; line-height: 1.6; }
+@media (max-width: 620px) {
+  .gov-plan { padding: 11px 12px; }
+  .gov-plan-actions .gov-wb-button { width: 100%; }
+}

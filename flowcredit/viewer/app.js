@@ -33,6 +33,7 @@ import {
   govBotSummaryHtml, govBotRosterHtml, govBotDispatchHtml, govBotChannelHtml,
   govBotRoutineFormHtml, govBotRoutinesHtml, govBotDetailHtml, govHomeCrewHtml,
 } from "./core/gov-bots.js";
+import { govPlanListHtml } from "./core/gov-plans.js";
 import { applyChromeState } from "./core/chrome.js";
 import { createReviewUI } from "./app/review.js";
 import { createChatRuns } from "./app/chat-runs.js";
@@ -3300,7 +3301,8 @@ const govAudit = {
   acceptance: null, error: "",
 };
 const govTeam = {
-  bots: [], runs: [], explanations: {}, swarms: [], loaded: false, stale: false,
+  bots: [], runs: [], explanations: {}, swarms: [], plans: [], loaded: false, stale: false,
+  planBusy: "",
 };
 let govTeamSeq = 0;
 let govTeamTimer = null;
@@ -4068,6 +4070,12 @@ function paintGovTeam() {
       ? govSwarmListHtml(govTeam.swarms)
       : `<div class="gov-loading dim">正在读取蜂群…</div>`;
   }
+  const plansHost = document.getElementById("gov-plans-list-host");
+  if (plansHost) {
+    plansHost.innerHTML = govTeam.loaded
+      ? govPlanListHtml(govTeam.plans, { busy: !!govTeam.planBusy })
+      : `<div class="gov-loading dim">正在读取计划…</div>`;
+  }
   hydrateDoodles(summaryHost);
 }
 
@@ -4080,13 +4088,18 @@ async function loadGovTeam() {
       fetch("/api/gov/swarms?limit=10", { cache: "no-store" }),
     ]);
     if(!botsResponse.ok||!runsResponse.ok||!swarmsResponse.ok)throw new Error("team data unavailable");
+    const plansResponse = await fetch("/api/gov/plans?limit=10", { cache: "no-store" });
     const [botsData,runsData,swarmsData]=await Promise.all([botsResponse.json(),runsResponse.json(),swarmsResponse.json()]);
     if(!Array.isArray(botsData.bots)||!Array.isArray(runsData.runs)||!Array.isArray(swarmsData.swarms))throw new Error("invalid team data");
+    // Plan list is optional: an older backend without the route must not
+    // break the team surface.
+    const plansData = plansResponse.ok ? await plansResponse.json().catch(() => null) : null;
     if (seq !== govTeamSeq) return;
     govTeam.bots = Array.isArray(botsData.bots) ? botsData.bots : [];
     govTeam.runs = Array.isArray(runsData.runs) ? runsData.runs : [];
     govTeam.explanations = runsData.explanations || {};
     govTeam.swarms = Array.isArray(swarmsData.swarms) ? swarmsData.swarms : [];
+    govTeam.plans = plansData && Array.isArray(plansData.plans) ? plansData.plans : [];
     govTeam.loaded = true;
     govTeam.stale = false;
     if (!govTeam.bots.some(bot => bot.id === govBotSelected) && govTeam.bots[0]) {
@@ -4095,7 +4108,7 @@ async function loadGovTeam() {
     if (!govTeam.bots.some(bot => bot.id === govRoutineSelected) && govTeam.bots[0]) {
       govRoutineSelected = govTeam.bots[0].id;
     }
-    const signature = JSON.stringify([govTeam.bots, govTeam.runs, govTeam.explanations, govTeam.swarms, govTeam.stale]);
+    const signature = JSON.stringify([govTeam.bots, govTeam.runs, govTeam.explanations, govTeam.swarms, govTeam.plans, govTeam.stale]);
     if (govActive() && govSurface === "team" && signature !== govTeamSig) {
       govTeamSig = signature;
       paintGovTeam();
@@ -4738,6 +4751,29 @@ async function saveGovBotSettings() {
   }
 }
 
+/* 动态子代理计划：批准/拒绝/取消都走宿主确认端点；in-flight 期间禁用卡片
+   按钮，响应后重新拉取计划事实（不本地推断状态）。 */
+async function decideGovPlan(planId, action) {
+  if (!planId || govTeam.planBusy) return;
+  govTeam.planBusy = planId;
+  paintGovTeam();
+  try {
+    const response = await fetch(
+      `/api/gov/plans/${encodeURIComponent(planId)}/${action}`,
+      { method: "POST" },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    toast(action === "approve" ? "计划已批准 · 按依赖派发"
+      : action === "reject" ? "计划已拒绝" : "已取消计划排队");
+  } catch (error) {
+    toast("计划操作失败：" + error.message);
+  } finally {
+    govTeam.planBusy = "";
+    await loadGovTeam();
+  }
+}
+
 async function decideGovRun(runId, approve) {
   try {
     const response = await fetch(
@@ -4884,6 +4920,7 @@ function renderGovTeam() {
       <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="roster" aria-selected="true">常驻角色</button>
       <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="dispatch" aria-selected="false">派活</button>
       <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="swarm" aria-selected="false">目标蜂群</button>
+      <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="plans" aria-selected="false">计划</button>
       <button class="gov-team-tab" type="button" role="tab" data-gov-team-tab="routines" aria-selected="false">定时排程</button>
     </div>
     <section class="gov-team-section" data-gov-team-panel="roster">
@@ -4898,6 +4935,10 @@ function renderGovTeam() {
       <div class="gov-team-section-head"><span>SWARM</span><b>目标蜂群</b></div>
       <div id="gov-swarm-form-host"></div>
       <div id="gov-swarm-list-host"></div>
+    </section>
+    <section class="gov-team-section" data-gov-team-panel="plans" hidden>
+      <div class="gov-team-section-head"><span>PLANS</span><b>动态子代理计划</b></div>
+      <div id="gov-plans-list-host"></div>
     </section>
     <section class="gov-team-section" data-gov-team-panel="routines" hidden>
       <div class="gov-team-section-head"><span>ROUTINES</span><b>定时排程</b></div>
@@ -6820,6 +6861,21 @@ function bindGlobalActions() {
     const govRunApprove = event.target.closest("[data-gov-run-approve]");
     if (govRunApprove) {
       decideGovRun(govRunApprove.dataset.govRunApprove, true);
+      return;
+    }
+    const planApprove = event.target.closest("[data-gov-plan-approve]");
+    if (planApprove) {
+      decideGovPlan(planApprove.dataset.govPlanApprove, "approve");
+      return;
+    }
+    const planReject = event.target.closest("[data-gov-plan-reject]");
+    if (planReject) {
+      decideGovPlan(planReject.dataset.govPlanReject, "reject");
+      return;
+    }
+    const planCancel = event.target.closest("[data-gov-plan-cancel]");
+    if (planCancel) {
+      decideGovPlan(planCancel.dataset.govPlanCancel, "cancel");
       return;
     }
     const govRunReject = event.target.closest("[data-gov-run-reject]");
