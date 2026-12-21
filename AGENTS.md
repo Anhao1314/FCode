@@ -15,8 +15,17 @@ python3 -B flowcredit/scripts/check_baseline.py
 
 - 阅读[项目首页](README.md)、[文档索引](flowcredit/docs/README.md)和[当前状态](flowcredit/docs/CURRENT_STATUS.md)。集成分支为 `main`。需要比较标签、远端或服务时，按[基线说明](flowcredit/docs/development-baseline.md)分别检查。工作区有改动会令脚本返回非零，先检查具体字段。相同版本号不能证明相同构建。
 - 核心工程是 `flowcredit/` 中的 FCode，保留 `flowagent`、`flowaudit` 包名。独立金融项目另有仓库。两套 desktop 各有构建职责。`archive/` 保存历史与负面结果，排除在日常开发和 CI 之外。
-- 先核对已暂存、未暂存和未跟踪文件。多人协作时查本机 `flowcredit/work/ACTIVE.md`，登记负责人、起点、写入范围与状态，重叠部分先协调。新签出可按需创建本机记录。保留他人修改，禁止用旧副本、整树恢复或清理命令覆盖工作区。
-- `work/` 仅存本机状态、候选和证据。需要独立环境时使用仓库外的临时 Git worktree。复现未提交改动时逐项核对文件和摘要，新 worktree 默认只含提交内容。
+- 先核对已暂存、未暂存和未跟踪文件。多人协作先登记负责人、起点、写入范围与状态，重叠部分先协调。保留他人修改，禁止用旧副本、整树恢复或清理命令覆盖工作区。
+- `work/` 仅存本机状态、候选和证据。需要独立环境时使用仓库外的临时 Git worktree。复现未提交改动时逐项核对文件和摘要。
+
+## 多 Agent 接力
+
+跨会话、多人协作或可能中断的任务，先读[协作协议](flowcredit/docs/COLLABORATION.md)。简单只读问答不建记录。以下路径相对仓库根目录。
+
+1. **接手先读。** 查 `flowcredit/work/ACTIVE.md`，再读 `flowcredit/work/handoffs/<任务ID>/RESUME.md` 和 `TASK.md`。核对现场后再写。缺记录时只读重建，标明未知。每次换人或重开会话沿用任务 ID、新增尝试号，目标改变另记版本。
+2. **先保留，再修改。** 核对写入范围、后台作业和前任是否停写。交出方停写，接收方核对快照并回执。登记、箭头、超时均不授予写权。前任失联时先隔离，未确认停写及重新分配前不改共享目录。新 worktree 不含未提交内容，单独保留未跟踪文件内容。
+3. **持续留证。** 外部动作前记操作编号、目标与查询方式，返回后补实际回执。结果不明先对账。每个可验证步骤完成或失败，立即追加 `events.jsonl` 并刷新 `RESUME.md`，写下证据、未决项和下一步。不要等额度耗尽才交接。
+4. **保护已通过项。** 动手前列失败反例和应保留行为。修改后对同一候选重跑两组，分列修复、新增失败、跳过和未测项。范围扩大先协调。出现回归保留差异、暂停集成。执行者不能代签独立验收。
 
 ## 沿事实来源定位改动
 
@@ -38,50 +47,9 @@ python3 -B flowcredit/scripts/check_baseline.py
 
 ## 选择验证范围
 
-先用失败样例复现，修复后重跑原例、反例和相关回归。文档改动检查链接与实际指令加载。涉及审批、状态、交付或多层集成时跑全量，并检查真实临时文件和浏览器。以下命令从仓库根目录执行，使用 Python 3.11+ 和 Node 20+。
+先复现失败，修复后重跑原例、反例和相关回归。文档修改运行 `python3 -B flowcredit/scripts/check_docs.py` 并核对实际加载。涉及审批、状态、交付或多层集成时跑全量，并检查真实临时文件和浏览器。
 
-```sh
-(
-  set -e
-  cd flowcredit
-  scratch=$(mktemp -d)
-  export HOME="$scratch" PYTHONDONTWRITEBYTECODE=1
-  unset FCODE_SKIP_LEGACY_CONFIG_MIGRATION
-  python3 scripts/check_docs.py
-  python3 -m unittest discover -s tests -q
-  node --test viewer/tests/*.test.js
-  python3 demo.py all --workroot "$scratch/demo"
-  python3 demo.py full --fast --workdir "$scratch/fast"
-)
-git diff --check
-git diff --cached --check
-```
-
-浏览器回归使用已安装的 Playwright 和 Chromium。以下示例适用于 macOS 和 Linux，保留浏览器缓存路径，隔离 HOME 和测试状态。Playwright 会清理指定目录，严禁指向日常数据。
-
-```sh
-(
-  set -e
-  cd flowcredit/viewer
-  scratch=$(mktemp -d)
-  case "$(uname)" in
-    Darwin) cache="$HOME/Library/Caches" ;;
-    *) cache="${XDG_CACHE_HOME:-$HOME/.cache}" ;;
-  esac
-  export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$cache/ms-playwright}"
-  export HOME="$scratch" FCODE_E2E_STATE_ROOT="$scratch/state"
-  FCODE_E2E_PORT=$(python3 -c '
-import socket
-with socket.socket() as sock:
-    sock.bind(("127.0.0.1", 0))
-    print(sock.getsockname()[1])
-')
-  export FCODE_E2E_PORT
-  node node_modules/@playwright/test/cli.js test --output="$scratch/results"
-)
-```
-
-Python 全量测试覆盖配置迁移，勿全局禁用迁移。浏览器配置会为测试服务单独禁用迁移并使用离线模型。需要离线基准或审计自检时查看 `python3 flowcredit/scripts/gate.py --list`，先保护已有 `work/gate/` 证据。
+按[隔离验证命令](flowcredit/docs/COLLABORATION.md#validation)执行 Python、Node、CLI 与 Playwright。测试用临时 HOME 和独立状态目录。Playwright 会清理指定目录，严禁指向日常数据。勿全局禁用配置迁移。
 
 ## 交接与集成
 

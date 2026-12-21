@@ -1,6 +1,6 @@
 # FCode Documentation
 
-[首页](../../README.md) · [运行指南](../README.md) · [当前研究状态](CURRENT_STATUS.md) · [协作规范](../../AGENTS.md)
+[首页](../../README.md) · [运行指南](../README.md) · [当前研究状态](CURRENT_STATUS.md) · [协作规范](../../AGENTS.md) · [任务接力](COLLABORATION.md)
 
 ## 🧠 Runtime & model
 
