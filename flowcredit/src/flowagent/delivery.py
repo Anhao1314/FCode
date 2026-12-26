@@ -29,6 +29,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .delivery_facts import normalize_path as _shared_normalize_path
+from .delivery_facts import write_facts as collect_write_facts
 from .tools.general.artifact_probe import CLASSIFY_EXTENSIONS, _inside, probe_artifact
 from .tools.general.video_probe import MAX_VIDEO_BYTES
 
@@ -53,7 +55,6 @@ _TEXT_EXT = (
     "csv", "tsv", "yaml", "yml", "toml", "xml", "sh", "sql", "patch", "diff",
     "pdf", "docx", "xlsx", "xls", "rtf", "log", "ini",
 )
-_WRITE_TOOLS = ("write_file", "edit_file")
 
 
 def _now() -> str:
@@ -69,10 +70,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _normalize_path(value: Any) -> str:
-    text = str(value or "").strip().replace("\\", "/")
-    while text.startswith("./"):
-        text = text[2:]
-    return text
+    return _shared_normalize_path(value)
 
 
 def classify_path(path: Any) -> str:
@@ -160,6 +158,12 @@ def _expected(sha256: Any = None, bytes_: Any = None, fmt: Any = None,
     }
 
 
+def _is_event_receipt(record: dict[str, Any]) -> bool:
+    sequence = record.get("eventSequence")
+    return (isinstance(sequence, (int, float))
+            and not isinstance(sequence, bool) and sequence > 0)
+
+
 def _latest_receipt(records: list[dict[str, Any]]) -> dict[str, Any] | None:
     """An array position is not a receipt sequence, including within a batch."""
     if len(records) < 2:
@@ -172,18 +176,47 @@ def _latest_receipt(records: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def _weak_round_conflicts(latest: dict[str, Any] | None,
+                          weak: list[dict[str, Any]]) -> bool:
+    """A round fallback that is same-round or newer and disagrees is uncertain.
+
+    An older weak receipt is history superseded by the strong event; it must
+    not overwrite the event digest. A newer weak receipt cannot win either:
+    the conflict is surfaced instead of choosing the weaker source.
+    """
+    if not latest:
+        return False
+    strong_sha = _digest(latest.get("sha256"))
+    if not strong_sha:
+        return False
+    latest_round = int(latest.get("round") or 0)
+    for record in weak:
+        weak_sha = _digest(record.get("sha256"))
+        if not weak_sha or weak_sha == strong_sha:
+            continue
+        weak_round = int(record.get("round") or 0)
+        if latest_round > 0 and weak_round > 0 and weak_round < latest_round:
+            continue
+        return True
+    return False
+
+
 def _resolve_expected(base: dict[str, Any], entries: list[dict[str, Any]],
                       records: list[dict[str, Any]]) -> dict[str, Any]:
     """Bind one identity before looking at live bytes. Never splice two versions."""
     if base["source"] == "conflict":
         return base
-    latest = _latest_receipt(records)
+    strong = [record for record in records if _is_event_receipt(record)]
+    weak = [record for record in records if not _is_event_receipt(record)]
+    latest = _latest_receipt(strong if strong else records)
     results = {e["sha256"] for e in entries if e["sha256"]}
     receipts = {_digest(r.get("sha256")) for r in records}
     receipt = _digest(latest.get("sha256")) if latest else ""
     digest = base["sha256"]
     source = base["source"]
     if not digest:
+        if strong and _weak_round_conflicts(latest, weak):
+            return _expected(source="conflict")
         versions = results | (receipts - {""})
         if versions and "" in receipts and not receipt:
             # An older digest says nothing about a later write with no digest.
@@ -233,64 +266,20 @@ def _terminal_time(trace: dict[str, Any]) -> tuple[str, int | None]:
     return "", seq
 
 
-def _history_from_events(trace: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def _history_from_facts(trace: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     history: dict[str, list[dict[str, Any]]] = {}
-    for event in trace.get("events") or []:
-        if not isinstance(event, dict) or event.get("type") != "tool_succeeded":
-            continue
-        detail = (event.get("payload") or {}).get("detail") or {}
-        if not isinstance(detail, dict):
-            continue
-        tool = str(detail.get("tool") or "")
-        if tool not in _WRITE_TOOLS:
-            continue
-        result = detail.get("result") if isinstance(detail.get("result"), dict) else {}
-        if result.get("changed") is False:
-            continue
-        args = detail.get("arguments") if isinstance(detail.get("arguments"), dict) else {}
-        path = _normalize_path(result.get("path") or args.get("path"))
-        if not path:
-            continue
-        history.setdefault(path, []).append({
-            "round": int(detail.get("round") or 0),
-            "tool": tool,
-            "eventSequence": int(event.get("sequence") or 0),
-            "sha256": str(result.get("sha256_after") or result.get("sha256") or ""),
-            "bytes": int(result["bytes"]) if isinstance(result.get("bytes"), (int, float)) else None,
-            "commit": str(result.get("commit") or ""),
+    for fact in collect_write_facts(trace):
+        history.setdefault(fact["path"], []).append({
+            "round": fact["round"],
+            "tool": fact["tool"],
+            "eventSequence": fact["eventSequence"],
+            "actionIndex": fact["actionIndex"],
+            "resultIndex": fact["resultIndex"],
+            "sha256": fact["sha256"],
+            "bytes": fact["bytes"],
+            "commit": fact["commit"],
+            "source": fact["source"],
         })
-    return history
-
-
-def _history_from_rounds(trace: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    history: dict[str, list[dict[str, Any]]] = {}
-    rounds = trace.get("rounds") if isinstance(trace.get("rounds"), list) else []
-    for round_ in rounds:
-        if not isinstance(round_, dict):
-            continue
-        batch = round_.get("observations")
-        observations = batch if isinstance(batch, list) and len(batch) > 0 else [round_.get("observation")]
-        for observation in observations:
-            if not isinstance(observation, dict):
-                continue
-            tool = str(observation.get("tool") or "")
-            if tool not in _WRITE_TOOLS:
-                continue
-            result = observation.get("result") if isinstance(observation.get("result"), dict) else {}
-            if result.get("changed") is False:
-                continue
-            args = observation.get("arguments") if isinstance(observation.get("arguments"), dict) else {}
-            path = _normalize_path(result.get("path") or args.get("path"))
-            if not path:
-                continue
-            history.setdefault(path, []).append({
-                "round": int(round_.get("index") or 0),
-                "tool": tool,
-                "eventSequence": None,
-                "sha256": str(result.get("sha256_after") or result.get("sha256") or ""),
-                "bytes": int(result["bytes"]) if isinstance(result.get("bytes"), (int, float)) else None,
-                "commit": str(result.get("commit") or ""),
-            })
     return history
 
 
@@ -391,9 +380,7 @@ def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
         authority = "general"
 
     verified_at, terminal_seq = _terminal_time(trace)
-    history_map = _history_from_events(trace)
-    if not history_map:
-        history_map = _history_from_rounds(trace)
+    history_map = _history_from_facts(trace)
 
     preview_notes = _read_json(run_dir / "media-previews" / "notes.json")
     items: dict[str, dict[str, Any]] = {}
@@ -682,13 +669,13 @@ def build_delivery(run_dir: str | Path, trace: dict[str, Any] | None = None, *,
 
     # 5. Attach write history and fill the expected identity from receipts.
     # A failed/legacy run with no store verdict still keeps observable writes.
-    if not is_project:
+    if not is_project or status != "succeeded":
         for path in history_map:
             if path in items:
                 continue
             item = touch(path, "supporting")
             verification = _verification(
-                "none", "write_file", verified_at=verified_at, event_sequence=terminal_seq,
+                "none", history_map[path][-1]["tool"], verified_at=verified_at, event_sequence=terminal_seq,
                 reason="仅记录写入收据，未作为最终交付物验收", source="write-receipt",
             )
             set_primary(item, "written", verification, 10)

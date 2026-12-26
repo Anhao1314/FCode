@@ -293,7 +293,7 @@ class AnswerStream:
         except AgentError as error:
             yield self._configuration_error(error)
             return
-        tool_ctx = self.service._tool_context() if getattr(self.config, "supports_tools", False) else None
+        tool_ctx = self.service._tool_context(self.thread_id) if getattr(self.config, "supports_tools", False) else None
         tools = tool_ctx["tool_defs"] if tool_ctx is not None else []
         # The provider boundary is the invariant: old/corrupt history must not
         # reach a provider with orphan tool messages or missing responses.

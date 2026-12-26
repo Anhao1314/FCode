@@ -640,9 +640,23 @@ class CommandPolicy:
 class CommandRunner:
     """Executes one policy-approved argv in the run's workspace."""
 
-    def __init__(self, sandbox, policy: CommandPolicy | None = None) -> None:
+    def __init__(self, sandbox, policy: CommandPolicy | None = None, *,
+                 track_outputs: bool = False) -> None:
+        self.track_outputs = track_outputs
         self.sandbox = sandbox
         self.policy = policy or CommandPolicy()
+
+    def _inventory(self):
+        """Bounded observation only. Never turn a finished command into a retry."""
+        started = time.monotonic()
+        try:
+            snapshot = self.sandbox.ls_inventory(
+                max_entries=256, max_bytes=8 * 1024 * 1024, max_seconds=0.15)
+        except (OSError, AgentError, RecursionError):
+            return None
+        if snapshot["truncated"] or time.monotonic() - started >= 0.15:
+            return None
+        return {entry["path"]: entry for entry in snapshot["entries"]}
 
     def run(self, command: str, args: list[str], *, timeout_seconds: int | None = None) -> dict[str, Any]:
         rule, argv = self.policy.resolve(command, list(args or []), self.sandbox)
@@ -653,6 +667,8 @@ class CommandRunner:
                 f"timeout must be 1-{MAX_TIMEOUT_SECONDS} seconds",
             )
         self.sandbox.ensure()
+        track = self.track_outputs and not rule.readonly
+        before = self._inventory() if track else None
         started = time.monotonic()
         deadline = started + timeout
         try:
@@ -707,7 +723,7 @@ class CommandRunner:
                 details={"outcome": "unknown", "exit_code": exit_code, "seconds": timeout},
             )
         duration_ms = int((time.monotonic() - started) * 1000)
-        return {
+        result = {
             "command": " ".join(argv),
             "exit_code": int(exit_code),
             "duration_ms": duration_ms,
@@ -717,6 +733,18 @@ class CommandRunner:
             "readonly": rule.readonly,
             "computed": True,
         }
+        if track:
+            after = self._inventory() if before is not None else None
+            if before is None or after is None:
+                result["output_inventory"] = "incomplete"
+            else:
+                changed = {path: entry for path, entry in after.items()
+                           if before.get(path) != entry}
+                if len(changed) > 32:
+                    result["output_inventory"] = "incomplete"
+                elif changed:
+                    result["new_hashes"] = changed
+        return result
 
 
 def load_command_config(path: str | Path | None) -> CommandPolicy:

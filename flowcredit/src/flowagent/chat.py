@@ -293,7 +293,8 @@ class ChatService:
     """Threads, messages and streaming answers, backed by the task chain."""
 
     def __init__(self, db_path: Path, config_path: Path | None = None,
-                 workspace_root: Path | str | None = None) -> None:
+                 workspace_root: Path | str | None = None, *,
+                 workspaces_root: Path | str | None = None) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.store = TaskStore(db_path)
         self.receipts = ReceiptStore(self.store)
@@ -303,8 +304,8 @@ class ChatService:
         self.memory = MemoryStore(db_path.with_name(f"{db_path.stem}-memory.sqlite"))
         #: 工具沙箱的根（对话可读写的目录）。None 表示不提供工具。
         self._workspace_root = Path(workspace_root) if workspace_root else None
-        self._tool_ctx = None
-        self._tool_ctx_signature: Any = None
+        self._workspaces_root = Path(workspaces_root).absolute() if workspaces_root else None
+        self._tool_ctx = self._tool_ctx_signature = None
         #: 宿主可选的 MCP bridge 提供者（返回 bridge 或 None）；对话只注入
         #: 宿主已经审过的 mcp.json 工具，写工具仍走逐调用审批。
         self.mcp_provider = None
@@ -352,20 +353,38 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         except Exception:  # noqa: BLE001 — MCP 故障只应降级为无工具
             return None, ()
 
-    def _tool_context(self):
-        """{registry, permissions, tool_defs, sandbox} 或 None（未配置/构建失败）。
+    def chat_workspace(self, thread_id: str) -> Path:
+        """Resolve only persisted threads. Legacy threads keep their original project."""
+        if not isinstance(thread_id, str) or not re.fullmatch(r"chat-[a-zA-Z0-9_-]+", thread_id):
+            raise AgentError("CHAT_THREAD_NOT_FOUND", "invalid thread")
+        task = self._load_task(thread_id)
+        if task.binding.get("kind") != "chat":
+            raise AgentError("CHAT_THREAD_NOT_FOUND", "invalid thread")
+        if task.binding.get("workspace") != "thread-v1":
+            if self._workspace_root is None:
+                raise AgentError("CHAT_WORKSPACE_UNAVAILABLE", "project unavailable")
+            return self._workspace_root
+        base = self._workspaces_root
+        if base is None:
+            raise AgentError("CHAT_WORKSPACE_UNAVAILABLE", "thread storage unavailable")
+        root = base / thread_id / "workspace"
+        with self._lock:
+            for folder in (base, root.parent, root):
+                if folder.is_symlink():
+                    raise AgentError("CHAT_WORKSPACE_UNAVAILABLE", "invalid workspace link")
+                folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            from .tools.general.sandbox import WorkspaceSandbox
+            WorkspaceSandbox(root).ensure()
+        return root
 
-        MCP 工具随 bridge 就绪/重载动态刷新；构建失败按"无工具"降级，不阻断
-        纯文本对话。
-        """
-        bridge, mcp_specs = self._mcp_bridge_and_specs()
-        signature = (id(bridge), tuple((spec.name, spec.effect) for spec in mcp_specs))
-        if self._tool_ctx is not None and self._tool_ctx_signature == signature:
-            return self._tool_ctx or None
-        if self._workspace_root is None:
-            self._tool_ctx = False
-            self._tool_ctx_signature = signature
+    def _tool_context(self, thread_id: str | None = None):
+        # Bind one registry to this turn, never swap the service root across streams.
+        if self._workspace_root is None and self._workspaces_root is None:
             return None
+        root = self.chat_workspace(thread_id) if thread_id is not None else self._workspace_root
+        if root is None:
+            return None
+        _, mcp_specs = self._mcp_bridge_and_specs()
         try:
             from .chat_tools import (
                 build_chat_registry, build_chat_permissions, to_openai_tools,
@@ -373,24 +392,22 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             from .tools.general.sandbox import WorkspaceSandbox
             # build_chat_registry 内部自建沙箱；这里传根路径，实例另建一份
             # 给 ctx（审批预览用 edit_preview/diff_preview）。
-            sandbox = WorkspaceSandbox(self._workspace_root)
+            sandbox = WorkspaceSandbox(root)
             if mcp_specs:
-                registry = build_chat_registry(self._workspace_root, extra_specs=mcp_specs)
+                registry = build_chat_registry(root, extra_specs=mcp_specs)
             else:
                 # Keep the one-argument call shape for existing host patches.
-                registry = build_chat_registry(self._workspace_root)
+                registry = build_chat_registry(root)
             permissions = build_chat_permissions(registry)
-            self._tool_ctx = {
+            return {
                 "registry": registry,
                 "permissions": permissions,
                 "tool_defs": to_openai_tools(registry),
                 "sandbox": sandbox,
-                "sandbox_root": str(self._workspace_root),
+                "sandbox_root": str(root),
             }
         except Exception:  # noqa: BLE001 — 工具不可用不应阻断纯文本对话
-            self._tool_ctx = False
-        self._tool_ctx_signature = signature
-        return self._tool_ctx or None
+            return None
 
     # --------------------------------------------------- 写工具审批通道
 
@@ -1403,7 +1420,8 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             # The envelope is frozen at creation, exactly like a Work run's
             # budget_base. Environment variables only decide a *new* thread's
             # starting caps; they cannot move an existing thread's ceiling.
-            binding={"kind": "chat", "budget_base": self.limits().to_dict()},
+            binding={"kind": "chat", "budget_base": self.limits().to_dict(),
+                     **({"workspace": "thread-v1"} if self._workspaces_root else {})},
             allowed_tools=[],
             model_grant={},
         )
@@ -1812,21 +1830,22 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             "chain_head": events[-1]["hash"] if events else "",
         }
 
-    def read_workspace_file(self, path: str) -> dict[str, Any]:
+    def read_workspace_file(self, path: str, *, thread_id: str | None = None) -> dict[str, Any]:
         """Read one text file from the chat workspace for an attachment.
 
         This is the same read-only jail the chat tools use, with the attachment
         limits applied before the text can enter a message. Credentials and
         binary files are refused here rather than becoming prompt content.
         """
-        if self._workspace_root is None:
+        root = self.chat_workspace(thread_id) if thread_id is not None else self._workspace_root
+        if root is None:
             raise AgentError(
                 "CHAT_WORKSPACE_UNAVAILABLE",
                 "this chat has no workspace; start the console with --repo to enable it",
             )
         from .tools.general.sandbox import WorkspaceSandbox
 
-        sandbox = WorkspaceSandbox(self._workspace_root)
+        sandbox = WorkspaceSandbox(root)
         try:
             result = sandbox.read(path, max_bytes=MAX_ATTACHMENT_BYTES)
         except AgentError as error:
@@ -1871,7 +1890,7 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             "sha256": str(result["sha256"]),
         }
 
-    def list_workspace_files(self, query: str = "", limit: int = 20) -> dict[str, Any]:
+    def list_workspace_files(self, query: str = "", limit: int = 20, *, thread_id: str | None = None) -> dict[str, Any]:
         """Search relative paths for the composer's ``@`` reference.
 
         The list is intentionally metadata-only: it never reads file content,
@@ -1880,12 +1899,12 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
         path match, then shallow paths, so typing ``@app`` finds ``src/app.js``
         before unrelated files.
         """
-        if self._workspace_root is None:
+        root = self.chat_workspace(thread_id) if thread_id is not None else self._workspace_root
+        if root is None:
             raise AgentError(
                 "CHAT_WORKSPACE_UNAVAILABLE",
                 "this chat has no workspace; start the console with --repo to enable it",
             )
-        root = self._workspace_root
         needle = str(query or "").strip().lower()
         try:
             wanted = int(limit)

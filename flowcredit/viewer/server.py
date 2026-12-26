@@ -479,7 +479,8 @@ class Handler(SimpleHTTPRequestHandler):
             if not relative:
                 return self._json({"error": "path is required"}, 400)
             try:
-                return self._json(mgr.chat.read_workspace_file(relative))
+                thread = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("threadId", [None])[0]
+                return self._json(mgr.chat.read_workspace_file(relative, thread_id=thread))
             except Exception as error:  # noqa: BLE001 — AgentError is a host refusal
                 return self._json({
                     "error": str(error) or "workspace file is unavailable",
@@ -495,7 +496,8 @@ class Handler(SimpleHTTPRequestHandler):
             except (TypeError, ValueError):
                 return self._json({"error": "limit must be an integer"}, 400)
             try:
-                return self._json(mgr.chat.list_workspace_files(needle, limit))
+                thread = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("threadId", [None])[0]
+                return self._json(mgr.chat.list_workspace_files(needle, limit, thread_id=thread))
             except Exception as error:  # noqa: BLE001 — AgentError is a host refusal
                 return self._json({
                     "error": str(error) or "workspace files are unavailable",

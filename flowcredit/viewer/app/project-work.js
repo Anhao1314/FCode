@@ -2,7 +2,7 @@ import { artifactPathFilter } from "../core/artifact-paths.js";
 import { artifactButton } from "./artifact-workspace.js";
 import { previewButton } from "../core/preview-target.js";
 import { goalStatusHtml } from "../core/goal-status.js";
-import { deliveryArtifacts } from "../core/run-card.js";
+import { artifactCanOpen, artifactStateLabel, deliveryItemsForTrace } from "../core/run-card.js";
 "use strict";
 
 import { esc } from "../core/format.js";
@@ -292,12 +292,20 @@ export function createProjectWork({ esc }) {
   function capabilityDeliveryHtml(trace) {
     const result = trace?.terminal?.result || {};
     const keep = artifactPathFilter(trace?.project);
-    const artifacts = Array.isArray(result.results) && result.results.length
-      ? result.results.filter(entry => entry && entry.path && keep(entry))
-      : deliveryArtifacts(result, keep);
+    const capabilityShape = (Array.isArray(result.results) && result.results.length > 0)
+      || !!result.artifact || !!result.goal || !!result.quality
+      || (trace?.delivery?.version === "fcode.delivery/v1" && trace.delivery.authority === "capability");
+    if (!capabilityShape) return "";
+    const status = String(trace?.terminal?.status || "");
+    const artifacts = deliveryItemsForTrace(trace, { keep, status }).map(file => ({
+      ...file,
+      status: artifactStateLabel(file, { status }),
+      openable: artifactCanOpen(file),
+    }));
     if (!artifacts.length) return "";
     const runId = String(trace?.task?.id || "").replace(/^task-/, "");
     const media = artifacts
+      .filter(file => file.openable !== false)
       .map(file => {
         const extension = String(file.path || "").split(".").pop().toLowerCase();
         const kind = MEDIA_TYPES[extension];
@@ -316,7 +324,8 @@ export function createProjectWork({ esc }) {
       return `<figure class="th-delivery-item"><a href="${esc(url)}" target="_blank" rel="noopener"><img class="th-delivery-media" src="${esc(url)}" alt="${esc(file.path)}" loading="lazy"></a><figcaption>${label}</figcaption></figure>`;
     }).join("");
     const htmlFiles = runId
-      ? artifacts.filter(file => HTML_TYPES.has(String(file.path || "").split(".").pop().toLowerCase()))
+      ? artifacts.filter(file => file.openable !== false
+        && HTML_TYPES.has(String(file.path || "").split(".").pop().toLowerCase()))
       : [];
     const htmlHtml = htmlFiles.map(file =>
       `<button type="button" class="th-delivery-open" data-project-html="${esc(file.path)}" data-run-id="${esc(runId)}"><span>${esc(file.path)}</span><small>预览产物</small></button>`
@@ -328,12 +337,19 @@ export function createProjectWork({ esc }) {
       .slice(0, 12)
       .map(file => {
         const extension = String(file.path || "").split(".").pop().toLowerCase();
-        const open = artifactButton(file.path, runId) || (runId && mediaExtras.has(extension)
-          ? `<a class="artifact-open-btn run-card-file-open" href="${esc(`/api/runs/${encodeURIComponent(runId)}/workspace-media?path=${encodeURIComponent(file.path)}`)}" target="_blank" rel="noopener">打开文件</a>`
-          : "");
-        return `<span class="th-delivery-file"><b>${esc(file.status || "文件")}</b>${esc(file.path)}${open}${previewButton(file.path, runId)}</span>`;
+        const openable = file.openable !== false;
+        const open = openable
+          ? (artifactButton(file.path, runId) || (runId && mediaExtras.has(extension)
+            ? `<a class="artifact-open-btn run-card-file-open" href="${esc(`/api/runs/${encodeURIComponent(runId)}/workspace-media?path=${encodeURIComponent(file.path)}`)}" target="_blank" rel="noopener">打开文件</a>`
+            : ""))
+          : "";
+        const preview = openable ? previewButton(file.path, runId) : "";
+        return `<span class="th-delivery-file"><b>${esc(file.status || "文件")}</b>${esc(file.path)}${open}${preview}</span>`;
       })
       .join("");
+    const staleQuality = result.quality?.status === "pass" && (result.verified === false
+      || (status && status !== "succeeded")
+      || artifacts.some(file => file.path === result.artifact?.path && file.state !== "verified"));
     return `<section class="th-delivery" data-capability-delivery aria-label="交付物">
       <div class="th-delivery-head"><span>交付物</span><span>${artifacts.length} 个文件</span><span class="grow"></span><span class="th-delivery-isolated">本次运行</span></div>
       ${goalStatusHtml(result.goal)}
@@ -342,7 +358,7 @@ export function createProjectWork({ esc }) {
       ${mediaHtml ? `<div class="th-delivery-media-grid">${mediaHtml}</div>` : ""}
       ${htmlHtml ? `<div class="th-delivery-html">${htmlHtml}</div>` : ""}
       ${filesHtml ? `<div class="th-delivery-files">${filesHtml}</div>` : ""}
-      ${qualityBlockHtml(result.quality, runId)}
+      ${staleQuality ? "当前产物需要重新复核" : qualityBlockHtml(result.quality, runId)}
     </section>`;
   }
 
@@ -400,53 +416,19 @@ export function createProjectWork({ esc }) {
   function incompleteArtifactEntries(trace) {
     const project = trace?.project || {};
     const terminal = trace?.terminal || {};
-    const result = terminal.result || {};
-    const entries = [];
-    const byPath = new Map();
     const keep = artifactPathFilter(project);
-    const add = (raw, defaults = {}) => {
-      if (!keep(raw)) return;
-      const path = String(raw.path);
-      if (!path || path.startsWith(".git/")) return;
-      const previous = byPath.get(path);
-      if (previous) {
-        if (!previous.status && defaults.status) previous.status = defaults.status;
-        for (const key of ["bytes", "sha256", "status"]) {
-          if (raw[key] !== undefined && raw[key] !== null && raw[key] !== "") previous[key] = raw[key];
-        }
-        return;
-      }
-      const entry = {
-        path,
-        status: String(raw.status || defaults.status || "文件"),
-        bytes: raw.bytes ?? defaults.bytes ?? 0,
-        sha256: raw.sha256 || raw.sha256_after || defaults.sha256 || "",
-      };
-      byPath.set(path, entry);
-      entries.push(entry);
-    };
-    const changed = Array.isArray(project.filesChanged) ? project.filesChanged : [];
-    for (const file of changed) add(file);
-    const resultArtifacts = Array.isArray(result.results)
-      ? result.results
-      : (result.artifact && result.artifact.path ? [result.artifact] : []);
-    for (const file of resultArtifacts) add(file);
-    if (result.path) add(result);
-    if (!entries.length) {
-      for (const round of Array.isArray(trace?.rounds) ? trace.rounds : []) {
-        const observation = round?.observation || {};
-        if (!["write_file", "edit_file"].includes(String(observation.tool || ""))) continue;
-        const observed = observation.result || {};
-        if (observed.path && observed.changed !== false) {
-          add({
-            path: observed.path,
-            bytes: observed.bytes,
-            sha256: observed.sha256_after || observed.sha256,
-            status: "文件",
-          });
-        }
-      }
-    }
+    const items = deliveryItemsForTrace(trace, {
+      keep, status: String(terminal.status || ""),
+    });
+    const entries = items
+      .filter(item => item && item.path && !String(item.path).startsWith(".git/"))
+      .map(item => ({
+        path: String(item.path),
+        status: String(item.source === "project" ? (item.status || "文件") : "文件"),
+        bytes: item.bytes == null ? 0 : item.bytes,
+        sha256: item.sha256 || "",
+        openable: artifactCanOpen(item),
+      }));
     const primary = entries.find(file => /(?:^|\/)index\.html$/.test(file.path));
     return primary ? [primary, ...entries.filter(file => file !== primary)] : entries;
   }
@@ -461,7 +443,9 @@ export function createProjectWork({ esc }) {
     const primary = changes.find(file => /(?:^|\/)index\.html$/.test(String(file.path || "")));
     const files = changes.slice(0, 8).map(file => {
       const role = primary ? (file === primary ? "主产物" : "辅助文件") : (file.status || "文件");
-      return `<span class="th-artifact-file"><b>${esc(role)}</b>${esc(file.path || "")}${primary ? `<small>${esc(file.status || "")}</small>` : ""}${artifactButton(file.path, runId)}${previewButton(file.path, runId)}</span>`;
+      const actions = file.openable === false
+        ? "" : `${artifactButton(file.path, runId)}${previewButton(file.path, runId)}`;
+      return `<span class="th-artifact-file"><b>${esc(role)}</b>${esc(file.path || "")}${primary ? `<small>${esc(file.status || "")}</small>` : ""}${actions}</span>`;
     }).join("");
     const more = changes.length > 8 ? `<span class="th-artifact-more">+${changes.length - 8}</span>` : "";
     const covered = Array.isArray(quality?.coverage?.covered) ? quality.coverage.covered.length : 0;

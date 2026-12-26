@@ -2,6 +2,10 @@ import { fileMark } from "../core/conversation.js";
 import { artifactButton } from "./artifact-workspace.js";
 import { previewButton } from "../core/preview-target.js";
 import { goalStatusHtml } from "../core/goal-status.js";
+import { artifactPathFilter } from "../core/artifact-paths.js";
+import {
+  artifactCanOpen, artifactStateLabel, deliveryItemsForTrace,
+} from "../core/run-card.js";
 "use strict";
 
 /* 统一任务线程的壳层接线（自 app.js 拆分切片 3b 迁入）。
@@ -59,10 +63,22 @@ export function createThreadSurface(deps) {
       : (result.path ? [result] : []);
   }
 
+  function deliveryItemsForAnswer(trace, status) {
+    const keep = artifactPathFilter(trace?.project);
+    return deliveryItemsForTrace(trace, { keep, status });
+  }
+
+  function presentArtifacts(trace, status) {
+    return deliveryItemsForAnswer(trace, status).filter(item => item.path
+      && item.state !== "deleted" && item.state !== "missing"
+      && !(item.observed && item.observed.exists === false));
+  }
+
   /* 最终回复只使用结果中真实存在的总结字段；没有总结时说明可验证事实。 */
   function answerTextFor(trace) {
     const terminal = trace.terminal || {};
     const result = terminal.result || {};
+    const status = String(terminal.status || "").trim();
     const supplied = [result.answer, result.final_response, result.summary]
       .find(value => typeof value === "string" && value.trim());
     if (supplied) return supplied.trim();
@@ -76,24 +92,63 @@ export function createThreadSurface(deps) {
       const covered = Array.isArray(coverage.covered) ? coverage.covered.length : 0;
       const required = Array.isArray(coverage.required) ? coverage.required.length : 0;
       const coverageText = required ? `，覆盖 ${covered}/${required}` : "";
-      const verdict = quality.status === "pass"
-        ? `质量检查通过：${score}/100${coverageText}`
-        : quality.status === "unverified"
-          ? `质量未完全验证${coverageText}`
-          : quality.status === "fail"
-            ? `质量检查未通过：${score}/100`
-            : "已完成运行";
-      return `已生成 \`${capabilityArtifact.path}\`（${Number(capabilityArtifact.bytes || 0).toLocaleString("en-US")} B）。${verdict}。`;
+      const prefix = `已生成 \`${capabilityArtifact.path}\`（${Number(capabilityArtifact.bytes || 0).toLocaleString("en-US")} B）`;
+      const item = deliveryItemsForAnswer(trace, status)
+        .find(entry => entry.path === String(capabilityArtifact.path));
+      if (quality.status === "pass" && (item?.state !== "verified" || result.verified === false
+        || (status && status !== "succeeded"))) return "历史质量检查不适用于当前产物，请重新复核。";
+      if (quality.status === "pass") return `${prefix}。质量检查通过：${score}/100${coverageText}。`;
+      if (quality.status === "unverified") return `${prefix}。质量未完全验证${coverageText}。`;
+      if (quality.status === "fail") return `${prefix}。质量检查未通过：${score}/100。`;
+
+      if (item && item.state === "verified") {
+        const kind = String(item.verificationKind || "");
+        if (kind === "motion-quality") return `${prefix}。质量检查通过。`;
+        if (kind === "goal" || kind === "host-header") return `${prefix}；已通过宿主目标校验。`;
+        if (kind === "command-result-recomputed") return `${prefix}；功能验证通过。`;
+        if (kind === "host-probe-video-frames") return `${prefix}；视频抽帧校验通过。`;
+        return `${prefix}，并通过 Runtime 文件状态复核。`;
+      }
+      if (status === "succeeded") return `${prefix}；未声明质量验证通过。`;
+      return `${prefix}。已完成运行。`;
     }
     if (isProjectTrace(trace)) {
       const count = (trace.project?.filesChanged || []).length;
       return `已在隔离副本中完成修改${count ? `，共变更 ${count} 个文件` : ""}；原目录未改动。`;
     }
     if (result.change_bp !== undefined) return d.resultConclusion(result);
-    const artifacts = artifactsOf(result);
-    if (artifacts.length === 1) return `已生成 \`${artifacts[0].path}\`，并通过 Runtime 文件状态复核。`;
-    if (artifacts.length > 1) return `已生成 ${artifacts.length} 个交付文件，并通过 Runtime 文件状态复核。`;
-    return "任务已完成，结果通过 Runtime 独立校验。";
+    const items = presentArtifacts(trace, status);
+    if (!status) {
+      // Legacy callers pass a trace fragment without terminal.status; keep
+      // their historical wording. A declared terminal status is conservative.
+      if (items.length === 1) return `已生成 \`${items[0].path}\`，并通过 Runtime 文件状态复核。`;
+      if (items.length > 1) return `已生成 ${items.length} 个交付文件，并通过 Runtime 文件状态复核。`;
+      return "任务已完成，结果通过 Runtime 独立校验。";
+    }
+    if (status !== "succeeded") {
+      return items.length
+        ? "任务未完成；已保留部分文件，未声明质量验证通过。"
+        : "任务未完成；未提供独立质量验收结论。";
+    }
+    if (!items.length) return "任务已完成；未提供独立质量验收结论。";
+    const text = item => `已生成 \`${item.path}\`${item.bytes == null ? ""
+      : `（${Number(item.bytes).toLocaleString("en-US")} B）`}`;
+    if (items.length === 1) {
+      const item = items[0];
+      if (item.state === "verified") {
+        const kind = String(item.verificationKind || "");
+        if (kind === "motion-quality") return `${text(item)}；质量检查通过。`;
+        if (kind === "goal" || kind === "host-header") return `${text(item)}；已通过宿主目标校验。`;
+        if (kind === "command-result-recomputed") return `${text(item)}；功能验证通过。`;
+        if (kind === "host-probe-video-frames") return `${text(item)}；视频抽帧校验通过。`;
+        return `${text(item)}，并通过 Runtime 文件状态复核。`;
+      }
+      return `${text(item)}；未声明质量验证通过。`;
+    }
+    if (items.every(item => item.state === "verified")) {
+      return `已生成 ${items.length} 个交付文件，并通过 Runtime 文件状态复核。`;
+    }
+    return `已生成 ${items.length} 个文件；未声明质量验证通过。`;
   }
 
   function answerDetailTitleFor(trace) {
@@ -125,15 +180,20 @@ export function createThreadSurface(deps) {
     // first-class delivery card instead of a bare path line.
     const capability = d.projectWork?.capabilityDeliveryHtml?.(trace) || "";
     if (capability) return capability;
-    const artifacts = artifactsOf(result);
-    if (!artifacts.length) return goalHtml;
-    return `${goalHtml}<div class="th-artifacts" aria-label="交付文件">${artifacts.map(entry => `<div class="th-artifact">
-      ${fileMark(entry.path)}
-      <code class="th-artifact-path">${esc(entry.path)}</code>
-      <span class="th-artifact-meta">${entry.bytes == null ? "大小未记录" : Number(entry.bytes).toLocaleString("en-US") + " B"}${entry.commit ? ` · ${esc(entry.commit)}` : ""}</span>
-      <span class="th-artifact-state">文件状态已复核</span>
-      ${artifactButton(entry.path, String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "")}${previewButton(entry.path, String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "")}
-    </div>`).join("")}</div>`;
+    const items = deliveryItemsForAnswer(trace, "succeeded");
+    if (!items.length) return goalHtml;
+    const runId = String(trace.task?.id || "").startsWith("task-") ? String(trace.task.id).slice(5) : "";
+    return `${goalHtml}<div class="th-artifacts" aria-label="交付文件">${items.map(item => {
+      const openable = artifactCanOpen(item);
+      const actions = openable ? `${artifactButton(item.path, runId)}${previewButton(item.path, runId)}` : "";
+      return `<div class="th-artifact" data-delivery-state="${esc(item.state || "")}">
+      ${fileMark(item.path)}
+      <code class="th-artifact-path">${esc(item.path)}</code>
+      <span class="th-artifact-meta">${item.bytes == null ? "大小未记录" : Number(item.bytes).toLocaleString("en-US") + " B"}${item.commit ? ` · ${esc(item.commit)}` : ""}</span>
+      <span class="th-artifact-state">${esc(artifactStateLabel(item, { status: "succeeded" }))}</span>
+      ${actions}
+    </div>`;
+    }).join("")}</div>`;
   }
 
   function threadOptions(trace, session) {
@@ -157,7 +217,8 @@ export function createThreadSurface(deps) {
           live: running,
         })
         : "",
-      answerText: source => answerTextFor(source),
+      answerText: source => source?.terminal && !source.terminal.status
+        ? "运行状态缺失，无法确认验收结果。" : answerTextFor(source),
       answerDeliveryHtml: source => answerDeliveryFor(source),
       answerDetailTitle: source => answerDetailTitleFor(source),
       answerDetailHtml: source => answerDetailFor(source),
