@@ -5834,6 +5834,11 @@ function renderAddMenu() {
   const menu = document.getElementById("composer-add-menu");
   const plus = document.getElementById("composer-open");
   if (!menu) return;
+  // Async metadata and mode changes replace the menu's buttons. Keep the
+  // keyboard on the same action, even if the available actions change order.
+  const active = menu.contains(document.activeElement) ? document.activeElement : null;
+  const actionKey = button => button?.id || button?.dataset.workAdd || button?.dataset.addAction;
+  const focusedKey = actionKey(active);
   if (chat.active) {
     menu.innerHTML = composerAddMenuHtml({
       attachmentCount: chat.attachments.length,
@@ -5863,6 +5868,11 @@ function renderAddMenu() {
   }
   menu.hidden = false;
   placeAddMenu();
+  if (focusedKey) {
+    const replacement = [...menu.querySelectorAll("button:enabled")]
+      .find(button => actionKey(button) === focusedKey);
+    (replacement || plus)?.focus({ preventScroll: true });
+  }
   plus?.classList.add("open");
   plus?.setAttribute("aria-expanded", "true");
   plus?.setAttribute("title", "收起添加内容");
@@ -8239,7 +8249,11 @@ function bindShell() {
       if (modelMenus.length) { modelMenus.forEach(menu => { menu.hidden = true; }); document.getElementById("model-btn")?.focus({ preventScroll: true }); return; }
       if (workspaceMention.open) { closeWorkspaceMention(); return; }
       const addMenu = document.getElementById("composer-add-menu");
-      if (addMenu && !addMenu.hidden) { closeAddMenu(); return; }
+      if (addMenu && !addMenu.hidden) {
+        closeAddMenu();
+        document.getElementById("composer-open")?.focus({ preventScroll: true });
+        return;
+      }
       if (attach.open) { closeAttachDetail(attach.fromMenu); return; }
       if (settingsOpen) { closeSettingsPage(true); return; }
       if (innerWidth <= 1180 && railOpen) closeRailPanel();

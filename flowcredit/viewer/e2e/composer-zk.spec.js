@@ -395,6 +395,17 @@ test("「+」菜单底部快捷键图例与 ↑↓ 焦点循环", async ({ page 
   const backFocused = await page.evaluate(() => document.activeElement && document.activeElement.textContent);
   expect(backFocused).toBe(firstFocused);
 
+  // Toggling a mode replaces the buttons. Focus must follow the same action.
+  const fast = menu.locator("#fast-btn");
+  await expect(fast).toBeFocused();
+  const pressed = await fast.getAttribute("aria-pressed");
+  await page.keyboard.press("Enter");
+  await expect(fast).toHaveAttribute("aria-pressed", String(pressed !== "true"));
+  await expect(fast).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(fast).toHaveAttribute("aria-pressed", pressed);
+  await expect(fast).toBeFocused();
+
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(plus).toBeFocused();

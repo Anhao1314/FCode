@@ -1213,7 +1213,6 @@ export function mountZkComposer(deps) {
     // 送进/送进末项（之后由菜单自身 keydown 循环）；菜单内 Esc 关闭后把焦点还给「+」。
     if (addMenu && !addMenu.hidden) {
       const focused = doc.activeElement;
-      const inMenu = !!(focused && addMenu.contains(focused));
       const onPlus = !!(focused && focused.id === "composer-open");
       if ((event.key === "ArrowDown" || event.key === "ArrowUp") && onPlus) {
         const items = Array.from(addMenu.querySelectorAll("button:not([disabled])"))
@@ -1223,15 +1222,6 @@ export function mountZkComposer(deps) {
           event.stopPropagation();
           items[event.key === "ArrowDown" ? 0 : items.length - 1].focus({ preventScroll: true });
         }
-      } else if (event.key === "Escape" && inMenu) {
-        // 交给 app.js 的 Esc 关闭菜单；关闭后归还焦点（ZCode 关闭焦点归还语义）。
-        setTimeout(() => {
-          const menuNow = doc.getElementById("composer-add-menu");
-          if (menuNow && menuNow.hidden) {
-            const plusBtn = doc.getElementById("composer-open");
-            if (plusBtn) plusBtn.focus({ preventScroll: true });
-          }
-        }, 0);
       }
     }
     if (event.key === "Escape" && ctxPopoverOpen) {
