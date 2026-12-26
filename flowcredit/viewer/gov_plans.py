@@ -772,7 +772,9 @@ class GovPlanService:
 
     def _pump(self, plan_id: str) -> None:
         try:
-            self._update(plan_id, status="executing")
+            # Approval and thread entry are separate. Cancellation may win.
+            if not self._update(plan_id, expected="approved", status="executing"):
+                return
             while not self._stop.is_set():
                 plan = self.get(plan_id) or {}
                 if plan.get("status") == "cancelled":
@@ -786,7 +788,7 @@ class GovPlanService:
                     return
                 self._run_step(plan_id, step)
         except Exception as error:  # noqa: BLE001 — one plan must not kill the server
-            self._update(plan_id, status="failed",
+            self._update(plan_id, expected="executing", status="failed",
                          error=f"{type(error).__name__}: {error}",
                          executed_at=_now())
         finally:
@@ -934,6 +936,11 @@ class GovPlanService:
                 status = "failed"
                 break
             time.sleep(self._poll_interval)
+        else:
+            # Stopping the observer is not a failure of the dispatched bot.
+            # Preserve the last observed state of a cancelled plan.
+            if (self.get(plan_id) or {}).get("status") == "cancelled":
+                return
         result = {
             "run_id": run_id,
             "status": status or "unknown",
@@ -1051,16 +1058,13 @@ class GovPlanService:
 
     # ------------------------------------------------------------------ writes
 
-    def _update(self, plan_id: str, **fields: Any) -> None:
-        if not fields:
-            return
+    def _update(self, plan_id: str, *, expected: str, **fields: Any) -> bool:
         assignments = ", ".join(f"{name}=?" for name in fields)
-        values = list(fields.values()) + [plan_id]
-        with self._lock:
-            self._db.execute(
-                f"UPDATE gov_plans SET {assignments} WHERE id=?", values,
-            )
-            self._db.commit()
+        values = list(fields.values()) + [plan_id, expected]
+        with self._lock, self._db:
+            return self._db.execute(
+                f"UPDATE gov_plans SET {assignments} WHERE id=? AND status=?", values,
+            ).rowcount == 1
 
     def _mark_step(self, plan_id: str, seq: int, **fields: Any) -> None:
         if not fields:

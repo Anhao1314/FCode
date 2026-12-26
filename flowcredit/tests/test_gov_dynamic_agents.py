@@ -432,11 +432,9 @@ class DynamicDispatchTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)  # LIFO: join pumps before deleting SQLite.
         self.db = pathlib.Path(self.tmp.name) / "governance.sqlite"
         self.bots = FakeBots()
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def _service(self, agents=DYNAMIC_AGENTS, envelope=None, bots=None):
         service = GovPlanService(
@@ -520,6 +518,19 @@ class DynamicDispatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.approve(plan["id"])
 
+    def test_cancel_before_worker_entry_stays_terminal(self):
+        service = self._service()
+        plan_id = service.propose("评估授权目标", target="/tmp/authorized")["id"]
+        delayed = []
+        service._start_pump = delayed.append
+        service.approve(plan_id)
+        cancelled = service.cancel(plan_id)
+        service._pump(delayed.pop())
+        final = service.get(plan_id)
+        self.assertEqual(final["status"], "cancelled")
+        self.assertEqual(final["events"], cancelled["events"])
+        self.assertFalse(self.bots.started)
+
     def test_cancel_during_execution_skips_the_queue_without_killing_the_run(self):
         hanging = FakeBots(hang_for={"auditor"})
         service = GovPlanService(
@@ -542,6 +553,11 @@ class DynamicDispatchTests(unittest.TestCase):
         self.assertTrue(all(step["status"] == "skipped" for step in pending))
         # The already-dispatched run is not killed by plan cancellation.
         self.assertEqual(hanging.runs["bot-1"]["status"], "running")
+        service.shutdown()
+        final = service.get(plan["id"])
+        self.assertEqual(final["status"], "cancelled")
+        self.assertEqual(final["steps"][0]["status"], "running")
+        self.assertTrue(final["chain_intact"])
 
     def test_cancel_is_idempotent_and_refused_after_terminal(self):
         service = self._service()
