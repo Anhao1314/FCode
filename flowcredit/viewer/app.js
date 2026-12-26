@@ -580,8 +580,7 @@ function renderGovPicker() {
 function chooseGovCommand(cmd) {
   const item=govInput.items.find(c=>c.cmd===cmd);
   if(!item)return;
-  const ta=document.getElementById("composer-ta");
-  ta.value=commandDraft(item);closeGovPicker();autosize(ta);paintGovInput();ta.focus();
+  fillGovComposer(commandDraft(item));
 }
 /* ⌘K 命令面板选中的治理命令：先回到对话面，再把草稿填进 composer——
    只填不执行，目标 / 审计 ID 由操作员补齐后按 Enter。
@@ -592,8 +591,11 @@ function fillGovComposer(draft) {
   if(view!=="gov" || govSurface!=="dialog") showGovSurface("dialog");
   const ta=document.getElementById("composer-ta");
   if(!ta)return;
+  // focusin restores the active scope's draft. Finish that before prefilling.
+  zkComposer?.sync();
+  ta.focus();
   ta.value=String(draft||"");
-  closeGovPicker();autosize(ta);paintGovInput();ta.focus();
+  closeGovPicker();autosize(ta);paintGovInput();
 }
 function paintGovChrome(gov) {
   const modelBtn = document.getElementById("model-btn");
@@ -7135,12 +7137,7 @@ function bindGlobalActions() {
     if(govEvents){loadGovJobEvents(govEvents.dataset.govLoadEvents);return;}
     const govFill = event.target.closest("[data-gov-fill]");
     if (govFill) {
-      const ta = document.getElementById("composer-ta");
-      if (ta) {
-        ta.value = govFill.dataset.govFill;
-        closeGovPicker();autosize(ta);paintGovInput();
-        ta.focus();
-      }
+      fillGovComposer(govFill.dataset.govFill);
       return;
     }
     // Fixer 写路径：补丁先隔离验证，批准后才应用并复扫。
