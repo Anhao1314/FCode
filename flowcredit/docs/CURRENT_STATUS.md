@@ -1,8 +1,8 @@
 # Current repository status
 
-## FCode development · 2026-12-21
+## FCode development · 2026-12-27
 
-Develop on `main`. The release reference is `v0.3.13`. The preceding public snapshot was `fd425d2`. See [baseline checks](development-baseline.md) for the difference between a release, a checkout and a running build.
+Develop on `main`. The [BASE-04 release](CHANGELOG.md) is `v1.0.0`. The preceding public main commit was `f288a25`. See [baseline checks](development-baseline.md) for the difference between a release, a checkout and a running build.
 
 - [Chat](chat.md) binds decisions to pending approvals. A stop request is acknowledged separately from the final turn status. File writes and edits in Chat and Work recheck the approved target before execution.
 - [Work](work-mode.md) keeps run status, acceptance evidence and current file observations separate. The delivery view groups versions by path and reports unresolved conflicts. HTML previews support relative resources and retain the live document while collapsed.

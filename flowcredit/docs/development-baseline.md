@@ -1,6 +1,6 @@
-# FCode 开发基线 BASE-03
+# FCode 开发基线 BASE-04
 
-日常开发使用仓库根目录的 `main`，核心代码位于 `flowcredit/`。复现 0.3.13 使用标签 `v0.3.13`。主线后续可以前进，历史标签保持不变。版本号相同也要核对提交和工作区。
+日常开发使用仓库根目录的 `main`，核心代码位于 `flowcredit/`。复现 [1.0.0](CHANGELOG.md) 使用标签 `v1.0.0`。主线后续可以前进，历史标签保持不变。版本号相同也要核对提交和工作区。
 
 BASE-03 在本地 `work/development-baselines/BASE-03/` 留存独立开发快照、恢复验证记录与清单；BASE-02、BASE-01 及其历史标签保持原样，仅供对照。
 
@@ -8,7 +8,7 @@ BASE-03 在本地 `work/development-baselines/BASE-03/` 留存独立开发快照
 
 ```bash
 python3 -B flowcredit/scripts/check_baseline.py
-python3 -B flowcredit/scripts/check_baseline.py --ref v0.3.13 --remote --port 8683
+python3 -B flowcredit/scripts/check_baseline.py --ref v1.0.0 --remote --port 8683
 ```
 
 退出码 0 表示请求的检查均通过。服务检查比较启动时记录的工作区路径、运行内核、HTTP 服务、前端和审计程序摘要。摘要绑定本机路径，不能跨目录直接比较。测试结果需另查对应提交的 CI 和本地记录。

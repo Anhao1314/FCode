@@ -3,6 +3,7 @@ name: desktop
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "desktop/**"
       - "flowcredit/**"
@@ -68,3 +69,30 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: desktop/dist/*.zip
+
+  publish:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release version
+        run: |
+          version=$(PYTHONPATH=flowcredit/src python -c 'import flowagent; print(flowagent.__version__)')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          pattern: FCode-*
+          merge-multiple: true
+      - name: Publish both smoke-tested bundles together
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum FCode-macos.zip FCode-windows.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "FCode $GITHUB_REF_NAME" --notes-file ../flowcredit/docs/CHANGELOG.md \
+            FCode-macos.zip FCode-windows.zip SHA256SUMS.txt

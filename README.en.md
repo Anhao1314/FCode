@@ -10,6 +10,8 @@
   <a href="README.md">中文</a> · <a href="#quick-start">Quick start</a> · <a href="flowcredit/docs/showcase/README.md">Screenshots</a> · <a href="flowcredit/docs/README.md">Docs</a>
 </p>
 
+[FCode v1.0.0 release notes](flowcredit/docs/CHANGELOG.md) · [Desktop downloads](https://github.com/Anhao1314/FCode/releases/tag/v1.0.0)
+
 ## Two writes, one accepted result
 
 The task was to write `release=verified` to `answer.txt`. Both offline runs ended with `succeeded`. An independent verifier opened each file to check its contents.
@@ -58,7 +60,7 @@ Start the server from `flowcredit/`. Pick a free port if 8683 is in use.
 python3 scripts/start_fcode.py
 ```
 
-Open [Work](http://127.0.0.1:8683/) or [Audit](http://127.0.0.1:8683/#/audit). In 0.3.13, you can replay tool calls alongside provider-supplied reasoning, approve writes, and inspect file receipts. Press Ctrl+C to stop the server.
+Open [Work](http://127.0.0.1:8683/) or [Audit](http://127.0.0.1:8683/#/audit). In 1.0.0, you can replay tool calls alongside provider-supplied reasoning, approve writes, and inspect file receipts. Press Ctrl+C to stop the server.
 
 You can also audit the bundled sample from the command line.
 

@@ -10,6 +10,8 @@
   <a href="README.en.md">English</a> · <a href="#快速开始">快速开始</a> · <a href="flowcredit/docs/showcase/README.md">界面</a> · <a href="flowcredit/docs/README.md">文档</a>
 </p>
 
+[FCode v1.0.0 更新说明](flowcredit/docs/CHANGELOG.md) · [下载桌面版](https://github.com/Anhao1314/FCode/releases/tag/v1.0.0)
+
 ## 两次写入，一次通过验收
 
 任务要求把 `release=verified` 写进 `answer.txt`。两次离线运行的状态都是 `succeeded`。独立验收器打开文件，检查里面究竟写了什么。
@@ -58,7 +60,7 @@ cat "$out/summary.md"
 python3 scripts/start_fcode.py
 ```
 
-打开 [工作台](http://127.0.0.1:8683/) 或 [审计台](http://127.0.0.1:8683/#/audit)。0.3.13 支持分段回看工具调用和模型提供的思考文字，可在对话中审批写入、查看文件回执。体验结束后按 Ctrl+C 停止服务。
+打开 [工作台](http://127.0.0.1:8683/) 或 [审计台](http://127.0.0.1:8683/#/audit)。1.0.0 支持分段回看工具调用和模型提供的思考文字，可在对话中审批写入、查看文件回执。体验结束后按 Ctrl+C 停止服务。
 
 也可以直接在命令行审计仓库自带的示例。
 
