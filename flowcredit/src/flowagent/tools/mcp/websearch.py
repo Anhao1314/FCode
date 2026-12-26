@@ -5,7 +5,10 @@ The optional secondary sends only the original query to a fixed HTTPS endpoint.
 """
 from __future__ import annotations
 
+import http.client
 import json
+import os
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -73,6 +76,44 @@ def _secondary(query: str, limit: int) -> list[dict[str, str]]:
     return [{"url": url, "title": title, "engine": "duckduckgo"} for url, title in parser.links.items()]
 
 
+def _bing_rss(query: str, limit: int) -> list[dict[str, str]]:
+    # Only a fixed vendor API, never a user-supplied host or URL. Standard
+    # certificate verification, no redirects, no cookies or credentials.
+    conn = http.client.HTTPSConnection("www.bing.com", timeout=6)
+    try:
+        conn.request("GET", "/search?" + urlencode({"q": query, "format": "rss"}))
+        response = conn.getresponse()
+        if response.status != 200:
+            raise AgentError("MCP_SEARCH_FAILED", f"Bing RSS returned HTTP {response.status}")
+        data = response.read(524289)
+    except (OSError, http.client.HTTPException) as exc:
+        raise AgentError("MCP_SEARCH_FAILED", "Bing RSS unavailable. No further retry.",
+                         details={"outcome": "unknown"}) from exc
+    finally:
+        conn.close()
+    if len(data) > 524288 or b"<!DOCTYPE" in data.upper() or b"\0" in data:
+        raise AgentError("MCP_SEARCH_FAILED", "Invalid Bing RSS document")
+    try:
+        root = ET.fromstring(data.decode("utf-8"))
+    except (ET.ParseError, ValueError) as exc:
+        raise AgentError("MCP_SEARCH_FAILED", "Unreadable Bing RSS document") from exc
+    rows = []
+    seen = set()
+    for item in root.findall("./channel/item"):
+        link = _destination(item.findtext("link") or "")
+        title = (item.findtext("title") or "").strip()
+        if not link or link in seen or not title or len(link) > 2048:
+            continue
+        seen.add(link)
+        rows.append({"title": title[:240], "url": link, "engine": "bing-rss",
+                     "snippet": (item.findtext("description") or "")[:350]})
+        if len(rows) == limit:
+            break
+    if not rows:
+        raise AgentError("MCP_SEARCH_FAILED", "Bing regional redirect and no usable RSS links")
+    return rows
+
+
 def check_search_result(text: str, args: dict, fallback: str) -> str:
     try:
         result = json.loads(text)
@@ -87,11 +128,14 @@ def check_search_result(text: str, args: dict, fallback: str) -> str:
                 and str(first.get("message", "")).startswith("Bing exceeded the regional redirect limit"))
     query = args.get("query")
     limit = args.get("limit", 10)
-    if (regional and fallback == "duckduckgo-html" and "engines" not in args
+    if not fallback and os.environ.get("FCODE_BING_RSS_FALLBACK") == "1":
+        fallback = "bing-rss"
+    if (regional and fallback in ("duckduckgo-html", "bing-rss") and "engines" not in args
             and isinstance(query, str) and query.strip() and len(query) <= 1024
             and type(limit) is int and 1 <= limit <= 50):
-        rows = _secondary(query, min(limit, 10))
-        return json.dumps({"engines": ["bing", "duckduckgo"], "totalResults": len(rows),
+        search = _bing_rss if fallback == "bing-rss" else _secondary
+        rows = search(query, min(limit, 10))
+        return json.dumps({"engines": ["bing", rows[0]["engine"]], "totalResults": len(rows),
                            "results": rows, "partialFailures": failures, "query": query},
                           ensure_ascii=False)
     cause = "Bing regional redirect limit" if regional else "search engine failure"

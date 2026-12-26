@@ -79,7 +79,7 @@ def load_mcp_config(path: str | Path | None) -> dict[str, McpServerConfig]:
         if not isinstance(readonly, list) or not all(isinstance(item, str) for item in readonly):
             raise AgentError("MCP_CONFIG_INVALID", f"server {name!r}: readonlyTools must be a list of tool names")
         fallback = entry.get("regionalSearchFallback", "")
-        if fallback != "" and (name != "websearch" or fallback != "duckduckgo-html"):
+        if fallback != "" and (name != "websearch" or fallback not in ("duckduckgo-html", "bing-rss")):
             raise AgentError("MCP_CONFIG_INVALID", "invalid websearch regionalSearchFallback")
         out[name] = McpServerConfig(
             regional_search_fallback=fallback,

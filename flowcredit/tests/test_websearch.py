@@ -16,6 +16,9 @@ REGIONAL = {"engine": "bing", "code": "engine_error",
 
 class SearchTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict("os.environ", FCODE_BING_RSS_FALLBACK="")
+        env.start()
+        self.addCleanup(env.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.config = Path(folder.name) / "mcp.json"
@@ -98,3 +101,30 @@ class SearchTests(unittest.TestCase):
     def test_host_cannot_mistype_destination(self):
         with self.assertRaises(AgentError):
             self.setup_bridge(regionalSearchFallback="https://example.org")
+
+    @patch("flowagent.tools.mcp.websearch.http.client.HTTPSConnection")
+    def test_same_provider_rss_is_bounded(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = (b"<rss><channel><item><link>https://docs.python.org/</link>"
+                                      b"<title>Python</title></item></channel></rss>")
+        with patch.dict("os.environ", FCODE_BING_RSS_FALLBACK="1"):
+            data = json.loads(self.query([REGIONAL])["text"])
+        connect.assert_called_once_with("www.bing.com", timeout=6)
+        connect.return_value.request.assert_called_once_with("GET", "/search?q=Python+pathlib&format=rss")
+        self.assertEqual(data["results"][0]["engine"], "bing-rss")
+        self.assertEqual(data["partialFailures"], [REGIONAL])
+        response.read.assert_called_once_with(524289)
+        connect.return_value.close.assert_called_once()
+
+    @patch("flowagent.tools.mcp.websearch.http.client.HTTPSConnection")
+    def test_rss_rejects_redirects_malformed_empty_and_oversize(self, connect):
+        self.setup_bridge(regionalSearchFallback="bing-rss")
+        response = connect.return_value.getresponse.return_value
+        for status, body in ((301, b""), (200, b"<rss/>"), (200, b"<bad"),
+                             (200, b"<!DOCTYPE rss><rss/>"), (200, b"x" * 524289)):
+            response.status = status
+            response.read.return_value = body
+            with self.assertRaises(AgentError):
+                self.query([REGIONAL])
+        self.assertEqual(connect.return_value.request.call_count, 5)

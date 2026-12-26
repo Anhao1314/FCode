@@ -153,13 +153,18 @@ Chat 对话会挂载全部已审阅工具（只读直接执行，非只读在 co
 桥接层报告 `MCP_SEARCH_FAILED`。部分引擎成功时，工具返回原始结果和失败明细。
 没有错误的空列表只表示本次查询没有命中。
 
-只有宿主在 `mcp.json` 的 `servers.websearch` 中加入
-`"regionalSearchFallback": "duckduckgo-html"` 并重新加载后，Bing 明确报告
-区域重定向次数超限时才会向 DuckDuckGo 发送同一查询。默认关闭。涉及私有
-数据时不要启用。查询显式指定引擎、主调用超时或结果未知时均不切换。备用请求
-归入同一次 MCP 工具调用，仅发送查询文本，沿用公网地址检查，仅允许目标站内
-HTTPS 跳转。最多返回 10 条标题和链接，并保留原始故障。网页结构变化或验证页
-导致无法提取结果时，报告失败。链接内容仍需按原有权限单独读取。
+默认不切换来源。可在主机 `mcp.json` 的 `servers.websearch` 中设置
+`regionalSearchFallback` 并重新加载，或在启动前设置环境变量。
+
+- `bing-rss`（也可用 `FCODE_BING_RSS_FALLBACK=1`）：继续向固定的
+  `https://www.bing.com/search` 发送原始查询，要求 RSS，验证 TLS，不带登录信息，
+  不跟随重定向。仅在 `websearch.search` 已注册时生效。
+- `duckduckgo-html`：向 DuckDuckGo 发送同一查询，沿用公网地址检查，仅允许
+  目标站内 HTTPS 跳转。涉及私有数据时不要启用。配置文件的非空选项优先。
+
+只有 Bing 明确报告区域重定向超限且无结果时才触发。指定引擎、主调用超时
+或结果未知时均不切换。备用请求归入同一次 MCP 调用，最多返回 10 条并保留
+原始故障。无法提取链接时报告失败。链接内容仍需按原有权限单独读取。
 
 仓库自带 ego-lite 的扁平 MCP 适配器（`scripts/ego_mcp.py` +
 `src/flowagent/tools/mcp/ego_server.py`）：`list_spaces` / `snapshot` 只读，
