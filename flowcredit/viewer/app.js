@@ -411,12 +411,20 @@ function bindProjectContext(project) {
   if (input) input.placeholder = `在「${project.name || "项目"}」中要完成什么？`;
 }
 
+function idleComposerPlaceholder() {
+  if (govComposerActive()) return GOV_PLACEHOLDER;
+  if (chat.active) return "给 FCode 发消息…";
+  if (!attach.project.projectId) return "描述你想完成的任务…";
+  const first = document.getElementById("main")?.dataset.view === "empty" || intake.active;
+  return `在「${attach.project.name || "项目"}」中${first ? "要完成什么" : "继续要做什么"}？`;
+}
+
 function clearProjectContext() {
   attach.project = { path: "", verification: "", projectId: "", name: "" };
   try { localStorage.removeItem("fa.workProject"); } catch { /* storage denied */ }
   renderProjectComposer();
   const input = document.getElementById("composer-ta");
-  if (input) input.placeholder = "描述你想完成的任务…";
+  if (input) input.placeholder = idleComposerPlaceholder();
 }
 
 function newWorkThread() {
@@ -1859,11 +1867,7 @@ function setComposerRunning(running) {
     const enabled = !!(health && health.live);
     btn.disabled = !enabled;
     ta.disabled = !enabled;
-    // 恢复任务模式的占位符（消息模式会覆盖它）。模板 objective 不再充当
-    // 占位语——运行结束后用户面对的是对话，不是模板说明书。
-    ta.placeholder = attach.project.projectId
-      ? `在「${attach.project.name || "项目"}」中继续要做什么？`
-      : "给 FCode 发消息…";
+    ta.placeholder = idleComposerPlaceholder();
   }
   const s = activeSession();
   const status = s && s.trace && s.trace.terminal && s.trace.terminal.status;
@@ -6201,20 +6205,7 @@ function bind() {
       if (s && !intake.active && (s.running || view === "run")) return { key: `run:${s.id}` };
       return { key: "work:home" };
     },
-    getIdlePlaceholder: () => {
-      if (govComposerActive()) return GOV_PLACEHOLDER;
-      if (chat.active) return "给 FCode 发消息…";
-      const main = document.getElementById("main");
-      const view = (main && main.dataset.view) || "";
-      if (view === "empty" || intake.active) {
-        return attach.project.projectId
-          ? `在「${attach.project.name || "项目"}」中要完成什么？`
-          : "描述你想完成的任务…";
-      }
-      return attach.project.projectId
-        ? `在「${attach.project.name || "项目"}」中继续要做什么？`
-        : "给 FCode 发消息…";
-    },
+    getIdlePlaceholder: idleComposerPlaceholder,
     getPromptHistory: () => promptHistory,
     pushHistory: text => pushHistory(text),
     isSlashMenuOpen: () => {
@@ -7460,11 +7451,7 @@ function bindNavigation() {
           // 归档的是当前绑定项目时必须清掉 composer 上下文，
           // 否则下一次提交带着已归档的 project_id，必然 400。
           if (attach.project.projectId === project.id) {
-            attach.project = { path: "", verification: "", projectId: "", name: "" };
-            saveProjectContext();
-            renderProjectComposer();
-            const input = document.getElementById("composer-ta");
-            if (input) input.placeholder = "描述你想完成的任务…";
+            clearProjectContext();
           }
           cancelProjectForm();
           await loadProjects();
@@ -7489,11 +7476,7 @@ function bindNavigation() {
             input.focus();
           }
         } else if (attach.project.projectId === projectId) {
-          attach.project = { path: "", verification: "", projectId: "", name: "" };
-          saveProjectContext();
-          renderProjectComposer();
-          const input = document.getElementById("composer-ta");
-          if (input) input.placeholder = "描述你想完成的任务…";
+          clearProjectContext();
         }
       }
     });
