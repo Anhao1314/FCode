@@ -309,8 +309,25 @@ test("general artifacts appear directly below the answer with real file metadata
   });
   assert.match(html, /th-artifact-path">report\.md</);
   assert.match(html, /108 B · 01633b7/);
-  assert.match(html, /文件状态已复核/);
+  assert.match(html, /已写入 · 未声明质量验证/);
+  assert.doesNotMatch(html, /文件状态已复核/);
   assert.equal(surface.answerDeliveryFor({ terminal: { status: "failed", result: { path: "x" } } }), "");
+});
+
+test("successful file facts never claim verification without a real verdict", () => {
+  const { surface } = makeSurface();
+  const source = { terminal: { status: "succeeded", result: { path: "index.html", bytes: 3 } } };
+  const options = surface.threadOptions(source, null);
+  assert.equal(options.answerText(source), "已生成 `index.html`（3 B）；未声明质量验证通过。");
+  assert.doesNotMatch(options.answerText(source), /复核|独立校验/);
+});
+
+test("a text-only successful run does not invent an independent validation claim", () => {
+  const { surface } = makeSurface();
+  const source = { terminal: { status: "succeeded", result: {} } };
+  const options = surface.threadOptions(source, null);
+  assert.equal(options.answerText(source), "任务已完成；未提供独立质量验收结论。");
+  assert.doesNotMatch(options.answerText(source), /复核|独立校验/);
 });
 
 test("carryDisclosure preserves an explicitly toggled plan across patches", () => {

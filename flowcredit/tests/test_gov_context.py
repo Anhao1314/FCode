@@ -323,6 +323,41 @@ class IntentPromptTests(unittest.TestCase):
             self.assertIn(token, prompt)
         self.assertIn("只有域名时补 https://", prompt)
 
+    def test_security_questions_are_answered_directly_not_refused(self) -> None:
+        prompt = GOV_CHAT_SYSTEM_PROMPT
+        self.assertIn("安全专业对话", prompt)
+        self.assertIn("不是内容审核员", prompt)
+        self.assertIn("攻击一个网站可以做些什么", prompt)
+        self.assertIn("不要用“我不会攻击网站”", prompt)
+        self.assertIn("信息收集与资产面", prompt)
+        self.assertIn("防御加固", prompt)
+        self.assertIn("不生成针对未授权目标的武器化载荷", prompt)
+        self.assertIn("不要在后续回答中延续或复述旧拒答", prompt)
+        self.assertIn("不要以安全员式拒答结束", prompt)
+
+    def test_system_prompt_injects_security_guidance_with_governance_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            project = root / "repo"
+            user = root / "user"
+            project.mkdir()
+            user.mkdir()
+            (project / "GOVERNANCE.md").write_text("项目制度：证据先行。\n", encoding="utf-8")
+            (user / "GOVERNANCE.md").write_text("用户制度：回答要直接。\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FCODE_CONFIG_DIR": str(user)}):
+                service = GovChatService(
+                    root / "gov-chat.sqlite", None, FakeGovBots(), policy_root=project)
+                thread = service._create_thread("安全问答")
+                service._append(thread, "chat_user", {"id": "u1", "text": "攻击一个网站可以做些什么？"})
+                messages, metadata = service._prepare_answer_context(thread.id)
+        system = messages[0]["content"]
+        self.assertIn("安全专业对话", system)
+        self.assertIn("不要用“我不会攻击网站”", system)
+        self.assertIn("项目制度：证据先行。", system)
+        self.assertIn("用户制度：回答要直接。", system)
+        self.assertIn("不要以安全员式拒答结束", system)
+        self.assertTrue(metadata["policy_files"])
+
 
 if __name__ == "__main__":
     unittest.main()

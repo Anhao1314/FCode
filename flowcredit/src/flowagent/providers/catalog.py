@@ -136,14 +136,22 @@ def settings_as_env(
         fields = _SETTINGS_ENV_FIELDS.get(key)
         if key == "local":
             fields = {
+                "label": "FCODE_LOCAL_LABEL",
                 "api_key": "FCODE_LOCAL_API_KEY",
                 "model": "FCODE_LOCAL_MODEL",
                 "base_url": "FCODE_LOCAL_ENDPOINT",
                 "max_completion_tokens": "FCODE_LOCAL_MAX_COMPLETION_TOKENS",
+                "completion_field": "FCODE_LOCAL_COMPLETION_FIELD",
+                "temperature_mode": "FCODE_LOCAL_TEMPERATURE_MODE",
+                "supports_effort": "FCODE_LOCAL_SUPPORTS_EFFORT",
+                "supports_parallel_tools": "FCODE_LOCAL_SUPPORTS_PARALLEL_TOOLS",
+                "supports_reasoning": "FCODE_LOCAL_SUPPORTS_REASONING",
+                "json_mode": "FCODE_LOCAL_JSON_MODE",
             }
         elif fields is None and is_custom_provider_key(key):
             prefix = key.upper()
             fields = {
+                "kind": f"{prefix}_KIND",
                 "label": f"{prefix}_LABEL",
                 "api_key": f"{prefix}_API_KEY",
                 "model": f"{prefix}_MODEL",
@@ -154,9 +162,30 @@ def settings_as_env(
                 "price_source": f"{prefix}_PRICE_SOURCE",
                 "min_interval_seconds": f"{prefix}_MIN_CALL_INTERVAL_SECONDS",
                 "max_completion_tokens": f"{prefix}_MAX_COMPLETION_TOKENS",
+                "completion_field": f"{prefix}_COMPLETION_FIELD",
+                "temperature_mode": f"{prefix}_TEMPERATURE_MODE",
+                "json_mode": f"{prefix}_JSON_MODE",
+                "stream": f"{prefix}_STREAM",
+                "supports_tools": f"{prefix}_SUPPORTS_TOOLS",
+                "supports_parallel_tools": f"{prefix}_SUPPORTS_PARALLEL_TOOLS",
+                "supports_reasoning": f"{prefix}_SUPPORTS_REASONING",
                 "supports_effort": f"{prefix}_SUPPORTS_EFFORT",
+                "reasoning_field": f"{prefix}_REASONING_FIELD",
+                "max_context_tokens": f"{prefix}_MAX_CONTEXT_TOKENS",
+                "max_output_tokens": f"{prefix}_MAX_OUTPUT_TOKENS",
             }
             declared.append(prefix)
+            # A custom endpoint declared as a local model is free to run: fill
+            # the zero-cost audit fields unless the operator set them.
+            if str(values.get("kind") or "").strip().lower() == "local":
+                for field, default in (
+                    ("input_price_microusd_per_mtok", "0"),
+                    ("output_price_microusd_per_mtok", "0"),
+                    ("price_as_of", "not-applicable"),
+                    ("price_source", "local-not-billed"),
+                ):
+                    if not str(values.get(field) or "").strip():
+                        out[f"{prefix}_{field.upper()}"] = default
         if not fields:
             continue
         for field, env_name in fields.items():
@@ -224,11 +253,13 @@ def resolved_provider_env(
     return merged_env(settings_as_env(config.get("providers")), env=source)
 
 
-def _entry_from_settings(key: str, label: str, settings: CompatSettings) -> dict[str, Any]:
+def _entry_from_settings(key: str, label: str, settings: CompatSettings,
+                         *, kind: str = "api") -> dict[str, Any]:
     return {
         "key": key,
         "label": label,
         "model": settings.model,
+        "kind": kind,
         "supportsEffort": settings.supports_effort,
         "available": True,
         "reason": "",
@@ -255,11 +286,13 @@ def _incomplete_reason(key: str, error: Exception, from_settings: set[str]) -> s
     return f"Host 配置不完整：{error}"
 
 
-def _unavailable(key: str, label: str, model: str, reason: str, supports_effort: bool = False) -> dict[str, Any]:
+def _unavailable(key: str, label: str, model: str, reason: str,
+                 supports_effort: bool = False, *, kind: str = "api") -> dict[str, Any]:
     return {
         "key": key,
         "label": label,
         "model": model,
+        "kind": kind,
         "supportsEffort": supports_effort,
         "available": False,
         "reason": reason,
@@ -296,6 +329,7 @@ def provider_catalog(
             "key": "mock",
             "label": "offline-mock",
             "model": "offline-deterministic-mock-v1",
+            "kind": "mock",
             "supportsEffort": False,
             "available": True,
             "reason": "",
@@ -304,14 +338,28 @@ def provider_catalog(
         }
     ]
 
+    local_label = source.get("FCODE_LOCAL_LABEL", "").strip() or "本地模型"
+    local_model = source.get("FCODE_LOCAL_MODEL", "").strip() or "fcode-qwen3-4b"
     if local_endpoint:
         probed = bool(local_probe()) if local_probe is not None else False
-        entries.append(_unavailable(
-            "local", "本地 Qwen", "fcode-qwen3-4b",
-            "" if probed else "本地推理端点探活失败",
-        ) | {"available": probed, "supportsEffort": False})
+        local_probe_reason = "" if probed else "本地推理端点探活失败"
+        local_entry = _unavailable(
+            "local", local_label, local_model, local_probe_reason,
+            kind="local",
+        ) | {"available": probed, "supportsEffort": False}
+        if probed:
+            local_entry["price"] = {
+                "inputMicrousdPerMtok": 0,
+                "outputMicrousdPerMtok": 0,
+            }
+            local_entry["priceAsOf"] = "not-applicable"
+            local_entry["priceSource"] = "local-not-billed"
+            local_entry["supportsEffort"] = str(
+                source.get("FCODE_LOCAL_SUPPORTS_EFFORT", "")).strip() in ("1", "true", "yes", "on")
+        entries.append(local_entry)
     else:
-        entries.append(_unavailable("local", "本地 Qwen", "fcode-qwen3-4b", "未配置本地推理端点"))
+        entries.append(_unavailable("local", local_label, local_model,
+                                    "未配置本地推理端点", kind="local"))
 
     try:
         settings = load_kimi_settings(env=source)
@@ -336,17 +384,18 @@ def provider_catalog(
     for prefix in declared_compat_prefixes(source):
         key = prefix.lower()
         label = source.get(f"{prefix}_LABEL", "").strip() or key
+        kind = "local" if source.get(f"{prefix}_KIND", "").strip().lower() == "local" else "api"
         try:
             settings = load_compat_settings(
-                prefix, env=source, label=key, defaults=GENERIC_COMPAT_DEFAULTS
+                prefix, env=source, label=label, defaults=GENERIC_COMPAT_DEFAULTS
             )
         except ValueError as error:
             entries.append(_unavailable(
                 key, label, source.get(f"{prefix}_MODEL", "").strip() or "unset",
-                f"{prefix}_* 未配置完整：{error}",
+                f"{prefix}_* 未配置完整：{error}", kind=kind,
             ))
             continue
-        entries.append(_entry_from_settings(key, label, settings))
+        entries.append(_entry_from_settings(key, label, settings, kind=kind))
 
     disabled = disabled_providers(source)
     return [entry for entry in entries if entry["key"] not in disabled]
@@ -367,8 +416,17 @@ def compat_settings_for(key: str, *, env: Mapping[str, str] | None = None) -> Co
         endpoint = str(source.get("FCODE_LOCAL_ENDPOINT", "")).strip().rstrip("/")
         if not endpoint:
             return None
+
+        def local_flag(name: str, default: bool) -> bool:
+            text = str(source.get(name, "")).strip().lower()
+            if not text:
+                return default
+            return text in ("1", "true", "yes", "on")
+
+        completion_field = str(source.get("FCODE_LOCAL_COMPLETION_FIELD", "")).strip()
+        temperature_mode = str(source.get("FCODE_LOCAL_TEMPERATURE_MODE", "")).strip()
         return CompatSettings(
-            label="local",
+            label=str(source.get("FCODE_LOCAL_LABEL", "")).strip() or "local",
             api_key_env="FCODE_LOCAL_API_KEY",
             api_key=str(source.get("FCODE_LOCAL_API_KEY", "")).strip(),
             base_url=endpoint,
@@ -376,7 +434,11 @@ def compat_settings_for(key: str, *, env: Mapping[str, str] | None = None) -> Co
             price=PriceSnapshot(0, 0, "not-applicable", "local-not-billed"),
             timeout=float(source.get("FCODE_LOCAL_TIMEOUT_SECONDS", "120")),
             max_completion_tokens=int(source.get("FCODE_LOCAL_MAX_COMPLETION_TOKENS", "2048")),
-            completion_field="max_tokens",
+            completion_field=(completion_field if completion_field in (
+                "max_tokens", "max_completion_tokens") else "max_tokens"),
+            temperature_mode=(temperature_mode if temperature_mode in (
+                "send-configured", "omit-unless-pinned", "pin-zero") else "send-configured"),
+            supports_effort=local_flag("FCODE_LOCAL_SUPPORTS_EFFORT", False),
             require_https=False,
         )
     if key == "kimi":

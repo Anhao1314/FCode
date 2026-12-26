@@ -42,8 +42,11 @@ test("治理团队:审计员扫描、复核员验链、消息回审计台", asyn
   await expect(page.locator('#gov-team-roster [data-agent-role="auditor"]')).toHaveCount(1);
   await expect(page.locator('#gov-team-roster [data-agent-role="verifier"]')).toHaveCount(1);
   await expect(page.locator('#gov-team-roster [data-agent-role="analyst"]')).toHaveCount(1);
-  await expect(page.locator('#gov-team-roster .gov-agent-symbol')).toHaveCount(3);
-  await expect(page.locator('#gov-team-roster .ai-eye')).toHaveCount(0);
+  await expect(page.locator('#gov-team-roster .gov-agent-avatar .ai-avatar-body')).toHaveCount(3);
+  await expect(page.locator('#gov-team-roster .ai-eye')).toHaveCount(6);
+  const bodies = await page.locator('#gov-team-roster .gov-agent-avatar')
+    .evaluateAll(els => els.map(el => el.style.getPropertyValue("--mascot-body")));
+  expect(new Set(bodies).size).toBe(3);
   await expect(page.locator(".composer-wrap")).toBeHidden();
 
   // 审计员：目标路径 → 团队频道出现运行消息并完成
@@ -53,11 +56,11 @@ test("治理团队:审计员扫描、复核员验链、消息回审计台", asyn
   await page.locator("#gov-bot-select").selectOption("auditor");
   await page.locator("#gov-bot-target").fill("fixtures/demo-target");
   await page.locator("#gov-bot-dispatch button[type=submit]").click();
-  // 实时状态：切回「常驻角色」段，角色符号不变，状态灯与呼吸环进入 thinking。
+  // 实时状态：切回「常驻角色」段，同款球体头像不变，状态灯与呼吸环进入 thinking。
   await openTeamTab(page, "roster");
   const activeAvatar = page.locator('#gov-team-roster .gov-agent-avatar[data-ai-state="thinking"]').first();
   await expect(activeAvatar).toBeVisible({ timeout: 15_000 });
-  await expect(activeAvatar.locator(".gov-agent-symbol")).toBeVisible();
+  await expect(activeAvatar.locator(".ai-avatar-body")).toBeVisible();
   await expect(activeAvatar.locator(".gov-agent-status-dot")).toBeVisible();
   await expect(activeAvatar.locator(".ai-avatar-ring")).toBeVisible();
   const auditorMessage = page.locator("#gov-team-channel .gov-bot-message", { hasText: "审计员" }).last();

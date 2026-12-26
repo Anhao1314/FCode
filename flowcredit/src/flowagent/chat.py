@@ -958,7 +958,9 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
             if provider == "local" or custom_provider:
                 allowed.add("base_url")
             if custom_provider:
-                allowed.update({"label", "supports_effort"})
+                allowed.update({"label", "supports_effort", "kind"})
+            if provider == "local":
+                allowed.add("label")
             if not isinstance(values, dict):
                 raise AgentError("CHAT_CONFIG_INVALID", "values must be an object")
             for name, raw in values.items():
@@ -974,6 +976,14 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                     raise AgentError("CHAT_CONFIG_INVALID", "model name is too long")
                 if name == "label" and len(text) > 80:
                     raise AgentError("CHAT_CONFIG_INVALID", "provider label is too long")
+                if name == "kind" and text.lower() not in ("api", "local"):
+                    raise AgentError(
+                        "CHAT_CONFIG_INVALID",
+                        "kind must be api or local",
+                    )
+                if name == "kind":
+                    clean[name] = text.lower()
+                    continue
                 if name in ("json_mode", "stream", "supports_tools",
                             "supports_parallel_tools", "supports_reasoning",
                             "supports_effort") and text not in ("0", "1"):
@@ -1060,6 +1070,18 @@ CREATE TABLE IF NOT EXISTS chat_thread_meta (
                             block.pop(name, None)
                         else:
                             block[name] = value
+                    # A custom endpoint declared as a local model is free to
+                    # run: persist the zero-cost audit fields so every reader
+                    # sees the same honest price snapshot.
+                    if custom_provider and str(block.get("kind") or "").lower() == "local":
+                        for name, default in (
+                            ("input_price_microusd_per_mtok", "0"),
+                            ("output_price_microusd_per_mtok", "0"),
+                            ("price_as_of", "not-applicable"),
+                            ("price_source", "local-not-billed"),
+                        ):
+                            if not str(block.get(name) or "").strip():
+                                block[name] = default
                     if block:
                         providers[provider] = block
                     else:

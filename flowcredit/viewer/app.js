@@ -57,8 +57,10 @@ import {
 import { createLiveSessions, writeStopFlag } from "./app/live-sessions.js";
 import { createIntake } from "./app/intake.js?v=172";
 import { createSettings } from "./app/settings.js";
-import { createComposerPanel } from "./app/composer-panel.js?v=4";
+import { createComposerPanel } from "./app/composer-panel.js?v=5";
 import { createCommandPalette } from "./app/command-palette.js?v=4";
+import { mountZkShell } from "./app/zk-shell.js";
+import { mountZkComposer } from "./app/composer-zk.js";
 import { doodleSvg, hydrateDoodles } from "./core/doodles.js";
 import {
   lastBudget,
@@ -308,6 +310,7 @@ const chat = {
   cards: new Map(),     // messageId -> proposal card state (draft/mode/sources/busy/error)
   mirrors: new Map(),   // messageId -> { runId, trace, live, es } — the run's own facts
 };
+let zkComposer = null; // ZCode 式 Composer 控制器（mountZkComposer）
 let runHistory = [];    // /api/runs
 let toolContracts = null; // /api/tools，工具契约（含版本与 effect）
 let modules = [];         // /api/modules，域模块（金融研究 / 审计 / 量化…）
@@ -383,8 +386,11 @@ function saveProjectContext() {
 function renderProjectComposer() {
   const host = document.getElementById("project-composer");
   if (!host) return;
+  const main = document.getElementById("main");
+  const view = main?.dataset.view || "";
   const workHome = !!document.querySelector('#main[data-view="empty"] .moonshot-stage:not(.is-chat)');
-  host.hidden = !workHome;
+  const workFollowUp = view === "run" && document.body.dataset.zone !== "gov";
+  host.hidden = !(workHome || workFollowUp);
   host.innerHTML = projectWork.projectComposerHtml(attach.project, attach.projectEditing);
 }
 
@@ -1846,6 +1852,7 @@ function setComposerRunning(running) {
         : status ? "warn"
           : (health && health.live ? "ok" : "");
   setFoot(composerFooterText(running), tone);
+  if (zkComposer) zkComposer.sync();
 }
 
 /* ------------------------ MIXED — 审批状态逻辑（不改）+ 审批卡接线
@@ -1992,7 +1999,7 @@ function composerSubmit() {
 }
 
 /* 运行中插话：入队渲染在排队面板，入链后由 snapshot 事件确认并移出队列 */
-async function sendOperatorMessage() {
+async function sendOperatorMessage(delivery = "queue") {
   const s = activeSession();
   if (!s || !s.running || s.finished) return;
   const ta = document.getElementById("composer-ta");
@@ -2015,6 +2022,19 @@ async function sendOperatorMessage() {
     }
     const data = await response.json().catch(() => ({}));
     if (data.messageId) msg.serverId = data.messageId;
+    // ZCode followup 投递：delivery === 'steer' 时入队后立即走真实 /steer 插话。
+    // 运行恰好结束时 steer 可能未被接受：保留原队列消息并如实提示，不伪装成已插话。
+    if (delivery === "steer" && msg.serverId && msg.state === "queued" && s.running && !s.finished) {
+      if (await queueCommand("steer", msg)) {
+        const list = s.queuedMsgs;
+        const i = list.indexOf(msg);
+        if (i > 0) { list.splice(i, 1); list.unshift(msg); }
+        msg.steered = true;
+        toast("已插话 · 下一轮优先处理");
+      } else {
+        toast("插话未生效，消息仍保留在队列中");
+      }
+    }
     paintQueuedMsgs();
   } catch (error) {
     msg.state = "failed";
@@ -3109,9 +3129,16 @@ const {
   clearChatConfigKey: (...a) => clearChatConfigKey(...a),
   setDefaultChatModel: (...a) => setDefaultChatModel(...a),
   addChatConfigProvider: (...a) => addChatConfigProvider(...a),
+  setAddChatKind: (...a) => setAddChatKind(...a),
+  applyChatPreset: (...a) => applyChatPreset(...a),
+  setCardChatKind: (...a) => setCardChatKind(...a),
   deleteChatConfigProvider: (...a) => deleteChatConfigProvider(...a),
   testChatConfig: (...a) => testChatConfig(...a),
   deleteVisionConfig: (...a) => deleteVisionConfig(...a),
+  selectChatConfigProvider: (...a) => selectChatConfigProvider(...a),
+  openAddChatConfig: (...a) => openAddChatConfig(...a),
+  closeAddChatConfig: (...a) => closeAddChatConfig(...a),
+  refreshChatConfig: (...a) => refreshChatConfig(...a),
   clearPromptHistory: () => { promptHistory.length = 0; historyIndex = -1; },
   fetchImpl: (...args) => fetch(...args),
 });
@@ -5585,7 +5612,9 @@ const {
   adoptDefaultChatModel, loadChatModels, renderChatModelMenu, syncChatConfig,
   renderChatConfig, saveChatConfig, clearChatConfigKey, setDefaultChatModel,
   addChatConfigProvider, deleteChatConfigProvider,
+  setAddChatKind, applyChatPreset, setCardChatKind,
   testChatConfig, deleteVisionConfig,
+  selectChatConfigProvider, openAddChatConfig, closeAddChatConfig, refreshChatConfig,
   toggleChatModelEffort, pickChatModelEffort, closeChatModelEffort,
 } = createChatConfig({
   esc, num, chat, chatModelChoice, saveChatModelChoice, paintModelBadge, toast,
@@ -5632,7 +5661,7 @@ const {
   paintGovSurfaceNav,
   renderRuns, renderProjects, addProject, createProject, assignRunProject,
   beginProjectCreate, beginProjectEdit, cancelProjectForm, toggleProject, getProject,
-  getProjects, getRunProject, getProjectFilter, setProjectFilter, setOlderOpen,
+  getProjects, getRunProject, getProjectFilter, setProjectFilter, setOlderOpen, setRunFilter, hiddenSections,
 } = createSidebar({
   getGovSurface: () => govSurface,
   renderChats: (...args) => renderChats(...args),
@@ -6062,6 +6091,125 @@ function bind() {
     if (figure) figure.classList.add("media-failed");
   }, true);
   bindShell();
+  mountZkShell({
+    getProjects: () => getProjects(),
+    getBoundProject: () => attach.project,
+    bindProjectContext: project => bindProjectContext(project),
+    clearProjectContext: () => clearProjectContext(),
+    setRunFilter: query => setRunFilter(query),
+    hiddenSections: () => hiddenSections(),
+    toast: message => toast(message),
+  });
+  zkComposer = mountZkComposer({
+    esc,
+    toast: message => toast(message),
+    autosize: el => autosize(el),
+    hydrateDoodles: root => hydrateDoodles(root),
+    composerSubmit: () => composerSubmit(),
+    paintGovInput: () => paintGovInput(),
+    paintChatSend: () => paintSendState(),
+    getHealth: () => health,
+    getRuntime: () => {
+      const s = activeSession();
+      const messages = chat.current && Array.isArray(chat.current.messages) ? chat.current.messages : [];
+      let lastUserText = "";
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i] && messages[i].role === "user") { lastUserText = String(messages[i].text || ""); break; }
+      }
+      return {
+        chatActive: !!chat.active,
+        chatThreadId: chat.current && chat.current.id ? String(chat.current.id) : "",
+        chatStreaming: !!chat.streaming,
+        chatLastUserText: lastUserText,
+        govStreaming: !!govChat.streaming,
+        sessionRunning: !!(s && s.running && !s.finished),
+        sessionStopRequested: !!(s && (s.stopRequested || s.stopping)),
+      };
+    },
+    isGovActive: () => govComposerActive(),
+    isIntakeActive: () => !!intake.active,
+    getDraftScope: () => {
+      if (govComposerActive()) return { key: `gov:${(govChat.thread && govChat.thread.id) || "new"}` };
+      if (chat.active) return { key: `chat:${(chat.current && chat.current.id) || "new"}` };
+      const s = activeSession();
+      const main = document.getElementById("main");
+      const view = (main && main.dataset.view) || "";
+      if (s && !intake.active && (s.running || view === "run")) return { key: `run:${s.id}` };
+      return { key: "work:home" };
+    },
+    getIdlePlaceholder: () => {
+      if (govComposerActive()) return GOV_PLACEHOLDER;
+      if (chat.active) return "给 FCode 发消息…";
+      const main = document.getElementById("main");
+      const view = (main && main.dataset.view) || "";
+      if (view === "empty" || intake.active) {
+        return attach.project.projectId
+          ? `在「${attach.project.name || "项目"}」中要完成什么？`
+          : "描述你想完成的任务…";
+      }
+      return attach.project.projectId
+        ? `在「${attach.project.name || "项目"}」中继续要做什么？`
+        : "给 FCode 发消息…";
+    },
+    getPromptHistory: () => promptHistory,
+    pushHistory: text => pushHistory(text),
+    isSlashMenuOpen: () => {
+      const el = document.getElementById("slash-menu");
+      return !!(el && !el.hidden);
+    },
+    stopChat: () => stopChat(),
+    stopRun: () => stopRun(),
+    sendChatFromComposer: () => sendChatFromComposer(),
+    sendOperatorFollowUp: delivery => sendOperatorMessage(delivery),
+    isChatStreamActive: () => !!chat.streaming,
+    getChatAttachments: () => chat.attachments || [],
+    setChatAttachments: list => { chat.attachments = Array.isArray(list) ? list.slice() : []; },
+    getChatAttachmentCount: () => (chat.attachments ? chat.attachments.length : 0),
+    renderChatAttachments: () => renderChatAttachChips(),
+    onWorkQueueAction: button => handleQueueAction(button),
+    reorderWorkQueueToId: (draggedId, targetId, after, computeIndex) => {
+      const s = activeSession();
+      if (!s || !Array.isArray(s.queuedMsgs)) return;
+      const dragged = s.queuedMsgs.find(m => String(m.id) === String(draggedId));
+      if (!dragged) return;
+      const toIndex = computeIndex(s.queuedMsgs, draggedId, targetId, after);
+      if (Number.isInteger(toIndex)) reorderQueuedTo(s, dragged, toIndex);
+    },
+    getActiveWorkSession: () => activeSession(),
+    getPlanProgress: () => {
+      // 与 app/task-thread.js 的 lastPlan 同源：trace 没有顶层 plan，计划在 rounds[].plan / plan_after。
+      const trace = shownTrace() || (activeSession() && activeSession().trace) || null;
+      const rounds = trace ? (trace.rounds || []) : [];
+      let plan = null;
+      for (let i = rounds.length - 1; i >= 0; i--) {
+        if (rounds[i] && rounds[i].plan_after) { plan = rounds[i].plan_after; break; }
+        if (rounds[i] && rounds[i].plan) { plan = rounds[i].plan; break; }
+      }
+      const todos = plan && Array.isArray(plan.todos) ? plan.todos : null;
+      if (!todos || !todos.length) return null;
+      return { done: todos.filter(todo => todo && todo.status === "done").length, total: todos.length };
+    },
+    getContextUsage: () => {
+      if (govActive()) return null;
+      let budget = null;
+      if (chat.active && chat.current && chat.current.budget) {
+        const cb = chat.current.budget;
+        if (cb.tokens_used !== undefined && cb.limits && cb.limits.max_tokens) budget = cb;
+      }
+      if (!budget) {
+        const trace = shownTrace() || (activeSession() && activeSession().trace) || null;
+        const rounds = trace ? (trace.rounds || []) : [];
+        for (let i = rounds.length - 1; i >= 0; i--) {
+          const b = rounds[i].budget_after || {};
+          if (b.tokens_used !== undefined && b.limits && b.limits.max_tokens) { budget = b; break; }
+        }
+      }
+      if (!budget) return null;
+      const used = budget.tokens_used || 0;
+      const max = budget.limits.max_tokens || 1;
+      return { used, max, pct: Math.min(100, Math.round((used / max) * 100)) };
+    },
+  });
   // 上下文容量圆圈:每 3s 从 runHistory 取最新 budget 数据刷新
   setInterval(paintCtxRing, 3000);
   paintCtxRing();
@@ -6080,7 +6228,8 @@ function bindComposer() {
     updateWorkspaceMention();
     autosize(ta);
     updateSlashMenu();
-    if (chat.active) { paintSendState(); return; }
+    if (chat.active) { paintSendState(); if (zkComposer) zkComposer.onInput(); return; }
+    if (zkComposer) { zkComposer.onInput(); return; }
     const s = activeSession();
     if (!(s && s.running && !s.finished)) {
       document.getElementById("send").disabled = !(health && health.live);
@@ -6119,6 +6268,7 @@ function bindComposer() {
     // 判定在 core/keyboard.js（Node 可测）：IME 守卫 → 斜杠菜单 → 提交/历史。
     // 这里只执行效果；行为与内联实现逐条一致（含 preventDefault 的时机）。
     const menu = document.getElementById("slash-menu");
+    if (zkComposer && zkComposer.handleKeyDown(event)) return;
     const action = composerKeyAction(event, {
       slashMenuOpen: !!(menu && !menu.hidden),
       caretAtStart: ta.selectionStart === 0,
@@ -7078,6 +7228,7 @@ function bindGlobalActions() {
     }
     if (event.target.closest("#gov-new-dialog")) { newGovDialog(); return; }
     if (event.target.closest("#send")) {
+      if (zkComposer && zkComposer.handlePrimaryClick(event)) return;
       if (chat.active && chat.streaming) { stopChat(); return; }
       if (govComposerActive() && govChat.streaming) { stopGovChat(); return; }
       composerSubmit();

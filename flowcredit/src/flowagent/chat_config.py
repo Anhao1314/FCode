@@ -304,12 +304,33 @@ def _deepseek_config(overrides: dict[str, Any]) -> ChatProviderConfig:
     )
 
 
+CUSTOM_PROVIDER_KINDS = ("api", "local")
+
+
+def _is_local_custom(overrides: dict[str, Any]) -> bool:
+    return _ov_str(overrides, "kind").lower() == "local"
+
+
 def _generic_config(key: str, overrides: dict[str, Any]) -> ChatProviderConfig:
     prefix = key.upper()
+    effective = dict(overrides or {})
+    if _is_local_custom(effective):
+        # A local OpenAI-compatible server is free to run: cost is honestly
+        # zero, and the audit fields say so instead of asking the operator to
+        # invent a price for a model on their own machine.
+        for field, default in (
+            ("input_price_microusd_per_mtok", "0"),
+            ("output_price_microusd_per_mtok", "0"),
+            ("price_as_of", "not-applicable"),
+            ("price_source", "local-not-billed"),
+        ):
+            if not _ov_str(effective, field) and not os.environ.get(
+                    f"{prefix}_{field.upper()}", "").strip():
+                effective[field] = default
     config = _remote_config(
         key,
-        os.environ.get(f"{prefix}_LABEL", "").strip() or _ov_str(overrides, "label") or key,
-        overrides,
+        os.environ.get(f"{prefix}_LABEL", "").strip() or _ov_str(effective, "label") or key,
+        effective,
         api_env=f"{prefix}_API_KEY",
         model_env=f"{prefix}_MODEL",
         base_env=f"{prefix}_BASE_URL",
@@ -338,7 +359,38 @@ def _generic_config(key: str, overrides: dict[str, Any]) -> ChatProviderConfig:
     if missing_price:
         raise AgentError("CHAT_PROVIDER_UNAVAILABLE", f"{key} 未配置：缺少 {'、'.join(missing_price)}")
     # Match the Work generic engine rather than silently choosing another request shape.
-    return replace(config, completion_field="max_completion_tokens")
+    # Match the Work generic engine rather than silently choosing another request shape.
+    def flag(name: str, default: bool) -> bool:
+        text = _ov_str(overrides, name)
+        if text in ("0", "1"):
+            return text == "1"
+        env_name = f"{prefix}_{name.upper()}"
+        raw = os.environ.get(env_name, "").strip().lower()
+        if raw:
+            return raw in ("1", "true", "yes", "on")
+        return default
+
+    completion_field = _ov_str(overrides, "completion_field") or os.environ.get(
+        f"{prefix}_COMPLETION_FIELD", "").strip() or "max_completion_tokens"
+    temperature_mode = _ov_str(overrides, "temperature_mode") or os.environ.get(
+        f"{prefix}_TEMPERATURE_MODE", "").strip() or "send-configured"
+    return replace(
+        config,
+        completion_field=completion_field if completion_field in ("max_tokens", "max_completion_tokens") else "max_completion_tokens",
+        temperature_mode=temperature_mode if temperature_mode in (
+            "send-configured", "omit-unless-pinned", "pin-zero") else "send-configured",
+        supports_tools=flag("supports_tools", True),
+        supports_parallel_tools=flag("supports_parallel_tools", False),
+        supports_reasoning=flag("supports_reasoning", False),
+        supports_effort=flag("supports_effort", False),
+        reasoning_field=_ov_str(overrides, "reasoning_field") or os.environ.get(
+            f"{prefix}_REASONING_FIELD", "").strip() or "reasoning_content",
+        json_mode=flag("json_mode", True),
+        max_context_tokens=_ov_int(overrides, "max_context_tokens")
+        or int(os.environ.get(f"{prefix}_MAX_CONTEXT_TOKENS", "0") or 0) or 200_000,
+        max_output_tokens=_ov_int(overrides, "max_output_tokens")
+        or int(os.environ.get(f"{prefix}_MAX_OUTPUT_TOKENS", "0") or 0) or 0,
+    )
 
 
 def _local_config(overrides: dict[str, Any]) -> ChatProviderConfig:
@@ -350,14 +402,34 @@ def _local_config(overrides: dict[str, Any]) -> ChatProviderConfig:
         max_completion = _env_int("CHAT_MAX_COMPLETION_TOKENS", DEFAULT_MAX_COMPLETION)
     if not 1 <= max_completion <= 32768:
         raise AgentError("CHAT_CONFIG_INVALID", "max completion tokens must be 1..32768")
+
+    def flag(name: str, default: bool) -> bool:
+        text = _ov_str(overrides, name)
+        return text == "1" if text in ("0", "1") else default
+
+    completion_field = _ov_str(overrides, "completion_field")
+    temperature_mode = _ov_str(overrides, "temperature_mode")
     return ChatProviderConfig(
         key="local",
-        label="本地模型",
+        label=(os.environ.get("FCODE_LOCAL_LABEL", "").strip()
+               or _ov_str(overrides, "label") or "本地模型"),
         model=os.environ.get("FCODE_LOCAL_MODEL", "").strip() or _ov_str(overrides, "model") or "fcode-qwen3-4b",
         base_url=endpoint,
         api_key=os.environ.get("FCODE_LOCAL_API_KEY", "").strip() or _ov_str(overrides, "api_key"),
         timeout_seconds=_env_float("CHAT_STREAM_TIMEOUT_SECONDS", 120.0),
         max_completion_tokens=max_completion,
+        completion_field=(completion_field if completion_field in ("max_tokens", "max_completion_tokens")
+                          else "max_tokens"),
+        supports_tools=True,
+        supports_parallel_tools=flag("supports_parallel_tools", False),
+        supports_reasoning=flag("supports_reasoning", False),
+        supports_effort=flag("supports_effort", False),
+        reasoning_field=_ov_str(overrides, "reasoning_field") or "reasoning_content",
+        temperature_mode=(temperature_mode if temperature_mode in (
+            "send-configured", "omit-unless-pinned", "pin-zero") else "send-configured"),
+        json_mode=flag("json_mode", True),
+        max_context_tokens=_ov_int(overrides, "max_context_tokens") or 200_000,
+        max_output_tokens=_ov_int(overrides, "max_output_tokens") or 0,
     )
 
 
@@ -430,7 +502,6 @@ def load_chat_config(path: Path | None) -> dict[str, Any]:
             }
             if key in ("kimi", "deepseek"):
                 clean.pop("base_url", None)
-            if key in CONFIGURABLE_PROVIDERS:
                 clean.pop("label", None)
                 clean.pop("supports_effort", None)
             if clean:

@@ -7,7 +7,7 @@ import {
   govBotDispatchHtml, govBotRunHtml, govBotChannelHtml,
   govBotRoutineFormHtml, govBotRoutinesHtml,
   govBotSettingsFormHtml, govBotSkillsHtml, govBotDetailHtml, govTriageBlock,
-  govAgentAvatarHtml, govHomeCrewHtml,
+  govAgentAvatarHtml, govHomeCrewHtml, GOV_AGENT_PALETTES,
 } from "../core/gov-bots.js";
 
 const bots = [
@@ -55,16 +55,19 @@ test("团队摘要:六项指标与端点说明", () => {
   assert.match(html, /常驻角色不代表实时在线端点/);
 });
 
-test("Bot 卡片:头像、职责、运行态、最近目标与派活入口", () => {
+test("Bot 卡片:同款球体头像、职责、运行态、最近目标与派活入口", () => {
   const html = govBotCardHtml(bots[0]);
   assert.match(html, /data-bot-id="auditor"/);
-  assert.match(html, /class="ai-avatar ai-avatar--thinking is-thinking gov-agent-avatar gov-agent-avatar--auditor"/);
+  assert.match(html, /class="ai-avatar ai-avatar--thinking ai-avatar-mascot is-thinking gov-agent-avatar gov-agent-avatar--auditor"/);
   assert.match(html, /data-ai-state="thinking"/);
   assert.match(html, /aria-label="审计员"/);
   assert.match(html, /data-agent-role="auditor"/);
-  assert.match(html, /gov-agent-symbol--auditor/);
+  assert.match(html, /ai-avatar-sprite/);
+  assert.match(html, /ai-avatar-ball-auditor/);
+  assert.match(html, new RegExp(`--mascot-body:${GOV_AGENT_PALETTES.auditor.body}`));
+  assert.equal((html.match(/class="ai-eye"/g) || []).length, 2);
   assert.match(html, /gov-agent-status-dot/);
-  assert.doesNotMatch(html, /ai-eye/);
+  assert.doesNotMatch(html, /gov-agent-symbol/);
   assert.match(html, /REA Auditor/);
   assert.match(html, /执行中/);
   assert.match(html, /demo-target/);
@@ -78,18 +81,29 @@ test("Bot 卡片:头像、职责、运行态、最近目标与派活入口", () 
   assert.doesNotMatch(idle, /正在执行/);
 });
 
-test("子代理角色符号:三种职责、状态与身份转义", () => {
+test("子代理头像:同款球体、三种角色不同颜色、状态与身份转义", () => {
+  const bodies = new Set();
   for (const bot of bots) {
     const html = govAgentAvatarHtml("ok", 32, bot);
     assert.match(html, new RegExp(`data-agent-role="${bot.id}"`));
-    assert.match(html, new RegExp(`gov-agent-symbol--${bot.id}`));
+    assert.match(html, /ai-avatar-mascot/);
+    assert.match(html, new RegExp(`id="ai-avatar-ball-${bot.id}"`));
+    assert.match(html, new RegExp(`--mascot-body:${GOV_AGENT_PALETTES[bot.id].body}`));
+    assert.equal((html.match(/class="ai-eye"/g) || []).length, 2);
+    assert.match(html, /class="ai-avatar-body"/);
     assert.match(html, /data-ai-state="ok"/);
     assert.match(html, /gov-agent-status-dot/);
-    assert.doesNotMatch(html, /ai-eye/);
+    assert.doesNotMatch(html, /gov-agent-symbol/);
+    const body = html.match(/--mascot-body:(#[0-9A-Fa-f]{6})/)[1].toUpperCase();
+    bodies.add(body);
   }
+  assert.equal(bodies.size, 3, "三个治理角色使用三种不同颜色");
+  assert.equal(new Set(Object.values(GOV_AGENT_PALETTES).map(p => p.body)).size, 3);
   const escaped = govAgentAvatarHtml("unknown", 32, { id: "unknown", name: '<img>' });
   assert.match(escaped, /data-ai-state="idle"/);
   assert.match(escaped, /data-agent-role="auditor"/);
+  assert.match(escaped, /ai-avatar-ball-auditor/);
+  assert.equal((escaped.match(/class="ai-eye"/g) || []).length, 2);
   assert.equal(escaped.includes('<img>'), false);
   assert.match(escaped, /&lt;img&gt;/);
 });
@@ -102,9 +116,15 @@ test("治理首页角色编组:FCode 主伙伴与三种子代理都不伪造运�
   assert.match(html, /class="gov-home-companion-label">FCODE/);
   assert.equal((crew.match(/class="gov-home-agent"/g) || []).length, 3);
   assert.equal((crew.match(/data-ai-state="idle"/g) || []).length, 3);
+  assert.equal((crew.match(/ai-avatar-mascot/g) || []).length, 3);
+  assert.equal((crew.match(/class="ai-eye"/g) || []).length, 6);
   for (const role of ["auditor", "verifier", "analyst"]) {
     assert.match(crew, new RegExp(`data-agent-role="${role}"`));
+    assert.match(crew, new RegExp(`id="ai-avatar-ball-${role}"`));
   }
+  const crewBodies = new Set([...crew.matchAll(/--mascot-body:(#[0-9A-Fa-f]{6})/g)].map(m => m[1].toUpperCase()));
+  assert.equal(crewBodies.size, 3, "首页三个治理角色颜色互不相同");
+  assert.match(html, /--mascot-body:#D97757/, "FCode 主伙伴保持原来的赤陶橙");
   assert.match(crew, /审计员/);
   assert.match(crew, /复核员/);
   assert.match(crew, /分析员/);
@@ -200,7 +220,7 @@ test("排程列表:身份头像、下次触发、启停与删除", () => {
   }];
   const html = govBotRoutinesHtml(withRoutine);
   assert.match(html, /data-routine-id="rt-1"/);
-  assert.match(html, /class="ai-avatar ai-avatar--idle gov-agent-avatar gov-agent-avatar--auditor"/);
+  assert.match(html, /class="ai-avatar ai-avatar--idle ai-avatar-mascot gov-agent-avatar gov-agent-avatar--auditor"/);
   assert.match(html, /data-ai-state="idle"/);
   assert.match(html, /fixtures\/demo-target/);
   assert.match(html, /每天 09:00/);
@@ -298,7 +318,7 @@ test("Bot 详情:动画头像、职责、设置、技能、排程与最近运行
   const html = govBotDetailHtml(bot, [{
     run_id: "rp", bot_id: "auditor", target: "demo", status: "pending", trigger: "routine",
   }]);
-  assert.match(html, /class="ai-avatar ai-avatar--pending gov-agent-avatar gov-agent-avatar--auditor"/);
+  assert.match(html, /class="ai-avatar ai-avatar--pending ai-avatar-mascot gov-agent-avatar gov-agent-avatar--auditor"/);
   assert.match(html, /data-ai-state="pending"/);
   assert.match(html, /ai-avatar-ring is-pending/);
   assert.match(html, /职责与权限/);

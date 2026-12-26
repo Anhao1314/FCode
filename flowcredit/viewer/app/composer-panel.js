@@ -543,9 +543,13 @@ export function createComposerPanel(deps) {
       // 标题与芯片同源（芯片显示 entry.model，mock 固定 offline-mock），
       // 描述行写设置里的显示名称——自定义端点的「显示名称」就来自那里。
       const title = m.key === "mock" ? "offline-mock" : m.model;
+      const label = String(m.label || "");
+      const kindDesc = m.kind === "local"
+        ? (label && label !== "本地模型" ? `本地模型 · ${label}` : "本地模型 · 本机推理")
+        : label;
       const desc = !m.available ? esc(m.reason)
         : m.key === "mock" ? "离线确定性 mock · 演示与回归"
-        : esc(m.label) + (m.supportsEffort ? " · 支持思考强度" : "");
+        : esc(kindDesc) + (m.supportsEffort ? " · 支持思考强度" : "");
       return `<button class="tpl-item model-item model-option${current ? " active" : ""}${m.available ? "" : " disabled"}" data-model-pick="${esc(m.key)}" aria-pressed="${current}"${m.available ? "" : " disabled"}>
         <span class="t model-option-main">
           <span class="model-option-title-row"><span class="model-option-title">${esc(title)}</span>${current ? '<span class="model-option-tag">当前</span>' : ""}</span>

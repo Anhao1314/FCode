@@ -51,7 +51,7 @@ body[data-zone="gov"] .composer-wrap { background:var(--canvas); }
 .gov-code-crew .gov-home-companion { display:none; }
 .gov-code-crew .gov-home-crew { justify-content:flex-start; margin:0; gap:20px; }
 .gov-code-crew .gov-home-agent { min-width:0; display:flex; flex-direction:row; gap:7px; }
-.gov-code-crew .gov-home-agent .gov-agent-avatar { --ai-avatar-size:28px!important; border-radius:7px; }
+.gov-code-crew .gov-home-agent .gov-agent-avatar { --ai-avatar-size:28px!important; border-radius:50%; }
 .gov-code-crew .gov-home-agent .gov-agent-avatar::before { display:none; }
 .gov-code-crew .gov-home-agent >span:last-child { color:var(--text-2); font-size:12px; }
 .gov-code-home .gov-recent { margin-top:0; padding-top:5px; }

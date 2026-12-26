@@ -64,18 +64,25 @@ export function createProjectWork({ esc }) {
   }
 
   function projectComposerHtml(project, editing = false) {
-    const path = String(project.path || "").trim();
-    const name = path.split("/").filter(Boolean).pop() || "添加项目（可选）";
+    const p = project || {};
+    const path = String(p.path || "").trim();
+    const label = String(p.name || "").trim() || path.split("/").filter(Boolean).pop() || "选择项目";
+    const chev = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
     if (!editing) {
-      return `<button class="project-context-button" type="button" data-project-context-edit aria-expanded="false" title="添加项目或更改验证命令">
-        <span class="project-context-icon">${folderIcon}</span><span class="project-context-name">${esc(name)}</span>
-        <span class="project-context-mode">${path ? "隔离副本" : "处理本地代码时添加"}</span><span class="project-context-chevron">⌄</span>
-      </button>`;
+      return `<div class="project-context-bar">
+        <div class="project-chip${path ? " has-project" : " is-empty"}">
+          ${path ? `<button type="button" class="project-chip-detach" data-project-context-clear title="取消选择当前项目" aria-label="取消选择当前项目"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>` : ""}
+          <button class="project-context-button" type="button" data-zk-project-toggle aria-expanded="false" aria-haspopup="menu" aria-controls="zk-project-menu" title="选择项目">
+            <span class="project-context-icon">${folderIcon}</span><span class="project-context-name">${esc(label)}</span><span class="project-context-mode">${path ? "隔离副本" : "添加项目（可选）"}</span><span class="project-context-chevron">${chev}</span>
+          </button>
+        </div>
+        <button type="button" class="project-chip-settings" data-project-context-edit aria-expanded="false" title="设置路径与验证命令" aria-label="设置路径与验证命令"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6h13M3.5 14h13"/><circle cx="7.5" cy="6" r="1.8"/><circle cx="12.5" cy="14" r="1.8"/></svg></button>
+      </div>`;
     }
     return `<div class="project-quick-edit" role="dialog" aria-label="工作项目设置">
       <div class="project-quick-head"><b>工作项目</b><span>只修改隔离副本，不写回原目录</span></div>
-      <label>项目绝对路径<input type="text" data-project-path value="${esc(project.path)}" placeholder="/Users/you/code/my-project" spellcheck="false" autocomplete="off"></label>
-      <label>验证命令<input type="text" data-project-verification value="${esc(project.verification)}" placeholder="npm test / pytest -q / cargo test" spellcheck="false" autocomplete="off"></label>
+      <label>项目绝对路径<input type="text" data-project-path value="${esc(path)}" placeholder="/Users/you/code/my-project" spellcheck="false" autocomplete="off"></label>
+      <label>验证命令<input type="text" data-project-verification value="${esc(p.verification || "")}" placeholder="npm test / pytest -q / cargo test" spellcheck="false" autocomplete="off"></label>
       <div class="project-quick-foot"><span>完成后由 Runtime 独立复跑</span><button type="button" class="a-btn" data-project-context-done>完成</button></div>
     </div>`;
   }

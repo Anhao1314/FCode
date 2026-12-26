@@ -15,7 +15,7 @@ test("治理首页:任务启动区保留三个动画角色,命令只填充且窄
   await expect(page.locator('.gov-home-crew [data-agent-role="auditor"]')).toHaveAttribute("data-ai-state", "idle");
   await expect(page.locator('.gov-home-crew [data-agent-role="verifier"]')).toHaveAttribute("data-ai-state", "idle");
   await expect(page.locator('.gov-home-crew [data-agent-role="analyst"]')).toHaveAttribute("data-ai-state", "idle");
-  const animation = await page.locator(".gov-home-agent .gov-agent-symbol").first()
+  const animation = await page.locator(".gov-home-agent .ai-avatar-sprite").first()
     .evaluate(el => getComputedStyle(el).animationName);
   expect(animation).not.toBe("none");
 

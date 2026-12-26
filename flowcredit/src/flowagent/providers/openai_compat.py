@@ -491,6 +491,27 @@ def load_compat_settings(
         resolve("stream", f"{p}_STREAM", "1" if preset.get("stream") else "0", str)
     ).strip().lower() in ("1", "true", "yes", "on")
 
+    # Request-shape knobs are preset defaults, overridable by the settings
+    # page (via ``{PREFIX}_COMPLETION_FIELD`` etc.) so Chat and Work send the
+    # same request shape for the same endpoint.
+    completion_field = str(resolve(
+        "completion_field", f"{p}_COMPLETION_FIELD",
+        preset.get("completion_field", "max_completion_tokens"), str,
+    )).strip()
+    if completion_field not in ("max_tokens", "max_completion_tokens"):
+        raise ValueError(
+            f"{p}_COMPLETION_FIELD must be max_tokens or max_completion_tokens")
+    temperature_mode = str(resolve(
+        "temperature_mode", f"{p}_TEMPERATURE_MODE",
+        preset.get("temperature_mode", "send-configured"), str,
+    )).strip()
+    if temperature_mode not in ("send-configured", "omit-unless-pinned", "pin-zero"):
+        raise ValueError(
+            f"{p}_TEMPERATURE_MODE must be send-configured, omit-unless-pinned or pin-zero")
+    json_mode = str(resolve(
+        "json_mode", f"{p}_JSON_MODE", "1" if preset.get("json_mode", True) else "0", str,
+    )).strip().lower() in ("1", "true", "yes", "on")
+
     return CompatSettings(
         label=label,
         api_key_env=f"{p}_API_KEY",
@@ -509,9 +530,9 @@ def load_compat_settings(
         reasoning_effort=reasoning_effort or None,
         temperature=temperature,
         min_call_interval_seconds=float(interval),
-        completion_field=str(preset.get("completion_field", "max_completion_tokens")),
-        temperature_mode=str(preset.get("temperature_mode", "send-configured")),
-        json_mode=bool(preset.get("json_mode", True)),
+        completion_field=completion_field,
+        temperature_mode=temperature_mode,
+        json_mode=json_mode,
         require_https=require_https,
         receipt_detail=str(preset.get("receipt_detail", "full")),
         supports_effort=supports_effort,

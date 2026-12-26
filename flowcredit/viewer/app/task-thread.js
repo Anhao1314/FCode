@@ -1530,10 +1530,9 @@ function processItemHtml(item) {
     : "";
   return `<article class="th-item th-process" data-thread-key="process" data-thread-item="process">
     <button type="button" class="th-process-toggle" data-process-toggle aria-expanded="${item.collapsed ? "false" : "true"}">
-      <span class="th-process-label">${esc(item.label || "执行过程")}</span>
-      <span class="th-process-count">${esc(item.countLabel || `${item.count} 个工具`)}</span>
+      <span class="th-process-heading"><span class="th-process-label">${esc(item.label || "工作过程")}</span><span class="th-process-count">${esc(item.countLabel || `${item.count} 个工具`)}</span></span>
       ${blocked}
-      <span class="th-chev" aria-hidden="true">▾</span>
+      <span class="th-chev" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></span>
     </button>
   </article>`;
 }

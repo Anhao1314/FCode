@@ -69,7 +69,7 @@
 #app :where(.a-btn, .gov-wb-button, .evo-btn, .chat-act, .set-action,
             .th-btn, .c-btn, .c-icon, .send,
             .nav-item, .side-new, .side-search, .pal-item, .zone-btn,
-            .model-item, .gov-cmd, .tab, .set-seg button):focus-visible {
+            .model-item, .gov-cmd, .tab):focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
@@ -357,7 +357,7 @@
    radius 16px、padding 16px、gap 16px、背景 --Bg-Primary；
    悬停整卡换成 --Fills-F1（不是加阴影）。 */
 #app :where(.gov-job, .gov-proposal, .aw-body,
-            .setpage-card, .evo-detail) {
+            .evo-detail) {
   border: 1px solid var(--line);
   border-radius: var(--radius-menu);
   background: var(--canvas);
@@ -365,7 +365,7 @@
 }
 
 #app :where(.gov-job, .gov-proposal, .aw-body,
-            .setpage-card, .evo-detail):hover {
+            .evo-detail):hover {
   background: var(--surface-hover);
 }
 
@@ -378,7 +378,7 @@
    轨道 36px、内边距 2px、圆角 10px、底色 --surface-selected；
    按钮 32px、圆角 8px、14/20、次级色；悬停提亮到主色；
    激活 = 浮起底 + 主色 + 字重 500，不加描边、不加阴影。 */
-#app :is(.zone-switch, .mode-switch, .set-seg) {
+#app :is(.zone-switch, .mode-switch) {
   height: 36px;
   padding: 2px;
   gap: 0;
@@ -387,7 +387,7 @@
   background: var(--surface-selected);
 }
 
-#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button) {
+#app :is(.zone-switch, .mode-switch) :is(.zone-btn, button) {
   height: 32px;
   min-height: 32px;
   padding: 0 var(--sp-3);
@@ -414,14 +414,14 @@
   }
 }
 
-#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button):hover {
+#app :is(.zone-switch, .mode-switch) :is(.zone-btn, button):hover {
   background: none;
   color: var(--text-1);
 }
 
-#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button).active,
-#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button)[aria-pressed="true"],
-#app :is(.zone-switch, .mode-switch, .set-seg) :is(.zone-btn, button)[aria-selected="true"] {
+#app :is(.zone-switch, .mode-switch) :is(.zone-btn, button).active,
+#app :is(.zone-switch, .mode-switch) :is(.zone-btn, button)[aria-pressed="true"],
+#app :is(.zone-switch, .mode-switch) :is(.zone-btn, button)[aria-selected="true"] {
   background: var(--raised);
   color: var(--text-1);
   font-weight: 500;
@@ -431,7 +431,7 @@
 /* 同一个 #zone-switch 在两个区里有两套长相：治理区（governance-code.css）
    用 8px 圆角 + 1px 描边 + inset 底，工作区用 10px 圆角 + 纯色底。
    组件规格不能随所在区变——切到治理区时这个开关会「变脸」。 */
-body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg) {
+body[data-zone="gov"] #app :is(.zone-switch, .mode-switch) {
   height: 36px;
   padding: 2px;
   gap: 0;
@@ -440,9 +440,9 @@ body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg) {
   background: var(--surface-selected);
 }
 
-body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg)
+body[data-zone="gov"] #app :is(.zone-switch, .mode-switch)
   :is(.zone-btn, button).active,
-body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg)
+body[data-zone="gov"] #app :is(.zone-switch, .mode-switch)
   :is(.zone-btn, button)[aria-pressed="true"] {
   background: var(--raised);
   color: var(--text-1);
@@ -594,29 +594,19 @@ body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg)
 /* ------------------------------------------------------------ 18 页面头
    Kimi .page-header：flex、两端对齐、gap 16px；.tab-bar：flex、gap 8px、
    横向可滚、隐藏滚动条。 */
-#app :where(.setpage-head, .mkt-header, .evo-hero) {
+#app :where(.mkt-header, .evo-hero) {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
 }
 
-#app :where(.setpage-nav) {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-#app :where(.setpage-nav)::-webkit-scrollbar { width: 0; height: 0; }
-
 /* ------------------------------------------------------------ 19 断点
    Kimi 的组件在窄屏只做两件事：标签页保持 36px 高但允许横向滚动，
    图标按钮保持 32×32 不缩。FCode 在 375 下把分段控件压成 28px，
    触控目标会掉到 28px 以下。 */
 @media (max-width: 1024px) {
-  #app :where(.zone-btn, .set-seg button, .gov-team-tab, .gov-surface-btn,
+  #app :where(.zone-btn, .gov-team-tab, .gov-surface-btn,
               .mkt-filter button, .tab) { min-width: 0; }
 }
 
@@ -625,7 +615,7 @@ body[data-zone="gov"] #app :is(.zone-switch, .mode-switch, .set-seg)
     width: 36px;
     height: 36px;
   }
-  #app :where(.zone-btn, .set-seg button, .gov-team-tab, .gov-surface-btn,
+  #app :where(.zone-btn, .gov-team-tab, .gov-surface-btn,
               .mkt-filter button, .tab) { height: 36px; }
   #app .chat-bubble,
   #app .th-user-text { max-width: 88%; }

@@ -135,11 +135,13 @@ export function createSettings(deps) {
     const section = document.getElementById(`set-${name}`);
     if (!section) return;
     settingsSection = name;
+    let activeButton = null;
     for (const button of document.querySelectorAll("#settings-nav [data-set-section]")) {
       const active = button.dataset.setSection === name;
       button.classList.toggle("active", active);
       button.setAttribute("aria-selected", active ? "true" : "false");
       button.tabIndex = active ? 0 : -1;
+      if (active) activeButton = button;
     }
     for (const panel of document.querySelectorAll("#settings-content [data-set-panel]")) {
       const active = panel === section;
@@ -147,7 +149,131 @@ export function createSettings(deps) {
       panel.setAttribute("role", "tabpanel");
       panel.setAttribute("aria-labelledby", `settings-tab-${panel.dataset.setPanel}`);
     }
+    // 顶栏面包屑跟随当前章节（ZCode 设置页的「设置 / 当前项」路径）。
+    const crumb = document.getElementById("settings-crumb");
+    if (crumb && activeButton) {
+      crumb.textContent = searchText(activeButton.querySelector("span")) || searchText(activeButton);
+    }
+    closeSearchResults();
     document.getElementById("settings-content").scrollTop = 0;
+  }
+
+  /* ---- 设置搜索（ZCode 风格）：索引章节与设置行，选中后跳转并短暂高亮 ---- */
+  const searchState = { items: [], active: -1 };
+
+  function searchText(node) {
+    return (node?.textContent || "").replace(/\s+/g, " ").trim();
+  }
+
+  function collectSearchIndex() {
+    const entries = [];
+    for (const button of document.querySelectorAll("#settings-nav [data-set-section]")) {
+      const section = button.dataset.setSection;
+      const panel = document.getElementById(`set-${section}`);
+      if (!panel) continue;
+      const sectionTitle = searchText(button.querySelector("span")) || searchText(button);
+      entries.push({
+        section,
+        sectionTitle,
+        label: sectionTitle,
+        desc: searchText(panel.querySelector(".set-section-desc")).slice(0, 48),
+        target: panel.querySelector(".set-section-head") || panel,
+      });
+      for (const row of panel.querySelectorAll(".set-row, .set-mode, .chatcfg-card, .chatcfg-default")) {
+        if (row.hidden) continue;
+        const label = searchText(row.querySelector(".set-row-text b, b, .chatcfg-label"));
+        if (!label) continue;
+        entries.push({
+          section,
+          sectionTitle,
+          label,
+          desc: searchText(row.querySelector(".set-row-text small, small, .chatcfg-scope")).slice(0, 40),
+          target: row,
+        });
+      }
+    }
+    return entries;
+  }
+
+  function closeSearchResults() {
+    const results = document.getElementById("settings-search-results");
+    const input = document.getElementById("settings-search");
+    if (results) {
+      results.hidden = true;
+      results.innerHTML = "";
+    }
+    if (input) input.setAttribute("aria-expanded", "false");
+    searchState.items = [];
+    searchState.active = -1;
+  }
+
+  function renderSearchResults(query) {
+    const results = document.getElementById("settings-search-results");
+    const input = document.getElementById("settings-search");
+    if (!results || !input) return;
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      closeSearchResults();
+      return;
+    }
+    const scored = [];
+    for (const entry of collectSearchIndex()) {
+      const label = entry.label.toLowerCase();
+      const desc = (entry.desc || "").toLowerCase();
+      const section = entry.sectionTitle.toLowerCase();
+      let rank = -1;
+      if (label === needle) rank = 0;
+      else if (label.startsWith(needle)) rank = 1;
+      else if (label.includes(needle)) rank = 2;
+      else if (desc.includes(needle)) rank = 3;
+      else if (section.includes(needle)) rank = 4;
+      if (rank >= 0) scored.push({ entry, rank });
+    }
+    scored.sort((a, b) => a.rank - b.rank);
+    searchState.items = scored.slice(0, 8).map(item => item.entry);
+    searchState.active = searchState.items.length ? 0 : -1;
+    results.innerHTML = searchState.items.length
+      ? searchState.items.map((entry, index) => {
+        const active = index === searchState.active;
+        return `<button type="button" class="setpage-search-item${active ? " is-active" : ""}" role="option" data-search-index="${index}" aria-selected="${active}">
+          <b>${esc(entry.label)}</b><small>${esc(entry.sectionTitle)}${entry.desc ? ` · ${esc(entry.desc)}` : ""}</small>
+        </button>`;
+      }).join("")
+      : '<div class="setpage-search-empty">未找到相关设置</div>';
+    results.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function markSearchActive() {
+    const results = document.getElementById("settings-search-results");
+    if (!results) return;
+    for (const item of results.querySelectorAll("[data-search-index]")) {
+      const active = Number(item.dataset.searchIndex) === searchState.active;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) item.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function pickSearchResult(index) {
+    const entry = searchState.items[index];
+    if (!entry) return;
+    const input = document.getElementById("settings-search");
+    const target = entry.target;
+    activateSettingsSection(entry.section);
+    if (input) {
+      input.value = "";
+      input.blur();
+    }
+    requestAnimationFrame(() => {
+      if (!target || !target.isConnected) return;
+      const still = document.body.classList.contains("reduce-motion");
+      target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+      target.classList.remove("is-search-hit");
+      void target.offsetWidth;
+      target.classList.add("is-search-hit");
+      setTimeout(() => target.classList.remove("is-search-hit"), 1600);
+    });
   }
 
   function openSettingsPage() {
@@ -160,8 +286,9 @@ export function createSettings(deps) {
     document.getElementById("workspace").classList.add("settings-open");
     document.getElementById("app").classList.add("settings-open");
     document.getElementById("settings-page").hidden = false;
-    document.getElementById("settings-back").textContent = "×";
-    document.getElementById("settings-back").title = "关闭设置 (Esc)";
+    const back = document.getElementById("settings-back");
+    back.title = "返回工作区 (Esc)";
+    back.setAttribute("aria-label", "返回工作区");
     const anchor = document.getElementById("settings-mobile") || document.getElementById("settings-btn");
     anchor?.setAttribute("aria-current", "page");
     renderSettings();
@@ -283,6 +410,11 @@ export function createSettings(deps) {
       }
       const save = target.closest("[data-chatcfg-save]");
       if (save) { d.saveChatConfig(save.dataset.chatcfgSave); return; }
+      const providerPick = target.closest("[data-chatcfg-select]");
+      if (providerPick) { d.selectChatConfigProvider?.(providerPick.dataset.chatcfgSelect); return; }
+      if (target.closest("[data-chatcfg-add-open]")) { d.openAddChatConfig?.(); return; }
+      if (target.closest("[data-chatcfg-add-cancel]")) { d.closeAddChatConfig?.(); return; }
+      if (target.closest("[data-chatcfg-refresh]")) { d.refreshChatConfig?.(); return; }
       const clearKey = target.closest("[data-chatcfg-clearkey]");
       if (clearKey) { d.clearChatConfigKey(clearKey.dataset.chatcfgClearkey); return; }
       const testConfig = target.closest("[data-chatcfg-test]");
@@ -293,6 +425,15 @@ export function createSettings(deps) {
       if (defaultPick && !defaultPick.disabled) { d.setDefaultChatModel(defaultPick.dataset.chatcfgDefault); return; }
       const addProvider = target.closest("[data-chatcfg-add]");
       if (addProvider) { d.addChatConfigProvider(); return; }
+      const addKind = target.closest("[data-chatcfg-add-kind]");
+      if (addKind) { d.setAddChatKind?.(addKind.dataset.chatcfgAddKind); return; }
+      const preset = target.closest("[data-chatcfg-preset]");
+      if (preset) { d.applyChatPreset?.(preset.dataset.chatcfgPreset); return; }
+      const cardKind = target.closest("[data-chatcfg-card-kind]");
+      if (cardKind) {
+        d.setCardChatKind?.(cardKind.dataset.chatcfgCardProvider, cardKind.dataset.chatcfgCardKind);
+        return;
+      }
       // 两步内联确认（不用原生 confirm）：第一次点只进入待确认态，
       // 4 秒不点则还原；真的删除发生在第二次点击。
       const deleteProvider = target.closest("[data-chatcfg-delete]");
@@ -328,6 +469,47 @@ export function createSettings(deps) {
       activateSettingsSection(tabs[next].dataset.setSection);
       tabs[next].focus({ preventScroll: true });
     });
+
+    const searchInput = document.getElementById("settings-search");
+    const searchResults = document.getElementById("settings-search-results");
+    if (searchInput && searchResults) {
+      searchInput.addEventListener("input", () => renderSearchResults(searchInput.value));
+      searchInput.addEventListener("focus", () => {
+        if (searchInput.value.trim()) renderSearchResults(searchInput.value);
+      });
+      searchInput.addEventListener("keydown", event => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (!searchState.items.length) return;
+          event.preventDefault();
+          const delta = event.key === "ArrowDown" ? 1 : -1;
+          searchState.active = (searchState.active + delta + searchState.items.length) % searchState.items.length;
+          markSearchActive();
+          return;
+        }
+        if (event.key === "Enter") {
+          if (searchState.items.length) {
+            event.preventDefault();
+            pickSearchResult(searchState.active);
+          }
+          return;
+        }
+        if (event.key === "Escape" && (searchInput.value || !searchResults.hidden)) {
+          event.preventDefault();
+          event.stopPropagation();
+          searchInput.value = "";
+          closeSearchResults();
+        }
+      });
+      searchResults.addEventListener("click", event => {
+        const item = event.target.closest("[data-search-index]");
+        if (item) pickSearchResult(Number(item.dataset.searchIndex));
+      });
+      document.addEventListener("click", event => {
+        if (searchResults.hidden) return;
+        if (event.target.closest(".setpage-search")) return;
+        closeSearchResults();
+      });
+    }
   }
 
   function notify(title, body) {

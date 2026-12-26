@@ -3,6 +3,7 @@
 import { esc, num } from "./format.js";
 import { DISPLAY_LIMITS, displayText } from "./render-budget.js";
 import { toolCardHtml } from "./tool-card.js";
+import { zkWorkDuration } from "./zk-layout.js";
 
 export function reasoningParts(message) {
   const raw = String(message.reasoning || "");
@@ -85,11 +86,11 @@ export function conversationHtml(message, blocks, render, phase) {
   if (!tools.length) return answer.join("");
   const expand = streaming || attention || message.status !== "ok" || !answer.length;
   const waiting = tools.some(t => t.status === "awaiting");
-  const label = waiting ? "等待审批" : busy ? "正在调用" : attention ? "有调用需核对" : "调用记录";
+  const label = waiting ? "等待审批" : busy ? "正在调用" : attention ? "有调用需核对" : "已处理";
   const ms = message.usage?.latency_ms;
-  const duration = !streaming && Number.isFinite(ms) && ms > 0
-    ? `<span class="fc-duration">本轮 ${Math.max(.1, Math.round(ms / 100) / 10)} 秒</span>` : "";
+  const durationText = !streaming && Number.isFinite(ms) && ms > 0 ? zkWorkDuration(ms) : "";
+  const titleText = label === "已处理" && durationText ? `已工作 ${durationText}` : label;
   return `<details class="fc-chain" data-activity-key="chain:${id}"${expand ? " open" : ""}${waiting ? ' data-approval="1"' : ""}>
-    <summary><span class="fc-chain-icon" aria-hidden="true"></span><span>${label}</span><span class="fc-count">${tools.length} 次</span>${duration}</summary>
+    <summary><span class="fc-chain-lead"><svg class="fc-chain-chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg><span class="fc-chain-title">${esc(titleText)}</span></span><span class="fc-chain-meta"><span class="fc-count">${tools.length} 次工具调用</span>${durationText ? `<span class="fc-duration">${esc(durationText)}</span>` : ""}</span></summary>
     <div class="fc-steps">${history.join("")}</div></details>${answer.join("")}${receipts(tools)}`;
 }

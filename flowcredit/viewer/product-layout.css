@@ -187,10 +187,8 @@ body.artifact-open .shell { width: calc(100% - var(--artifact-w)); }
   box-shadow: none;
 }
 
-/* --------------------------------------------------------------- responsive */
-@media (min-width: 721px) {
-  #app .setpage-nav { flex-direction: column; align-items: stretch; overflow-x: hidden; overflow-y: auto; }
-}
+/* --------------------------------------------------------------- responsive
+   设置页导航的折叠/展开由 settings.css 自己负责（这里不再强制 column）。 */
 @media (max-width: 1180px) {
   body.artifact-open .shell { width: 100%; }
   .artifact-workspace { width: min(var(--artifact-w), 94vw); box-shadow: var(--shadow-menu); }

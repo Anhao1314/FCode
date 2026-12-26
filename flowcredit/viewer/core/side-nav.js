@@ -82,7 +82,9 @@ function pinnedChatRowHtml(item, options) {
     + '<span class="slabel">' + esc(item.title) + "</span>"
     + '<button type="button" class="chat-pin" data-chat-pin="' + esc(item.id) + '" title="'
     + (pinnedOf(item.id) ? "取消置顶" : "置顶") + '" aria-label="'
-    + (pinnedOf(item.id) ? "取消置顶" : "置顶") + '">' + (pinnedOf(item.id) ? "★" : "☆") + "</button>"
+    + (pinnedOf(item.id) ? "取消置顶" : "置顶") + '">'
+    + '<svg viewBox="0 0 20 20" aria-hidden="true" fill="' + (pinnedOf(item.id) ? "currentColor" : "none") + '" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M10 2.8l2.2 4.5 4.9.7-3.5 3.4.8 4.9L10 14l-4.4 2.3.8-4.9L2.9 8l4.9-.7z"/></svg>'
+    + '<span class="zk-sr-only">' + (pinnedOf(item.id) ? "★ 取消置顶" : "置顶") + "</span></button>"
     + "</div>";
 }
 
@@ -231,10 +233,14 @@ export function chatRowsHtml(threads, options) {
     // control with keyboard activation supplied by the sidebar container.
     const pin = '<button type="button" class="chat-pin" data-chat-pin="' + esc(thread.id)
       + '" title="' + (pinnedOf(thread.id) ? "取消置顶" : "置顶") + '" aria-label="'
-      + (pinnedOf(thread.id) ? "取消置顶" : "置顶") + '">' + (pinnedOf(thread.id) ? "★" : "☆") + "</button>";
+      + (pinnedOf(thread.id) ? "取消置顶" : "置顶") + '">'
+      + '<svg viewBox="0 0 20 20" aria-hidden="true" fill="' + (pinnedOf(thread.id) ? "currentColor" : "none") + '" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M10 2.8l2.2 4.5 4.9.7-3.5 3.4.8 4.9L10 14l-4.4 2.3.8-4.9L2.9 8l4.9-.7z"/></svg>'
+      + '<span class="zk-sr-only">' + (pinnedOf(thread.id) ? "★ 取消置顶" : "置顶") + "</span></button>";
     const del = opts.deletable === false ? ""
       : '<button type="button" class="chat-del" data-chat-delete="' + esc(thread.id)
-        + '" title="从列表移除（事件链保留）" aria-label="从列表移除">×</button>';
+        + '" title="从列表移除（事件链保留）" aria-label="从列表移除">'
+        + '<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>'
+        + '<span class="zk-sr-only">从列表移除</span></button>';
     return '<div class="session chat-row' + active + '" data-chat-id="' + esc(thread.id)
       + '" role="button" tabindex="0" title="' + esc(thread.title) + '"'
       + ' aria-label="打开对话 ' + esc(thread.title) + '">'

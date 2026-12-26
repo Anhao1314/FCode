@@ -1,8 +1,8 @@
 /* FCode 的实时球体伙伴。
 
    造型对齐 Kimi 桌宠球：正圆球体 + 柔和立体渐变 + 两只竖直圆角长条眼，
-   没有四肢、天线、尾巴与嘴。配色完全沿用 FCode 原来的赤陶橙（AVATAR_PALETTE
-   仍是唯一真相，模板只引用常量）。
+   没有四肢、天线、尾巴与嘴。默认配色沿用 FCode 原来的赤陶橙（AVATAR_PALETTE
+   是默认唯一真相）；治理角色可通过 options.palette 传入自己的固定色盘。
 
    - 眼睛跟随指针轻微偏移（app.js 的 pointermove 写入 --look-x/y）；
    - 待机眨眼与浮动，思考时扫视并冒出三个小圆点，等待时睁眼上移；
@@ -16,8 +16,8 @@ import { esc } from "./format.js";
 export const AVATAR_INK = "#141413";
 export const AVATAR_CANVAS = "#FAF9F5";
 
-/* 球体伙伴的调色——暖橙机体，与全局 --accent-bright 同族。集中在一处，
-   模板只引用常量；测试钉这里，不再各处散落字面量。 */
+/* 球体伙伴的默认调色——暖橙机体，与全局 --accent-bright 同族。治理角色
+   的色盘在 gov-bots.js 的 GOV_AGENT_PALETTES 中独立声明，不混回默认品牌色。 */
 export const AVATAR_PALETTE = Object.freeze({
   body: "#D97757",   // 球体主色、思考圆点、彩纸
   shade: "#C96B4F",  // 球体边缘暗部
@@ -63,8 +63,8 @@ export function userAvatarHtml(size = 28) {
 
 /* 每只眼一个元素，class 固定为 ai-eye，眨眼与指针跟随都作用在容器上。
    竖直长条眼是这套球体的识别件，尺寸只随 viewBox 缩放，不做小尺寸降级。 */
-function face(state) {
-  const ink = AVATAR_PALETTE.ink;
+function face(state, palette = AVATAR_PALETTE) {
+  const ink = palette.ink;
   const pill = (x, y, w, h) =>
     '<rect class="ai-eye" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h
     + '" rx="' + (w / 2) + '" fill="' + ink + '"/>';
@@ -87,8 +87,8 @@ function face(state) {
 }
 
 /* 思考与庆祝的附属层：圆点而不是像素块，和球体的圆润语言一致。 */
-function statePixels(state) {
-  const { body } = AVATAR_PALETTE;
+function statePixels(state, palette = AVATAR_PALETTE) {
+  const { body } = palette;
   if (state === "thinking") {
     return '<g class="ai-avatar-thoughts" fill="' + body + '" aria-hidden="true">'
       + '<circle cx="52" cy="16" r="2.2"/><circle cx="57" cy="10" r="1.6"/><circle cx="52" cy="5" r="1.1"/></g>';
@@ -101,26 +101,38 @@ function statePixels(state) {
   return "";
 }
 
-/* 渐变 id 固定，且每个实例都自带同一份 <defs>：页面上同时存在多个头像
-   （对话流、治理名册）时，url(#ai-avatar-ball) 永远能在文档里找到定义，
-   删掉任意一个头像都不会让其余头像掉色。id 不能用自增序号——线程渲染要求
+/* 渐变 id 默认固定，且每个实例都自带同一份 <defs>：页面上同时存在多个头像
+   时，url(#ai-avatar-ball) 永远能在文档里找到定义，删掉任意一个头像都不会
+   让其余头像掉色。治理角色通过 gradientId 使用按角色固定的 id，避免不同色盘
+   共用同一文档 id 时被第一个渐变覆盖；id 仍不能用自增序号——线程渲染要求
    相同状态产出完全相同的 HTML，否则增量 diff 会把未变化的头像当成变更。 */
 const BALL_GRADIENT_ID = "ai-avatar-ball";
 
-export function aiAvatarHtml(state = "idle", size = 28, labelOverride = "") {
+export function aiAvatarHtml(state = "idle", size = 28, labelOverride = "", options = {}) {
   const key = AVATAR_STYLE[state] ? state : "idle";
   const style = AVATAR_STYLE[key];
-  const { body, shade, limb, light, ink } = AVATAR_PALETTE;
-  // 治理区等调用方带身份标签（bot 名）；对话侧沿用默认标签。
+  const palette = Object.assign({}, AVATAR_PALETTE,
+    options && typeof options.palette === "object" && options.palette ? options.palette : {});
+  const { body, shade, limb, light, ink } = palette;
+  // 治理区等调用方带身份标签（bot 名）与独立调色；对话侧沿用默认标签。
   const label = String(labelOverride || "").trim() || style.label;
   const ring = key === "thinking" || key === "pending";
-  const gid = BALL_GRADIENT_ID;
-  return '<span class="ai-avatar ai-avatar--' + key + ' ai-avatar-mascot' + (key === "thinking" ? " is-thinking" : "")
-    + '" style="--ai-avatar-size:' + size + 'px;--mascot-body:' + body + '" role="img" aria-label="' + esc(label) + '"'
-    + ' data-ai-state="' + key + '" data-live="1">'
+  const gid = String((options && options.gradientId) || BALL_GRADIENT_ID);
+  const extraClass = String((options && options.extraClass) || "").trim();
+  const classes = ["ai-avatar", "ai-avatar--" + key, "ai-avatar-mascot"];
+  if (key === "thinking") classes.push("is-thinking");
+  if (extraClass) classes.push(...extraClass.split(/\s+/).filter(Boolean));
+  const attrs = options && options.attrs && typeof options.attrs === "object" ? options.attrs : {};
+  const attrText = Object.entries(attrs)
+    .filter(([, value]) => value !== undefined && value !== null && value !== false)
+    .map(([name, value]) => " " + esc(name) + '="' + esc(value === true ? name : value) + '"').join("");
+  const trailing = String((options && options.trailingHtml) || "");
+  return '<span class="' + classes.join(" ") + '"'
+    + ' style="--ai-avatar-size:' + size + 'px;--mascot-body:' + body + '" role="img" aria-label="' + esc(label) + '"'
+    + ' data-ai-state="' + key + '" data-live="1"' + attrText + '>'
     + '<svg class="ai-avatar-sprite" viewBox="0 0 64 64" width="' + size + '" height="' + size + '"'
     + ' aria-hidden="true">'
-    + '<defs><radialGradient id="' + gid + '" cx="0.34" cy="0.28" r="0.82">'
+    + '<defs><radialGradient id="' + esc(gid) + '" cx="0.34" cy="0.28" r="0.82">'
     + '<stop offset="0" stop-color="' + light + '"/>'
     + '<stop offset="0.45" stop-color="' + body + '"/>'
     + '<stop offset="0.8" stop-color="' + shade + '"/>'
@@ -128,11 +140,12 @@ export function aiAvatarHtml(state = "idle", size = 28, labelOverride = "") {
     + "</radialGradient></defs>"
     + '<g class="ai-avatar-ground"><rect x="18" y="58" width="28" height="3" rx="1.5" fill="' + ink + '" opacity=".12"/></g>'
     + '<g class="ai-avatar-bounce">'
-    + statePixels(key)
+    + statePixels(key, palette)
     + '<circle class="ai-avatar-rim" cx="32" cy="32" r="30" fill="none" stroke="' + light + '" stroke-width="1" opacity=".4"/>'
-    + '<circle class="ai-avatar-body" cx="32" cy="32" r="29" fill="url(#' + gid + ')"/>'
-    + face(key)
+    + '<circle class="ai-avatar-body" cx="32" cy="32" r="29" fill="url(#' + esc(gid) + ')"/>'
+    + face(key, palette)
     + "</g></svg>"
     + (ring ? '<span class="ai-avatar-ring' + (key === "pending" ? " is-pending" : "") + '" aria-hidden="true"></span>' : "")
+    + trailing
     + "</span>";
 }

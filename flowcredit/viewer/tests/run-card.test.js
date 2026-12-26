@@ -301,3 +301,20 @@ test("deleted files cannot reappear in a failed mirror from stale results or edi
   assert.match(html, /data-artifact-path="notes\.md"/);
   assert.doesNotMatch(html, /index\.html/);
 });
+
+test("a failed run keeps every changed file from write, command and edit observations", () => {
+  const mirror = mirrorFrom({
+    terminal: { status: "failed", result: {} },
+    rounds: [
+      { observation: { tool: "write_file", result: { path: "a.txt", bytes: 1, sha256_after: "aaa" } } },
+      { observation: { tool: "run_command", result: { exit_code: 0, stdout: "", new_hashes: { "b.txt": { path: "b.txt", bytes: 2, sha256: "bbb" } } } } },
+      { observation: { tool: "edit_file", result: { path: "c.txt", bytes: 3, sha256_after: "ccc" } } },
+    ],
+  });
+  assert.deepEqual(mirror.artifacts, [
+    { path: "a.txt", bytes: 1 },
+    { path: "b.txt", bytes: 2 },
+    { path: "c.txt", bytes: 3 },
+  ]);
+  assert.equal(mirror.artifactsUnverified, true);
+});

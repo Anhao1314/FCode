@@ -13,22 +13,28 @@ import { aiAvatarHtml } from "./ai-avatar.js";
 const AGENT_STATES = new Set(["idle", "thinking", "pending", "ok", "bad"]);
 const AGENT_ROLES = new Set(["auditor", "verifier", "analyst"]);
 
-/* 子代理不是聊天机器人：固定角色符号 + 独立状态灯。保留 ai-avatar 的
-   状态属性作为运行层契约，但视觉完全由治理区自己负责。 */
+/* 治理团队与 FCode 主伙伴同款球体，但每个角色有自己的固定色盘。
+   渐变 id 随角色固定，避免多个实例共用同一 url(#id) 时被文档里第一个颜色覆盖。 */
+export const GOV_AGENT_PALETTES = Object.freeze({
+  auditor: Object.freeze({ body: "#5B7FA6", shade: "#4B6E94", limb: "#3D5C80", light: "#86A6C7", ink: "#0F1B2D" }),
+  verifier: Object.freeze({ body: "#6F8F5E", shade: "#5E7C4F", limb: "#4E6B41", light: "#93B07F", ink: "#152114" }),
+  analyst: Object.freeze({ body: "#94709F", shade: "#83608E", limb: "#704F7A", light: "#B394BC", ink: "#211A27" }),
+});
+
 export function govAgentAvatarHtml(state = "idle", size = 32, bot = {}) {
   const key = AGENT_STATES.has(state) ? state : "idle";
   const role = AGENT_ROLES.has(bot.id) ? bot.id : "auditor";
-  const ring = key === "thinking" || key === "pending";
-  const symbols = {
-    auditor: '<path d="M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6"/><path class="gov-agent-scan" d="M9 16h14"/><path d="M12 12l8 8M20 12l-8 8" opacity=".35"/>',
-    verifier: '<path d="M16 4l10 4v7c0 7-4 11-10 13C10 26 6 22 6 15V8z"/><path d="M11 16l3.2 3.2L21.5 12"/>',
-    analyst: '<path d="M5 27h22"/><path d="M8 27V18h4v9M14 27V11h4v16M20 27V5h4v22"/>',
-  };
-  return `<span class="ai-avatar ai-avatar--${key}${key === "thinking" ? " is-thinking" : ""} gov-agent-avatar gov-agent-avatar--${role}" style="--ai-avatar-size:${Number(size) || 32}px" role="img" aria-label="${esc(bot.name || "子代理")}" data-ai-state="${key}" data-agent-role="${role}" data-live="1"><svg class="gov-agent-symbol gov-agent-symbol--${role}" viewBox="0 0 32 32" width="${Number(size) || 32}" height="${Number(size) || 32}" aria-hidden="true">${symbols[role]}</svg>${ring ? `<span class="ai-avatar-ring${key === "pending" ? " is-pending" : ""}" aria-hidden="true"></span>` : ""}<span class="gov-agent-status-dot" aria-hidden="true"></span></span>`;
+  return aiAvatarHtml(key, Number(size) || 32, bot.name || "子代理", {
+    palette: GOV_AGENT_PALETTES[role],
+    gradientId: `ai-avatar-ball-${role}`,
+    extraClass: `gov-agent-avatar gov-agent-avatar--${role}`,
+    attrs: { "data-agent-role": role },
+    trailingHtml: '<span class="gov-agent-status-dot" aria-hidden="true"></span>',
+  });
 }
 
 /* 首页角色编组只呈现编制，不借动画伪造运行状态。FCode 主伙伴与三个
-   子代理都保持 idle；子代理继续使用自己的职责符号。 */
+   子代理都保持 idle；子代理与主伙伴同款球体，但使用各自角色的颜色。 */
 export function govHomeCrewHtml() {
   const crew = [
     { id: "auditor", name: "审计员" },

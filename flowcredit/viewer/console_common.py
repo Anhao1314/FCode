@@ -92,7 +92,7 @@ def _read_config_document(path: Path) -> dict | None:
         clean = {
             name: value for name, value in block.items()
             if name in {
-                "api_key", "model", "base_url", "label", "supports_effort",
+                "api_key", "model", "base_url", "label", "kind", "supports_effort",
                 "input_price_microusd_per_mtok", "output_price_microusd_per_mtok",
                 "cache_hit_price_microusd_per_mtok", "price_as_of", "price_source",
                 "min_interval_seconds", "max_completion_tokens",

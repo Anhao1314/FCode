@@ -72,11 +72,17 @@ OpenAI 兼容 SSE；Kimi 使用 `max_completion_tokens`，不发送 `temperature
 
 ## 模型配置（设置页）
 
-设置 → 模型与工具 现在直接配置对话模型：
+设置 → 模型与工具 直接配置对话模型，布局按 ZCode 的模型供应商页组织：
 
+- **分栏布局**：顶部是全局默认模型；工具栏提供「刷新」「添加供应商」；下方圆角分栏面板左侧按「内置供应商 / 自定义供应商 / 工具模型」分组列出供应商（首字母标记、状态点与可用模型摘要），右侧是选中供应商的详情，按「连接 / 计费与审计 / 模型能力 / 高级请求选项」分组；初始选中全局默认所属供应商（离线 mock 除外）；
 - **默认对话模型**：mock / Kimi / DeepSeek / 本地，只对未手动选择过的会话生效；
-- **Kimi / DeepSeek 卡片**：API Key、模型名、输入/输出价（µUSD/MTok）、最小调用间隔、最大补全 tokens；
-- **本地卡片**：OpenAI 兼容端点、模型名、可选 Key。
+- **Kimi / DeepSeek 详情**：API Key、模型名、输入/输出价（µUSD/MTok）、价格日期与来源、最小调用间隔、最大补全 tokens；
+- **本地模型详情**：显示名称、OpenAI 兼容端点、模型名、可选 Key、思考强度与请求形状；
+- **添加供应商**（工具栏「添加供应商」打开添加面板，取消返回原详情；添加成功后自动选中新供应商，`kind` 二选一，卡片头部有 `模型来源` 徽章）：
+  - **API 厂商**（`kind=api`）：第三方 OpenAI 兼容端点（OpenAI / Moonshot / DeepSeek / OpenRouter 预设或自填）；Key、Base URL、模型必填，价格与价格日期必填（正整数）；
+  - **本地模型**（`kind=local`）：Ollama / LM Studio / vLLM 等本机 OpenAI 兼容服务；Key 可留空，价格自动记 `0 / 0 / not-applicable / local-not-billed`，不需要填价格；
+  - 两种来源都按同一份 `chat-config.json` 保存，Chat 与 Work 委托、治理、定时任务共用；详情里的「测试连接」先保存当前卡片值再发一条极小补全验证连接，结果内联显示在操作行（正在测试 / 连接成功 / 连接失败：原因），同时保留 toast；
+  - **模型能力**（自定义与本地供应商）：上下文窗口 `max_context_tokens`、最大输出 `max_output_tokens`、工具调用 `supports_tools`、并行工具 `supports_parallel_tools`、推理内容 `supports_reasoning` 与 `reasoning_field`、流式输出 `stream`、思考强度 `supports_effort`；高级请求选项（补全字段 `max_tokens` / `max_completion_tokens`、温度模式、严格 JSON）折叠在卡片内，保存后同时作用于对话与委托运行。
 
 规则：
 
@@ -93,7 +99,8 @@ OpenAI 兼容 SSE；Kimi 使用 `max_completion_tokens`，不发送 `temperature
 - 优先级：**设置页 > 环境变量 > 默认**；留空保存 = 清除该项回落到环境变量，
   「清除密钥」按钮只清 Key；
 - 价格必填且必须为正整数（fail-closed 计费不放松）；Kimi 用
-  `max_completion_tokens`、不发 `temperature`；
+  `max_completion_tokens`、不发 `temperature`；自定义 `local` 来源与内置 `local`
+  是诚实的零计费（`price_source=local-not-billed`），自定义 `api` 来源仍需显式价格与日期；
 - **写接口只接受 `application/json`，并拒绝跨站 `Origin`/`Sec-Fetch-Site`**；
   静态服务器对 `chat-config.json` 与 `.sqlite` 一律 404；
 - Kimi/DeepSeek 的 `base_url` 不允许从设置/API 覆盖（只认环境变量或内置域名），

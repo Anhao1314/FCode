@@ -344,13 +344,10 @@
   }
 }
 
-/* ------------------------------------------------------------ 16 设置页 */
-#app .settings-page, #app .setpage-body { background: var(--canvas); }
-#app .setpage-title { font-size: 17px; line-height: 24px; font-weight: 600; }
-#app .setpage-kicker { font-size: 12px; line-height: 18px; color: var(--text-3); letter-spacing: .04em; }
-#app .set-row { min-height: 44px; padding: 8px 0; }
-#app .set-seg { height: 36px; padding: 2px; border-radius: 10px; background: var(--surface-selected); border: 0; }
-#app .set-seg button { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 14px; line-height: 20px; }
+/* ------------------------------------------------------------ 16 设置页
+   设置页（.settings-page / .setpage-* / .set-row / .set-seg / .chatcfg-*）
+   的视觉统一由 settings.css 拥有；SETTINGS-UI-01 重构后本节旧的 Kimi 覆写
+   （背景、标题字号、行内边距、分段控件）已删除，避免与 settings.css 冲突。 */
 
 /* ------------------------------------------------------------ 17 断点
    1920 / 1440 / 1024 / 375 四档都要成立：窄屏收 composer 圆角与内边距，

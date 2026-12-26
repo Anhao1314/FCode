@@ -15,6 +15,7 @@
 import { pinnedSectionHtml, projectSectionHtml, govHistorySectionHtml, runSectionHtml, zoneOf, zoneSwitchHtml } from "../core/side-nav.js?v=2";
 import { govSurfaceSwitchHtml } from "../core/gov-workbench.js";
 import { esc, num } from "../core/format.js";
+import { zkRelativeTime } from "../core/zk-layout.js";
 
 export function createSidebar(deps) {
   const d = deps;
@@ -394,6 +395,11 @@ export function createSidebar(deps) {
 
   function setOlderOpen(open) { olderOpen = !!open; }
 
+  function setRunFilter(query) {
+    runFilter = String(query || "");
+    renderRuns();
+  }
+
   function addProject() {
     beginProjectCreate();
   }
@@ -417,12 +423,7 @@ export function createSidebar(deps) {
   }
 
   function runTimeText(created) {
-    const when = new Date(created || "");
-    if (Number.isNaN(when.getTime())) return "—";
-    if (runGroupOf(created) === 2) {
-      return `${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")}`;
-    }
-    return when.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    return zkRelativeTime(created) || "—";
   }
 
   function runRowHtml(run) {
@@ -432,22 +433,20 @@ export function createSidebar(deps) {
     const meta = running ? "运行中" : runTimeText(run.created);
     const pinMark = run.pinned ? `<span class="pin-mark" title="已固定">${d.doodleSvg("star")}</span>` : "";
     const bits = [d.tplTitle(run.template)];
-    if (running) bits.push(`第 ${run.rounds || 0} 轮`);
-    else if (run.rounds) bits.push(`${run.rounds} 轮`);
+    if (run.rounds) bits.push(`${run.rounds} 轮`);
     if (!running && run.cost && run.cost.costMicrousd !== undefined) {
       bits.push(`${num(run.cost.costMicrousd)} µ`);
     }
-    const sub = bits.filter(Boolean).join(" · ");
+    const tip = [d.runLabel(run), bits.filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
     const mark = `<span class="smark ${cls}">${STATUS_MARK[cls] || STATUS_MARK.warn}</span>`;
-    return `<div class="session run-row${active ? " active" : ""}${run.pinned ? " pinned" : ""}" data-run="${esc(run.id)}" tabindex="0" title="${esc(run.objective)}${run.rounds ? " · " + run.rounds + " 轮" : ""}">
+    return `<div class="session run-row${active ? " active" : ""}${run.pinned ? " pinned" : ""}" data-run="${esc(run.id)}" tabindex="0" title="${esc(tip)}">
     <div class="r-top">
       ${mark}
       <span class="slabel" data-name>${esc(d.runLabel(run))}</span>
       ${pinMark}
-      <span class="smeta">${meta}</span>
-      <button class="row-more" data-more="${esc(run.id)}" title="更多">${d.doodleSvg("ellipsis")}</button>
+      <span class="smeta">${esc(meta)}</span>
+      <button class="row-more" data-more="${esc(run.id)}" title="更多" aria-label="更多操作">${d.doodleSvg("ellipsis")}</button>
     </div>
-    <div class="r-sub">${esc(sub)}</div>
     <div class="row-menu" data-menu="${esc(run.id)}" hidden>
       <button data-row-act="pin">${run.pinned ? "取消固定" : "固定"}</button>
       <button data-row-act="rename">重命名</button>
@@ -626,7 +625,7 @@ export function createSidebar(deps) {
     paintSections, toggleSection, hiddenSections,
     renderRuns, renderProjects, addProject, createProject, assignRunProject,
     beginProjectCreate, beginProjectEdit, cancelProjectForm, toggleProject, getProject,
-    getProjects, getRunProject, getProjectFilter, setProjectFilter, setOlderOpen,
+    getProjects, getRunProject, getProjectFilter, setProjectFilter, setOlderOpen, setRunFilter, hiddenSections,
     paintScrollMasks, mountShell,
   };
 }

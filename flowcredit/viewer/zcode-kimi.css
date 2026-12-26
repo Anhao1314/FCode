@@ -1,0 +1,3372 @@
+/* ==========================================================================
+   ZCODE-KIMI-UI-02 · ZCode 结构骨架 + Kimi 视觉语言
+   --------------------------------------------------------------------------
+   布局与交互骨架来自 ZCode 真实组件解剖：
+   - 左侧常驻导航（品牌头 / 分段切换 / 主行动作 / 任务列表工具条 / 分组任务流 / 底部账号条）
+   - 主区独立圆角白画布（ZCode 双层画布），顶栏融入底色、无厚重分割线
+   - Composer：项目胶囊（ProjectComposerMenu）+ 上下文输入 + 底部权限/模型/发送控件栏
+   - 过程折叠：ZAn 底部分割线弱化触发器 + 旋转 chevron + 分组工作项
+   视觉与元素来自 Kimi.app 3.2.32：
+   - 灰底 #f5f5f5 控件填充、胶囊分段切换、20–22px 圆角输入卡、34px 墨色圆形发送键
+   - 品牌蓝 #1783ff 仅用于焦点、链接、进度与徽标；主按钮用墨色 --accent
+   所有颜色均消费 app.css / theme-dark.css 的令牌变量（或 --brand-* / --ok-* 语义对），
+   不覆盖 :root 令牌，浅色 / 暗色 / 治理区主题自动适配。
+   ========================================================================== */
+
+.zk-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes zkMenuIn {
+  from { opacity: 0; transform: translateY(-4px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ============================================================ 1. 外壳画布 */
+#app.shell {
+  background: var(--panel);
+}
+#app .sidebar {
+  background: var(--panel);
+  border-right: 0;
+}
+#app .sidebar-frame {
+  background: var(--panel);
+}
+#app .workspace {
+  background: var(--panel);
+  min-width: 0;
+}
+#app .topbar {
+  background: transparent;
+  border-bottom: 0;
+  height: 52px;
+  padding: 0 18px 0 20px;
+  gap: 8px;
+}
+#app .content {
+  background: var(--panel);
+  padding: 0 10px 10px 2px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+}
+#app .center {
+  background: var(--canvas);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--line-soft);
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+}
+#app .center > .main {
+  background: var(--canvas);
+  min-width: 0;
+}
+#app .tb-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+  letter-spacing: -.01em;
+  max-width: min(38vw, 460px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .tb-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+  flex: none;
+}
+#app .topbar .icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--text-2);
+  border: 0;
+  background: transparent;
+}
+#app .topbar .icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .topbar .chain-pill,
+#app .topbar .conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--inset);
+  border: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+#app .topbar .conn-pill[hidden] {
+  display: none;
+}
+#app .topbar .chain-pill:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .topbar .chain-pill .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+/* ============================================================ 2. 侧栏头部与分段 */
+#app .side-head {
+  height: 52px;
+  padding: 0 12px 0 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+#app .zk-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+#app .zk-brand-lockup .brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: block;
+  flex: none;
+}
+#app .shell-brand-name {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+#app .side-flavor {
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: .04em;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  flex: none;
+}
+#app .side-fold {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+#app .side-fold:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .side-fold .i {
+  width: 17px;
+  height: 17px;
+}
+
+/* Kimi 分段切换：灰底胶囊轨道 + 白色圆角活动滑块 */
+#app .zone-switch.seg {
+  margin: 2px 8px 10px;
+  padding: 3px;
+  background: var(--inset);
+  border: 0;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: auto;
+  flex: none;
+}
+#app .zone-switch .zone-btn {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color .15s ease, color .15s ease, box-shadow .15s ease;
+}
+#app .zone-switch .zone-btn:hover {
+  color: var(--text-1);
+}
+#app .zone-switch .zone-btn[aria-pressed="true"] {
+  background: var(--canvas);
+  color: var(--text-1);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #00000014;
+}
+
+/* ============================================================ 3. 主行动作区 */
+#app .zk-primary-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 10px 4px;
+  flex: none;
+}
+#app .side-new,
+#app .side-search,
+#app .side-market {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 450;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color .13s ease, color .13s ease;
+}
+#app .side-new:hover,
+#app .side-search:hover,
+#app .side-market:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+#app .side-new > span:not(.zk-nav-ic):not(.side-shortcut):not(.nav-shortcut),
+#app .side-market > span:not(.zk-nav-ic):not(.zk-beta-tag),
+#app .side-search > span:not(.zk-nav-ic) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+#app .side-new #new-label {
+  color: var(--text-1);
+  font-weight: 500;
+}
+#app .zk-nav-ic {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--text-2);
+}
+#app .zk-nav-ic svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+#app .side-new:hover .zk-nav-ic,
+#app .side-market:hover .zk-nav-ic,
+#app .side-search:hover .zk-nav-ic {
+  color: var(--text-1);
+}
+#app .side-new kbd,
+#app .side-search kbd {
+  margin-left: auto;
+  font-family: var(--font-ui, -apple-system, "PingFang SC", sans-serif);
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--text-3);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  flex: none;
+}
+#app .side-search {
+  border: 0;
+}
+#app .side-market.active {
+  background: var(--surface-selected);
+  color: var(--text-1);
+}
+#app .side-market.active .zk-nav-ic {
+  color: var(--brand);
+}
+#app .zk-beta-tag {
+  margin-left: auto;
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+  flex: none;
+}
+#app .zk-primary-nav [data-doodle] svg,
+#app .zk-primary-nav .d-icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* ============================================================ 4. 任务列表工具条 */
+#app .zk-list-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 4px 12px 6px 16px;
+  flex: none;
+}
+#app .zk-list-toolbar .zk-list-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  letter-spacing: .01em;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .zk-list-toolbar .grow {
+  display: none;
+}
+#app .zk-tool-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color .13s ease, color .13s ease;
+}
+#app .zk-tool-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .zk-tool-btn.is-active {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+#app .zk-view-menu {
+  position: absolute;
+  top: calc(100% - 2px);
+  right: 10px;
+  width: 248px;
+  z-index: 170;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-menu);
+  padding: 6px;
+  animation: zkMenuIn .14s ease-out;
+}
+#app .zk-view-menu[hidden] {
+  display: none;
+}
+#app .zk-menu-caption {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+#app .zk-view-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+#app .zk-view-item:hover {
+  background: var(--surface-hover);
+}
+#app .zk-view-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+#app .zk-view-item-copy b {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-1);
+}
+#app .zk-view-item-copy small {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+#app .zk-view-check {
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  flex: none;
+}
+#app .zk-view-item.is-selected .zk-view-check {
+  opacity: 1;
+}
+#app .zk-view-item.is-selected .zk-view-item-copy b {
+  color: var(--brand);
+  font-weight: 600;
+}
+#app .zk-menu-sep {
+  height: 1px;
+  background: var(--line-soft);
+  margin: 5px 4px;
+}
+#app .zk-view-act {
+  display: block;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+#app .zk-view-act:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* 列表内筛选条 */
+#app .zk-side-filter {
+  margin: 0 12px 8px;
+  flex: none;
+}
+#app .zk-side-filter[hidden] {
+  display: none;
+}
+#app .zk-filter-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border-radius: 10px;
+  background: var(--inset);
+  border: 1px solid transparent;
+  color: var(--text-3);
+}
+#app .zk-filter-input-wrap:focus-within {
+  background: var(--canvas);
+  border-color: var(--brand-line);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+  color: var(--brand);
+}
+#app .zk-filter-input-wrap input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+}
+#app .zk-filter-input-wrap input::-webkit-search-cancel-button {
+  display: none;
+}
+#app .zk-filter-clear {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+#app .zk-filter-clear:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .zk-filter-meta {
+  padding: 6px 4px 0;
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+#app .zk-filter-meta[hidden] {
+  display: none;
+}
+
+/* ============================================================ 5. 侧栏列表段落与行 */
+#app .side-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 8px 16px;
+  scrollbar-width: thin;
+}
+#app .side-scroll-top-mask {
+  display: none;
+}
+#app .side-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 8px;
+  margin: 10px 2px 4px;
+  border: 0;
+  background: transparent;
+}
+#app .side-section-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--text-3);
+  font-size: 0;
+}
+#app .side-section-icon svg {
+  width: 14px !important;
+  height: 14px !important;
+  display: block !important;
+  visibility: visible !important;
+}
+#app .section-title-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#app .section-title-button:hover {
+  color: var(--text-1);
+}
+#app .section-title-button .chev {
+  font-size: 9px;
+  line-height: 1;
+  opacity: .7;
+  display: inline-block;
+  transition: transform .15s ease;
+  transform-origin: 50% 50%;
+}
+#app .section-title-button[aria-expanded="false"] .chev {
+  transform: rotate(-90deg);
+}
+#app .side-section .side-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+#app .side-section .section-action {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+#app .side-section .section-action:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .side-section .section-action svg {
+  width: 13px;
+  height: 13px;
+}
+
+#app .side-list .session,
+#app .side-list .proj-row {
+  border-radius: 9px;
+  border: 0;
+  transition: background-color .12s ease;
+}
+#app .side-list .chat-row,
+#app .side-list .run-row {
+  position: relative;
+  min-height: 33px;
+  height: auto;
+  margin: 1px 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 13px;
+}
+#app .side-list .chat-row > .r-top,
+#app .side-list .run-row > .r-top,
+#app .side-list .chat-row .chat-row-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 33px;
+  padding: 0 8px;
+}
+#app .side-list .session:hover,
+#app .side-list .proj-row:hover {
+  background: var(--surface-hover);
+}
+#app .side-list .session.active,
+#app .side-list .session[aria-current="true"] {
+  background: var(--surface-selected);
+  color: var(--text-1);
+}
+#app .side-list .session.active .slabel {
+  font-weight: 500;
+  color: var(--text-1);
+}
+#app .side-list .slabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--text-1);
+}
+#app .side-list .smeta {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#app .smark {
+  font-size: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+#app .smark svg {
+  width: 14px;
+  height: 14px;
+}
+#app .smark.live { color: var(--brand); }
+#app .smark.ok { color: var(--ok-ink); }
+#app .smark.bad { color: var(--bad-ink); }
+#app .smark.warn { color: var(--warn-ink); }
+#app .pin-mark {
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+  flex: none;
+}
+#app .pin-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+#app .side-list .row-more,
+#app .side-list .chat-del,
+#app .side-list .chat-pin,
+#app .side-list .chat-more {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+#app .side-list .row-more:hover,
+#app .side-list .chat-del:hover,
+#app .side-list .chat-more:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .side-list .chat-pin.is-pinned,
+#app .side-list .chat-row.pinned .chat-pin {
+  opacity: 1;
+  color: var(--brand);
+}
+#app .side-list .row-more svg,
+#app .side-list .chat-pin svg,
+#app .side-list .chat-del svg {
+  width: 13px;
+  height: 13px;
+}
+#app .side-list .session .chat-pin,
+#app .side-list .session .chat-del,
+#app .side-list .run-row .row-more {
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+#app .side-list .session:hover .chat-pin,
+#app .side-list .session:focus-within .chat-pin,
+#app .side-list .session:hover .chat-del,
+#app .side-list .session:focus-within .chat-del,
+#app .side-list .run-row:hover .row-more,
+#app .side-list .run-row:focus-within .row-more,
+#app .side-list .session:hover .row-more,
+#app .side-list .session:focus-within .row-more {
+  opacity: 1;
+}
+#app .side-list .row-menu {
+  position: absolute;
+  right: 6px;
+  top: 30px;
+  z-index: 120;
+  min-width: 136px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-menu);
+  padding: 5px;
+}
+#app .side-list .row-menu[hidden] {
+  display: none;
+}
+#app .side-list .row-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+#app .side-list .row-menu button:hover {
+  background: var(--surface-hover);
+}
+
+/* 项目块 */
+#app .proj-block {
+  margin: 1px 0;
+  border-radius: 9px;
+}
+#app .proj-block.active > .proj-row-shell {
+  background: var(--surface-selected);
+  border-radius: 9px;
+}
+#app .proj-row-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+}
+#app .proj-row-shell:hover {
+  background: var(--surface-hover);
+}
+#app .proj-row {
+  flex: 1;
+  min-width: 0;
+  height: 33px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 64px 0 8px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-1);
+}
+#app .proj-row .slabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+#app .proj-caret {
+  font-size: 10px;
+  color: var(--text-3);
+  width: 10px;
+  flex: none;
+}
+#app .proj-row .smeta {
+  position: absolute;
+  right: 44px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--text-3);
+}
+#app .proj-row-actions {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  gap: 1px;
+}
+#app .proj-row-actions button {
+  width: 20px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+#app .proj-row-actions button:hover {
+  background: var(--surface-selected);
+  color: var(--text-1);
+}
+#app .proj-row:hover .smeta,
+#app .proj-row:focus-visible .smeta {
+  opacity: 0;
+}
+#app .proj-block .proj-children,
+#app .proj-block [data-proj-children] {
+  padding-left: 14px;
+}
+#app .section-empty,
+#app .proj-empty {
+  padding: 6px 12px 8px 32px;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
+#app .side-more {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 4px 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+#app .side-more:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* 项目新建/编辑表单 */
+#app [data-proj-form] {
+  margin: 4px 4px 8px;
+  padding: 10px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#app [data-proj-form] input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--text-1);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+#app [data-proj-form] button {
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--text-1);
+  font-size: 12px;
+  cursor: pointer;
+}
+#app [data-proj-form] button[type="submit"] {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+
+/* 侧栏紧凑视图 */
+body[data-zk-side-view="compact"] #app .side-list .chat-row > .r-top,
+body[data-zk-side-view="compact"] #app .side-list .run-row > .r-top,
+body[data-zk-side-view="compact"] #app .side-list .proj-row,
+body[data-zk-side-view="compact"] #app .side-list .chat-row,
+body[data-zk-side-view="compact"] #app .side-list .run-row {
+  min-height: 28px;
+}
+body[data-zk-side-view="compact"] #app .side-list .slabel {
+  font-size: 12.5px;
+}
+body[data-zk-side-view="compact"] #app .side-section {
+  margin-top: 6px;
+  height: 26px;
+}
+body[data-zk-side-view="compact"] #app .side-list .smeta {
+  font-size: 10.5px;
+}
+
+/* ============================================================ 6. 底部账号与设置 */
+#app .side-foot {
+  position: relative;
+  flex: none;
+  border-top: 1px solid var(--line-soft);
+  padding: 8px 10px 10px;
+  background: transparent;
+}
+#app .zk-foot-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#app .side-user {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  height: auto;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-1);
+  cursor: pointer;
+  text-align: left;
+}
+#app .side-user:hover,
+#app .side-user[aria-expanded="true"] {
+  background: var(--surface-hover);
+}
+#app .zk-user-avatar {
+  position: relative;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--inset);
+  color: var(--text-1);
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+#app .zk-user-avatar .fdot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  border: 1.5px solid var(--panel);
+}
+#app .zk-user-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+#app .zk-user-copy .foot-text {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .zk-user-sub {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+#app .side-user .side-gear {
+  margin-left: 0;
+  color: var(--text-3);
+  display: inline-flex;
+  flex: none;
+}
+#app .zk-foot-settings {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+#app .zk-foot-settings:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .foot-menu {
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-menu);
+  padding: 6px;
+  z-index: 180;
+}
+#app .foot-menu[hidden] {
+  display: none;
+}
+#app .foot-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-1);
+}
+#app .foot-item:hover {
+  background: var(--surface-hover);
+}
+#app .foot-item kbd {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3);
+  background: transparent;
+}
+#app .foot-meta {
+  font-size: 10.5px;
+  color: var(--text-3);
+  border-top: 1px solid var(--line-soft);
+  margin-top: 5px;
+  padding: 7px 10px 3px;
+}
+
+/* 折叠图标轨适配 */
+#app.side-collapsed .sidebar .zk-brand-lockup {
+  display: none;
+}
+#app.side-collapsed .sidebar .zone-switch {
+  display: none;
+}
+#app.side-collapsed .sidebar .zk-list-toolbar,
+#app.side-collapsed .sidebar .zk-side-filter {
+  display: none;
+}
+#app.side-collapsed .sidebar .side-new kbd,
+#app.side-collapsed .sidebar .side-search kbd,
+#app.side-collapsed .sidebar .side-search > span:not(.zk-nav-ic),
+#app.side-collapsed .sidebar .side-market > span:not(.zk-nav-ic):not(.zk-beta-tag),
+#app.side-collapsed .sidebar .zk-beta-tag,
+#app.side-collapsed .sidebar .side-new #new-label,
+#app.side-collapsed .sidebar .zk-user-copy,
+#app.side-collapsed .sidebar .side-gear,
+#app.side-collapsed .sidebar .zk-foot-settings,
+#app.side-collapsed .sidebar .section-title-button,
+#app.side-collapsed .sidebar .side-count {
+  display: none;
+}
+#app.side-collapsed .sidebar .side-new,
+#app.side-collapsed .sidebar .side-search,
+#app.side-collapsed .sidebar .side-market {
+  justify-content: center;
+  padding: 0;
+}
+
+/* ============================================================ 7. Composer 与项目胶囊 */
+#app .composer-wrap {
+  background: var(--canvas);
+  border-top: 0;
+  padding: 8px 24px 18px;
+}
+#app .composer,
+#app .stage-mode .composer {
+  max-width: 760px;
+  margin: 0 auto;
+}
+#app .moonshot-stage .stage-dock {
+  width: min(760px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
+#app .project-composer {
+  margin: 0 0 10px;
+  position: relative;
+}
+#app .project-composer[hidden] {
+  display: none;
+}
+#app .project-context-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#app .project-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: calc(100% - 34px);
+  border-radius: 999px;
+  background: var(--inset);
+  border: 1px solid transparent;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+#app .project-chip:hover {
+  background: var(--surface-hover);
+  border-color: var(--line);
+}
+#app .project-context-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 13px;
+  cursor: pointer;
+}
+#app .project-context-icon {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-2);
+}
+#app .project-context-icon svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+#app .project-context-name {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+#app .project-chip.is-empty .project-context-name {
+  color: var(--text-2);
+  font-weight: 450;
+}
+#app .project-context-mode {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  flex: none;
+}
+#app .project-context-chevron {
+  display: inline-flex;
+  color: var(--text-3);
+  flex: none;
+  transition: transform .15s ease;
+}
+#app .project-context-button[aria-expanded="true"] .project-context-chevron {
+  transform: rotate(180deg);
+}
+#app .project-chip-detach {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 4px #0000001f;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity .14s ease;
+  z-index: 3;
+}
+#app .project-chip:hover .project-chip-detach,
+#app .project-chip:focus-within .project-chip-detach,
+#app .project-chip-detach:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  #app .project-chip-detach { opacity: 1; }
+  #app .project-chip.has-project .project-context-button { padding-left: 14px; }
+}
+#app .project-chip-settings {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+#app .project-chip-settings:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app .project-quick-edit {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow-stage);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#app .project-quick-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+#app .project-quick-head b {
+  color: var(--text-1);
+}
+#app .project-quick-head span {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+#app .project-quick-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+#app .project-quick-edit input {
+  width: 100%;
+  height: 33px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--text-1);
+  font-size: 13px;
+  box-sizing: border-box;
+  outline: none;
+}
+#app .project-quick-edit input:focus {
+  border-color: var(--brand-line);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+#app .project-quick-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+#app .project-quick-foot .a-btn {
+  height: 29px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border: 0;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+/* 项目选择下拉（挂到 body 用 fixed 定位，类名不带 #app 前缀时需用 body .zk-project-menu） */
+body .zk-project-menu {
+  position: fixed;
+  z-index: 1200;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-menu);
+  overflow: hidden;
+  padding: 0;
+  color: var(--text-1);
+  font-family: var(--font-ui, -apple-system, "PingFang SC", sans-serif);
+  animation: zkMenuIn .14s ease-out;
+}
+body .zk-project-menu[hidden] {
+  display: none;
+}
+body .zk-proj-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text-3);
+}
+body .zk-proj-search-ic {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  flex: none;
+}
+body .zk-proj-search-ic svg {
+  width: 15px;
+  height: 15px;
+}
+body .zk-proj-search {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 13px;
+}
+body .zk-proj-search::placeholder {
+  color: var(--text-3);
+}
+body .zk-proj-list {
+  overflow-y: auto;
+  padding: 6px;
+}
+body .zk-proj-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-1);
+}
+body .zk-proj-option:hover,
+body .zk-proj-option.is-active {
+  background: var(--surface-hover);
+}
+body .zk-proj-option.is-selected {
+  background: var(--surface-selected);
+}
+body .zk-proj-ic {
+  width: 18px;
+  height: 18px;
+  color: var(--text-2);
+  display: inline-flex;
+  flex: none;
+}
+body .zk-proj-ic svg {
+  width: 18px;
+  height: 18px;
+}
+body .zk-proj-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+body .zk-proj-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body .zk-proj-path {
+  font-size: 11px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body .zk-proj-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+body .zk-proj-device {
+  font-size: 11px;
+  color: var(--text-3);
+}
+body .zk-proj-check {
+  width: 15px;
+  height: 15px;
+  color: var(--brand);
+  display: inline-flex;
+}
+body .zk-proj-check svg {
+  width: 15px;
+  height: 15px;
+}
+body .zk-proj-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+}
+body .zk-proj-foot {
+  border-top: 1px solid var(--line-soft);
+  padding: 6px;
+}
+body .zk-proj-foot-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+body .zk-proj-foot-item:hover {
+  background: var(--surface-hover);
+}
+body .zk-proj-foot-ic {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+  display: inline-flex;
+  flex: none;
+}
+body .zk-proj-foot-ic svg {
+  width: 15px;
+  height: 15px;
+}
+body .zk-proj-foot-check {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  color: var(--brand);
+  display: inline-flex;
+}
+body .zk-proj-foot-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Kimi 浮起输入卡：22px 圆角 + 品牌蓝聚焦环 */
+#app .composer-box {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: var(--shadow-stage);
+  padding: 0;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+#app .composer-box:focus-within {
+  border-color: var(--brand-line);
+  box-shadow: var(--shadow-stage), 0 0 0 3px var(--brand-soft);
+}
+#app .composer-ta {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 15px;
+  line-height: 1.58;
+  padding: 14px 16px 6px;
+  min-height: 54px;
+  max-height: 220px;
+  outline: none;
+  box-shadow: none;
+}
+#app .composer-ta::placeholder {
+  color: var(--text-3);
+}
+#app .composer-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px 11px;
+  border: 0;
+  background: transparent;
+}
+#app .composer-bar .grow {
+  flex: 1;
+  min-width: 4px;
+}
+#app .composer-bar .c-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--inset);
+  color: var(--text-1);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  position: relative;
+  transition: background-color .14s ease, transform .16s ease;
+}
+#app .composer-bar .c-icon:hover {
+  background: var(--surface-hover);
+}
+#app .composer-bar .c-icon .i {
+  width: 17px;
+  height: 17px;
+}
+#app .composer-bar .c-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 450;
+  cursor: pointer;
+  white-space: nowrap;
+  min-width: 0;
+  transition: background-color .14s ease, color .14s ease;
+}
+#app .composer-bar .c-btn:hover,
+#app .composer-bar .c-btn[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app #approval-btn {
+  background: var(--inset);
+  color: var(--text-2);
+  font-weight: 500;
+}
+#app #approval-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+#app #approval-btn .zk-apv-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  flex: none;
+}
+#app #approval-btn .zk-apv-icon svg {
+  width: 14px;
+  height: 14px;
+}
+#app #approval-btn[data-apv-mode="all"] {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+#app #approval-btn[data-apv-mode="off"] {
+  background: #fff3de;
+  color: #9a5b07;
+}
+html.dark #app #approval-btn[data-apv-mode="off"],
+html[data-theme="dark"] #app #approval-btn[data-apv-mode="off"] {
+  background: #3a2c18;
+  color: #f0b35c;
+}
+#app .zk-chev {
+  width: 12px;
+  height: 12px;
+  opacity: .7;
+  flex: none;
+}
+#app #model-btn #model-label {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .zk-model-spark {
+  display: inline-flex;
+  color: var(--brand);
+  flex: none;
+}
+#app .approval-menu,
+body .model-menu {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-menu);
+  padding: 7px;
+}
+#app .apv-item {
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+#app .apv-item:hover {
+  background: var(--surface-hover);
+}
+
+/* 墨色圆形发送按钮（Kimi 真值：--accent 墨色填充） */
+#app .composer .send,
+#app .send {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color .14s ease, opacity .14s ease, transform .14s ease;
+}
+#app .send:hover:not(:disabled) {
+  background: var(--accent-hover);
+  transform: translateY(-.5px);
+}
+#app .send:disabled {
+  opacity: .3;
+  cursor: default;
+}
+#app .send svg,
+#app .send .d-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* ============================================================ 8. 首页舞台与建议 */
+#app .moonshot-stage {
+  max-width: 760px;
+  margin: 0 auto;
+}
+#app .moonshot-title {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  color: var(--text-1);
+  line-height: 1.3;
+}
+#app .stage-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+#app [data-stage-prompt] {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--raised);
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+}
+#app [data-stage-prompt]:hover {
+  background: var(--inset);
+  border-color: var(--line);
+  color: var(--text-1);
+}
+
+/* ============================================================ 9. 对话流：Kimi 气泡 + 过程折叠 */
+#app .chat-thread,
+#app .chat-messages {
+  min-width: 0;
+}
+#app .chat-msg-row {
+  margin: 0 0 22px;
+  min-width: 0;
+}
+#app .chat-msg-row.user-row {
+  justify-content: flex-end;
+  display: flex;
+}
+#app .chat-msg-row.user-row > .chat-bubble {
+  background: var(--inset);
+  color: var(--text-1);
+  border-radius: 18px;
+  padding: 10px 15px;
+  max-width: min(78%, 640px);
+  font-size: 15px;
+  line-height: 1.62;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+  border: 0;
+}
+#app .chat-msg-row.user-row .chat-file {
+  display: inline-flex;
+  background: var(--canvas);
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  padding: 2px 7px;
+  font-size: 12px;
+  margin: 4px 4px 0 0;
+  color: var(--text-2);
+}
+#app .chat-msg-row .ai-avatar {
+  flex: none;
+}
+#app .chat-msg-row .chat-md {
+  font-size: 15px;
+  line-height: 1.72;
+  color: var(--text-1);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#app .chat-md p { margin: 0 0 12px; }
+#app .chat-md p:last-child { margin-bottom: 0; }
+#app .chat-md h1, #app .chat-md h2, #app .chat-md h3, #app .chat-md h4 {
+  color: var(--text-1);
+  font-weight: 650;
+  letter-spacing: -.015em;
+  margin: 20px 0 9px;
+  line-height: 1.4;
+}
+#app .chat-md h1 { font-size: 21px; }
+#app .chat-md h2 { font-size: 18px; }
+#app .chat-md h3 { font-size: 16px; }
+#app .chat-md ul, #app .chat-md ol { margin: 8px 0 12px; padding-left: 22px; }
+#app .chat-md li { margin: 4px 0; }
+#app .chat-md li::marker { color: var(--text-3); }
+#app .chat-md a { color: var(--brand); text-decoration: none; }
+#app .chat-md a:hover { text-decoration: underline; }
+#app .chat-md blockquote {
+  margin: 12px 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--line);
+  color: var(--text-2);
+}
+#app .chat-md code {
+  font-family: var(--font-mono);
+  font-size: .87em;
+  background: var(--inset);
+  color: var(--text-1);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+#app .chat-md pre {
+  background: var(--inset);
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  margin: 12px 0;
+  max-width: 100%;
+}
+#app .chat-md pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+#app .chat-md table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  margin: 12px 0;
+  font-size: 13px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  display: block;
+  overflow-x: auto;
+}
+#app .chat-md th, #app .chat-md td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+}
+#app .chat-md th {
+  background: var(--inset);
+  font-weight: 600;
+  color: var(--text-1);
+}
+#app .chat-md hr {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  margin: 18px 0;
+}
+
+/* ZCode ZAn 过程折叠条 */
+#app .fc-chain {
+  margin: 4px 0 14px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+#app .fc-chain > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  color: var(--text-3);
+  min-height: 28px;
+}
+#app .fc-chain > summary::-webkit-details-marker {
+  display: none;
+}
+#app .fc-chain > summary:hover .fc-chain-title {
+  color: var(--text-1);
+}
+#app .fc-chain-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+#app .fc-chain-title {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text-3);
+  transition: color .14s ease;
+  white-space: nowrap;
+}
+#app .fc-chain[data-approval="1"] .fc-chain-title {
+  color: var(--warn-ink);
+}
+#app .fc-chain-chev {
+  flex: none;
+  color: var(--text-3);
+  transition: transform .16s ease;
+  transform: rotate(0deg);
+}
+#app .fc-chain[open] > summary .fc-chain-chev {
+  transform: rotate(90deg);
+}
+#app .fc-chain-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+#app .fc-chain .fc-steps {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Kimi 思考块：左侧细线引用式，弱化背景 */
+#app .chat-reasoning {
+  margin: 4px 0 10px;
+  border: 0;
+  background: transparent;
+}
+#app .chat-reasoning > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  cursor: pointer;
+  padding: 3px 0;
+}
+#app .chat-reasoning > summary::-webkit-details-marker {
+  display: none;
+}
+#app .chat-reasoning > summary:hover {
+  color: var(--text-1);
+}
+#app .chat-reasoning-text,
+#app .chat-reasoning .chat-reasoning-body {
+  margin: 6px 0 8px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+/* Kimi / ZCode 单行工具项 */
+#app .chat-tool {
+  margin: 2px 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+#app .chat-tool-detail > summary.chat-tool-head {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 31px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+#app .chat-tool-detail > summary.chat-tool-head::-webkit-details-marker {
+  display: none;
+}
+#app .chat-tool-detail > summary.chat-tool-head:hover {
+  background: var(--surface-hover);
+}
+#app .chat-tool-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+#app .chat-tool.ok .chat-tool-dot { background: var(--ok); }
+#app .chat-tool.running .chat-tool-dot { background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+#app .chat-tool.awaiting .chat-tool-dot { background: var(--warn); }
+#app .chat-tool.denied .chat-tool-dot,
+#app .chat-tool[data-state="error"] .chat-tool-dot,
+#app .chat-tool[data-command-failed="1"] .chat-tool-dot { background: var(--bad); }
+#app .chat-tool-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-1);
+  flex: none;
+}
+#app .chat-tool-args {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-2);
+}
+#app .fc-tool-metric {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ok-ink);
+}
+#app .chat-tool-state {
+  margin-left: auto;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+#app .chat-tool.awaiting .chat-tool-state { color: var(--warn-ink); }
+#app .chat-tool-detail[data-command-failed="1"] .chat-tool-state { color: var(--bad-ink); }
+#app .fc-tool-body {
+  margin: 4px 0 8px 22px;
+  padding: 10px 12px;
+  background: var(--inset);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+}
+#app .chat-tool-meta {
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
+#app .chat-tool-result {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow-y: auto;
+}
+#app .fc-tool-note {
+  margin: 2px 0 4px 30px;
+  font-size: 12px;
+  color: var(--bad-ink);
+}
+
+/* 审批卡：Kimi 暖琥珀提示卡 + 墨色主按钮 */
+#app .chat-tool-approval,
+#app .th-approval,
+#app .approval-card {
+  margin: 8px 0 10px 22px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-soft);
+}
+#app .chat-tool-approval-head {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin-bottom: 6px;
+}
+#app .chat-tool-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ============================================================ 10. Work 线程（task-thread） */
+#app .task-thread {
+  min-width: 0;
+}
+#app .th-process {
+  margin: 8px 0 14px;
+  padding: 2px 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  border-radius: 0;
+}
+#app .th-process-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  text-align: left;
+}
+#app .th-process-heading {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+#app .th-process-label {
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--text-3);
+  transition: color .14s ease;
+}
+#app .th-process-toggle:hover .th-process-label {
+  color: var(--text-1);
+}
+#app .th-process-count {
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+#app .th-process-blocked {
+  font-size: 12px;
+  color: var(--warn-ink);
+}
+#app .th-process .th-chev {
+  display: inline-flex;
+  color: var(--text-3);
+  transform: rotate(90deg);
+  transition: transform .16s ease;
+}
+#app .task-thread.hide-tools .th-process .th-chev {
+  transform: rotate(0deg);
+}
+#app .task-thread.hide-tools .th-tool {
+  display: none;
+}
+#app .task-thread .th-tool {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#app .th-btn {
+  height: 31px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text-1);
+  cursor: pointer;
+}
+#app .th-btn:hover {
+  background: var(--surface-hover);
+}
+#app .th-btn.primary,
+#app .th-btn.apv-choice-inline.primary {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+#app .th-btn.primary:hover {
+  background: var(--accent-hover);
+}
+#app .th-delivery,
+#app [data-thread-kind="delivery"],
+#app .delivery-card {
+  border: 1px solid var(--line-soft);
+  background: var(--raised);
+  border-radius: 16px;
+  box-shadow: 0 2px 10px #00000008;
+}
+
+#app .chat-msg-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity .14s ease;
+}
+#app .chat-msg-row:hover .chat-msg-actions,
+#app .chat-msg-actions:focus-within,
+#app .chat-msg-actions.always {
+  opacity: 1;
+}
+#app .chat-act {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+#app .chat-act:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+/* ============================================================ 11. 响应式适配 */
+@media (max-width: 900px) {
+  #app .content {
+    padding: 0;
+  }
+  #app .center {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  #app .topbar {
+    padding: 0 12px;
+    gap: 6px;
+  }
+  #app .tb-title {
+    max-width: 42vw;
+  }
+  #app .composer-wrap {
+    padding: 8px 12px 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  #app .project-context-mode {
+    display: none;
+  }
+  #app .project-context-name {
+    max-width: 150px;
+  }
+  #app .composer-bar {
+    gap: 4px;
+    padding: 5px 9px 9px;
+  }
+  #app #model-btn #model-label {
+    max-width: 98px;
+  }
+  #app .composer-bar .c-btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  #app .chat-msg-row.user-row > .chat-bubble {
+    max-width: 88%;
+  }
+  #app .fc-chain-meta .fc-count {
+    display: none;
+  }
+}
+
+/* ============================================================ 12. 结构精修补丁 */
+
+/* 段落标题按钮 hug 文本，chevron 紧跟文字而不是被推远 */
+#app .side-section {
+  height: 28px;
+  margin: 8px 2px 3px;
+  padding: 0 6px 0 8px;
+}
+#app .section-title-button {
+  flex: 0 1 auto;
+  height: 26px;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: var(--text-3);
+  gap: 5px;
+}
+#app .section-title-button > span:first-child {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+#app .section-title-button .chev {
+  font-size: 10px;
+  color: var(--text-3);
+  opacity: .85;
+}
+#app .side-section .side-count {
+  margin-left: auto;
+  font-size: 11px;
+}
+#app .side-section .section-action {
+  margin-left: 4px;
+  opacity: 1;
+}
+
+/* 对话行 / 运行行 / 项目行统一 8px 内缩进与 33px 行高 */
+#app .side-list .chat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 33px;
+  min-height: 33px;
+  padding: 0 8px;
+}
+#app .side-list .run-row {
+  padding: 0 8px;
+}
+#app .side-list .run-row > .r-top {
+  padding: 0;
+  min-height: 33px;
+}
+body[data-zk-side-view="compact"] #app .side-list .chat-row {
+  height: 28px;
+  min-height: 28px;
+}
+
+/* 空项目胶囊：只露干净的「选择项目」，「添加项目（可选）」仍保留在 DOM 文本契约里 */
+#app .project-chip.is-empty .project-context-mode {
+  display: none;
+}
+
+/* Work 线程：去掉旧时间线 43px 缩进与竖线，回到 ZCode 平铺回合流 */
+#app #main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator) {
+  margin-left: 0;
+  padding-left: 0;
+  position: static;
+}
+#app #main[data-view="run"] .task-thread .th-status ~ .th-item:not(.th-user):not(.th-operator)::before {
+  content: none;
+}
+#app #main[data-view="run"] .task-thread .th-item {
+  align-self: stretch;
+}
+#app .task-thread .th-status {
+  padding: 6px 0 8px;
+}
+#app .task-thread .th-user {
+  padding: 2px 0 14px;
+}
+#app .task-thread .th-user-text {
+  background: var(--inset);
+  color: var(--text-1);
+  border-radius: 18px;
+  padding: 10px 15px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.62;
+  max-width: min(78%, 640px);
+}
+#app #main[data-view="run"] .th-plan {
+  margin: 2px 0 4px;
+}
+#app #main[data-view="run"] .th-plan-head {
+  padding: 4px 2px;
+  color: var(--text-3);
+}
+#app #main[data-view="run"] .th-plan-title {
+  font-weight: 500;
+  color: var(--text-3);
+  font-size: 13px;
+}
+#app #main[data-view="run"] .th-plan-head:hover .th-plan-title {
+  color: var(--text-1);
+}
+#app #main[data-view="run"] .th-process {
+  padding: 2px 0 10px;
+  margin: 6px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+}
+#app #main[data-view="run"] .th-process-toggle {
+  width: 100%;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 2px;
+  background: transparent;
+  justify-content: space-between;
+  gap: 12px;
+}
+#app #main[data-view="run"] .th-process-toggle:hover {
+  background: transparent;
+}
+#app #main[data-view="run"] .th-process-toggle:hover .th-process-label {
+  color: var(--text-1);
+}
+#app #main[data-view="run"] .th-process-label {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text-3);
+}
+#app #main[data-view="run"] .th-process-count {
+  font-family: var(--font-ui, -apple-system, "PingFang SC", sans-serif);
+  font-size: 12px;
+  color: var(--text-3);
+}
+#app .th-process-heading {
+  gap: 8px;
+}
+#app .th-process .th-chev {
+  margin-left: auto;
+}
+#app #main[data-view="run"] .task-thread .th-answer {
+  margin: 8px 0 6px;
+  padding: 4px 0 10px;
+  border-top: 0;
+}
+#app .task-thread .th-answer-text {
+  font-size: 15px;
+  line-height: 1.72;
+  color: var(--text-1);
+}
+#app .task-thread .th-tool {
+  margin: 3px 0;
+  border-radius: 10px;
+}
+#app .task-thread .th-tool.running,
+#app .task-thread .th-tool.waiting {
+  background: var(--raised);
+  border: 1px solid var(--line-soft);
+}
+/* ============================================================ 13. 终版对齐补丁 */
+
+/* 窄侧栏（最小 200px）分段胶囊文字不溢出 */
+#app #zone-switch .zone-btn {
+  font-size: 12.5px;
+  padding: 0 6px;
+}
+
+/* Work 首条任务指令：Kimi 右对齐柔和气泡，去掉外层灰底框与 19px 粗体舞台标题 */
+#app #main[data-view="run"] .task-thread .th-user,
+#app #main[data-view="run"] .th-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: auto;
+  max-width: 100%;
+  margin: 4px 0 16px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+#app #main[data-view="run"] .th-user-head {
+  justify-content: flex-end;
+  margin: 0 6px 4px;
+}
+#app #main[data-view="run"] .th-user-head .th-who {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-4);
+}
+#app #main[data-view="run"] .th-user-text,
+#app #main[data-view="run"] .task-thread .th-user-text,
+#app .task-thread .th-user-text {
+  max-width: min(80%, 640px);
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--inset);
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.62;
+  letter-spacing: 0;
+  box-shadow: none;
+  white-space: pre-wrap;
+}
+#app #main[data-view="run"] .th-plan {
+  border-left: 0;
+}
+@media (max-width: 900px) {
+  #app #main[data-view="run"] .th-user-text,
+  #app #main[data-view="run"] .task-thread .th-user-text {
+    font-size: 15px;
+  }
+}
+
+/* ==========================================================================
+   §14 ZCODE-COMPOSER-01：ZCode 对话框结构/运行逻辑 × Kimi 视觉与元素
+   - 层级：.composer（ZCode 外层容器）= 上方 dock（队列托盘 + 状态胶囊行）+ #composer-box 输入卡
+   - 输入卡：top 上下文/附件区 → 编辑区 → leading / trailing 工具条（单行、窄宽收图标）
+   - 视觉：Kimi 令牌（--raised / --inset / --accent / --brand / --line / --text-*），浅暗色与 Gov 自动适配
+   - 所有选择器带 #app 前缀，遵守 design-tokens.test.js 主按钮与禁用色规则
+   ========================================================================== */
+
+#app .zk-composer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  position: relative;
+}
+
+/* ---- 14.1 上方 dock：队列托盘与状态胶囊行（ZCode bottom-full / composer-status-row） ---- */
+#app .zk-composer-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 0 2px 10px;
+}
+#app .zk-composer-dock[hidden] { display: none; }
+
+#app .zk-composer-dock #queued-slot {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+#app .zk-composer-dock #queued-slot:empty { display: none; }
+
+/* 队列托盘卡：Kimi 圆角浅浮卡 + ZCode 紧凑行 */
+#app .zk-composer-dock .queued-msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 2px 10px #0000000a;
+  overflow: visible;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+#app .zk-composer-dock .queued-msgs .q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 16px 16px 0 0;
+  color: var(--text-1);
+  font-weight: 500;
+}
+#app .zk-composer-dock .queued-msgs.collapsed .q-head {
+  border-bottom: 0;
+  border-radius: 999px;
+}
+#app .zk-composer-dock .queued-msgs.collapsed {
+  width: fit-content;
+  align-self: flex-start;
+  max-width: 100%;
+}
+#app .zk-composer-dock .queued-msgs .q-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 13px;
+}
+#app .zk-composer-dock .queued-msgs .q-toggle:hover { background: var(--inset); color: var(--text-1); }
+#app .zk-composer-dock .queued-msgs .q-head .q-hint {
+  font-size: 11px;
+  color: var(--text-4);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 52%;
+}
+#app .zk-q-kind {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+#app .zk-composer-dock .queued-msgs .q-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+#app .zk-composer-dock .queued-msgs .q-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+#app .zk-composer-dock .queued-msgs .q-item:hover { background: var(--inset); }
+#app .zk-composer-dock .queued-msgs .q-item:focus-visible { box-shadow: 0 0 0 2px var(--brand-soft); }
+#app .zk-composer-dock .queued-msgs .q-item.dragging { opacity: 0.45; }
+#app .zk-composer-dock .queued-msgs .q-item.drop-before { box-shadow: 0 -2px 0 var(--brand); }
+#app .zk-composer-dock .queued-msgs .q-item.drop-after { box-shadow: 0 2px 0 var(--brand); }
+#app .zk-composer-dock .q-index {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--inset);
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#app .zk-composer-dock .q-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+#app .zk-composer-dock .q-drag {
+  border: 0;
+  background: transparent;
+  color: var(--text-4);
+  cursor: grab;
+  padding: 0 2px;
+  font-size: 12px;
+}
+#app .zk-composer-dock .q-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+#app .zk-composer-dock .q-text {
+  display: block;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#app .zk-composer-dock .q-state {
+  font-size: 10.5px;
+  color: var(--text-4);
+  line-height: 1.35;
+}
+#app .zk-composer-dock .q-item.steered .q-state { color: var(--brand); }
+#app .zk-composer-dock .q-item.draft .q-state,
+#app .zk-composer-dock .q-item.paused .q-state { color: var(--warn-ink); }
+#app .zk-composer-dock .q-item.failed .q-state { color: var(--bad-ink); }
+#app .zk-q-atts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  overflow: hidden;
+  white-space: nowrap;
+}
+#app .zk-composer-dock .q-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  opacity: 0.65;
+  transition: opacity .14s ease;
+}
+#app .zk-composer-dock .q-item:hover .q-acts,
+#app .zk-composer-dock .q-item:focus-within .q-acts,
+#app .zk-composer-dock .q-item.editing .q-acts { opacity: 1; }
+#app .zk-composer-dock .q-act {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+#app .zk-composer-dock .q-act:hover { background: var(--panel); color: var(--text-1); }
+#app .zk-composer-dock .q-act.bolt.done { color: var(--brand); }
+#app .zk-composer-dock .q-act.danger:hover { background: var(--bad-soft); color: var(--bad-ink); }
+#app .zk-composer-dock .q-edit,
+#app .zk-composer-dock .zk-q-edit {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-1);
+  font-size: 12.5px;
+  outline: none;
+}
+#app .zk-q-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 6px 2px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+#app .zk-q-resume {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+#app .zk-q-resume:hover { background: var(--accent-hover); }
+#app .zk-queue-notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 11.5px;
+  line-height: 1.35;
+  width: fit-content;
+  max-width: 100%;
+}
+#app .zk-queue-notice[hidden] { display: none; }
+#app .zk-notice-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex: none;
+}
+#app .zk-composer-dock .q-detail-pop {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 4px);
+  z-index: 35;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 10px 28px #0000001a;
+}
+#app .zk-composer-dock .q-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+#app .zk-composer-dock .q-detail-text {
+  font-size: 12.5px;
+  color: var(--text-1);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+  word-break: break-word;
+}
+
+/* 状态胶囊行（ZCode composer-status-row：居中排列、空时自动隐藏） */
+#app .zk-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 12px;
+}
+#app .zk-status-row[hidden] { display: none; }
+#app .zk-status-extra {
+  display: contents;
+}
+#app .zk-status-pill,
+#app .zk-status-row #run-chip.zk-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: 0 1px 3px #0000000a;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+#app .zk-status-pill:hover,
+#app .zk-status-row #run-chip.zk-status-chip:hover {
+  background: var(--inset);
+  color: var(--text-1);
+  border-color: var(--line-strong);
+}
+#app .zk-status-pill svg { width: 13px; height: 13px; color: var(--text-3); }
+#app .zk-status-pill.zk-pill-static {
+  cursor: default;
+  background: var(--panel);
+}
+#app .zk-status-pill.zk-pill-static:hover { background: var(--panel); color: var(--text-2); }
+#app .zk-pill-sub {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+#app .zk-status-pill.is-live { color: var(--text-1); }
+#app .zk-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+  animation: zkPulseDot 1.8s ease-in-out infinite;
+}
+@keyframes zkPulseDot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.82); opacity: 0.75; }
+}
+#app .zk-status-row #run-chip.zk-status-chip .pdot {
+  background: var(--ok);
+}
+#app .zk-status-row #run-chip.zk-status-chip { cursor: pointer; }
+
+/* ---- 14.2 输入卡主体：ZCode 分层 flex column + Kimi 浮起圆角卡 ---- */
+#app .composer-box {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--raised);
+  box-shadow: var(--shadow-stage);
+  padding: 0;
+}
+#app .composer-box:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow-stage);
+}
+#app .composer-box > [hidden] { display: none; }
+#app .composer-box > .tpl-menu,
+#app .composer-box > .attach-panel,
+#app .composer-box > .composer-add-menu,
+#app .composer-box > .workspace-mention-menu,
+#app .composer-box > .gov-command-menu,
+#app .composer-box > .slash-menu { display: block; position: absolute; }
+#app .composer-box > .tpl-menu[hidden],
+#app .composer-box > .attach-panel[hidden],
+#app .composer-box > .composer-add-menu[hidden],
+#app .composer-box > .workspace-mention-menu[hidden],
+#app .composer-box > .gov-command-menu[hidden],
+#app .composer-box > .slash-menu[hidden] { display: none; }
+
+/* 拖拽覆盖胶囊（ZCode 松开以添加附件 overlay） */
+#app .zk-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  border: 1.5px dashed var(--brand);
+  background: var(--raised);
+  pointer-events: none;
+}
+#app .zk-drop-overlay[hidden] { display: none; }
+#app .zk-drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+/* top 上下文/附件区 */
+#app .composer-box > #project-composer {
+  order: 1;
+  margin: 10px 12px 0;
+}
+#app .composer-box > #chat-attach-chips {
+  order: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 12px 0;
+}
+#app .composer-box > #chat-attach-chips[hidden] { display: none; }
+
+/* 项目胶囊条在卡片内的紧凑化（保留 .project-context-button 等全部钩子） */
+#app .composer-box #project-composer .project-context-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+#app .composer-box #project-composer .project-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 999px;
+  background: var(--inset);
+}
+#app .composer-box #project-composer .project-context-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+}
+#app .composer-box #project-composer .project-context-mode {
+  font-size: 10.5px;
+  color: var(--text-4);
+}
+#app .composer-box #project-composer .project-chip-detach,
+#app .composer-box #project-composer .project-chip-settings {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+/* Kimi 附件芯片（ZCode attachment 卡片行结构） */
+#app .composer-box #chat-attach-chips .chat-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(280px, 100%);
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--inset);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.3;
+}
+#app .composer-box #chat-attach-chips .chat-file::before {
+  content: "";
+  width: 6px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--brand);
+  opacity: 0.72;
+  flex: none;
+}
+#app .composer-box #chat-attach-chips .chat-file-x {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+}
+#app .composer-box #chat-attach-chips .chat-file-x:hover { background: var(--line); color: var(--text-1); }
+
+/* 编辑区（ZCode min-h-10 max-h-40 自动伸展） */
+#app .composer-box > .composer-ta {
+  order: 3;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 15px;
+  line-height: 1.58;
+  padding: 13px 16px 6px;
+  min-height: 50px;
+  max-height: 196px;
+  overflow-y: auto;
+}
+#app .composer-box > #project-composer:not([hidden]) ~ .composer-ta,
+#app .composer-box > #chat-attach-chips:not([hidden]) ~ .composer-ta {
+  padding-top: 9px;
+}
+#app .composer-box > .composer-ta::placeholder { color: var(--text-4); }
+#app .composer-box > .composer-ta:focus { box-shadow: none; }
+
+/* ---- 14.3 工具条：leading / trailing 分组（保留原节点与 id） ---- */
+#app .composer-box .composer-bar {
+  order: 4;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  margin: 0;
+  padding: 6px 12px 11px;
+  border: 0;
+  background: transparent;
+}
+#app .composer-box .composer-bar > .grow {
+  flex: 1 1 0;
+  min-width: 4px;
+}
+#app .composer-box .composer-bar #gov-composer-tools {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+#app .composer-box .composer-bar .gov-composer-tools { display: flex; align-items: center; gap: 6px; }
+
+/* + 圆形按钮（Kimi 圆胶囊） */
+#app .composer-box .composer-bar #composer-open.c-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--inset);
+  color: var(--text-1);
+  display: inline-grid;
+  place-items: center;
+}
+#app .composer-box .composer-bar #composer-open.c-icon:hover { background: var(--line-soft); }
+#app .composer-box .composer-bar #composer-open .plus-glyph,
+#app .composer-box .composer-bar #composer-open .close-glyph {
+  font-size: 18px;
+  width: 16px;
+  height: 16px;
+}
+#app #composer-mode-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 9.5px;
+  line-height: 16px;
+  box-shadow: 0 0 0 2px var(--raised);
+}
+
+/* 权限/模式胶囊（ZCode mode select 图标 + label） */
+#app .composer-box .composer-bar #approval-btn.c-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  max-width: 156px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#app .composer-box .composer-bar #approval-btn.c-btn:hover { background: var(--inset); color: var(--text-1); }
+#app .composer-box .composer-bar #approval-btn .zk-apv-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  color: var(--brand);
+  flex: none;
+}
+#app .composer-box .composer-bar #approval-btn[data-apv-mode="off"] { color: var(--warn-ink); background: var(--warn-soft); }
+#app .composer-box .composer-bar #approval-btn[data-apv-mode="off"] .zk-apv-icon { color: var(--warn-ink); }
+#app .composer-box .composer-bar #approval-btn[data-apv-mode="all"] .zk-apv-icon { color: var(--brand); }
+#app .composer-box .composer-bar #approval-btn .zk-chev,
+#app .composer-box .composer-bar #model-btn .zk-chev {
+  width: 11px;
+  height: 11px;
+  opacity: 0.55;
+  flex: none;
+}
+
+/* 模型胶囊（ZCode 模型胶囊：spark 图标 + label + chevron） */
+#app .composer-box .composer-bar #model-btn.c-btn {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  min-width: 0;
+  max-width: min(40%, 260px);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+#app .composer-box .composer-bar #model-btn.c-btn:hover { background: var(--inset); color: var(--text-1); }
+#app .composer-box .composer-bar #model-btn .zk-model-spark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  flex: none;
+}
+#app .composer-box .composer-bar #model-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* 上下文容量环按钮（不改内部 svg） */
+#app .composer-box .composer-bar #ctx-ring {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color .14s ease;
+}
+#app .composer-box .composer-bar #ctx-ring:hover { background: var(--inset); }
+#app .composer-box .composer-bar #ctx-ring:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* 发送 / 停止圆钮（Kimi 墨色圆 + ZCode secondary 停止方块） */
+#app .composer-box .composer-bar #send.send {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color .15s ease, transform .12s ease, opacity .15s ease;
+}
+#app .composer-box .composer-bar #send.send:hover:not(:disabled) { background: var(--accent-hover); }
+#app .composer-box .composer-bar #send.send:active:not(:disabled) { transform: scale(0.94); }
+#app .composer-box .composer-bar #send.send:disabled {
+  background: var(--inset);
+  color: var(--text-4);
+  opacity: 1;
+  cursor: not-allowed;
+}
+#app .composer-box .composer-bar #send.send.stop {
+  background: var(--inset);
+  color: var(--text-1);
+  border: 1px solid var(--line-strong);
+}
+#app .composer-box .composer-bar #send.send.stop:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text-1);
+}
+#app .composer-box .composer-bar #send.send.stop:disabled { opacity: 0.65; }
+#app .composer-box .composer-bar #send .stop-glyph {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+  display: block;
+}
+#app .composer-box .composer-bar #send [data-doodle="arrow-up"] svg,
+#app .composer-box .composer-bar #send svg {
+  width: 16px;
+  height: 16px;
+}
+
+#app .composer-box .composer-bar .gov-composer-mode {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* 窄宽度收为图标模式（ZCode data-composer-compact 语义）：文字收、图标留，单行不溢出 */
+#app .composer.zk-compact .composer-box .composer-bar #approval-label { display: none; }
+#app .composer.zk-compact .composer-box .composer-bar #approval-btn.c-btn { padding: 0; width: 30px; justify-content: center; }
+#app .composer.zk-compact .composer-box .composer-bar #approval-btn .zk-chev { display: none; }
+#app .composer.zk-compact .composer-box .composer-bar #model-btn.c-btn { max-width: 40%; padding: 0 8px; }
+#app .composer.zk-compact .composer-box .composer-bar { gap: 4px; padding-inline: 10px; }
+
+@media (max-width: 430px) {
+  #app .composer-box .composer-bar #approval-label { display: none; }
+  #app .composer-box .composer-bar #approval-btn.c-btn { padding: 0; width: 30px; justify-content: center; }
+  #app .composer-box .composer-bar #approval-btn .zk-chev { display: none; }
+  #app .composer-box .composer-bar #model-btn.c-btn { max-width: 44%; }
+  #app .composer-box .composer-bar { flex-wrap: nowrap; gap: 4px; padding-inline: 10px; }
+}
+
+/* ---- 14.4 弹层视觉对齐 ZCode 面板结构 + Kimi 圆角卡片 ---- */
+#app #approval-menu.approval-menu {
+  width: 264px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: 0 12px 32px #0000001f, 0 2px 6px #0000000f;
+}
+#app #approval-menu .apv-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+#app #approval-menu .apv-item:hover { background: var(--inset); }
+#app #approval-menu .apv-item.active { background: var(--inset); }
+#app #approval-menu .apv-item .apv-ic { margin-top: 2px; color: var(--brand); display: inline-flex; flex: none; }
+#app #approval-menu .apv-item[data-approval-mode="off"] .apv-ic { color: var(--warn-ink); }
+#app #approval-menu .apv-item .apv-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+#app #approval-menu .apv-item .t { font-size: 13px; font-weight: 500; color: var(--text-1); }
+#app #approval-menu .apv-item .d { font-size: 11.5px; color: var(--text-3); line-height: 1.4; }
+#app #approval-menu .apv-check { color: var(--brand); flex: none; margin-top: 2px; }
+
+/* 窄屏（≤480px）与旧样式一致：审批菜单贴住输入卡左右两侧，随卡宽度收缩，避免越出画布 */
+@media (max-width: 480px) {
+  #app #approval-menu.approval-menu {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* 模型菜单（保留内部按钮结构与 data-*，仅升级卡片观感） */
+#app #chat-model-menu.model-menu,
+#app #work-model-menu.model-menu {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 14px 36px #00000021, 0 2px 8px #00000012;
+}
+
+/* 「+」菜单底部快捷键图例（ZCode chat.composer.contextShortcut / capabilityShortcut） */
+#app #composer-add-menu {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px #0000001a, 0 2px 6px #0000000f;
+}
+#app #composer-add-menu .zk-add-menu-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px -4px -4px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--text-4);
+  font-size: 11px;
+}
+#app #composer-add-menu .zk-add-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+#app #composer-add-menu .zk-code {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--inset);
+  color: var(--text-2);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+#app #composer-add-menu .zk-add-foot-tip { margin-left: auto; font-size: 10.5px; color: var(--text-4); }
+
+/* 上下文容量弹层（ZCode contextUsage 卡片） */
+#app .zk-ctx-popover {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 10px);
+  z-index: 45;
+  width: 268px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: 0 12px 32px #0000001f, 0 2px 6px #0000000f;
+}
+#app .zk-ctx-popover[hidden] { display: none; }
+#app .zk-ctx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-1);
+}
+#app .zk-ctx-pct-num { font-variant-numeric: tabular-nums; font-weight: 600; }
+#app .zk-ctx-track {
+  margin-top: 9px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--inset);
+  overflow: hidden;
+}
+#app .zk-ctx-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
+  transition: width .25s ease;
+}
+#app .zk-ctx-fill.is-warn { background: var(--warn); }
+#app .zk-ctx-fill.is-danger { background: var(--bad); }
+#app .zk-ctx-meta { margin-top: 7px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+#app .zk-ctx-desc { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--text-4); }
+

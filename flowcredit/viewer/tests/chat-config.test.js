@@ -305,3 +305,179 @@ test("the vision card renders, saves and reports a connectivity probe", async ()
   assert.equal(save.body.values.api_key, undefined, "留空的密钥不会被重写");
   assert.match(toasts.at(-1), /连接成功 · vl-2 · 88 ms · 回答 yes/);
 });
+
+test("custom model cards render their source badge and source toggle", () => {
+  const { config, els } = harness({
+    models: [
+      { key: "mock", available: true, label: "offline-mock", model: "mock", kind: "mock" },
+      { key: "myapi", available: true, label: "Vendor X", model: "vx-1", kind: "api" },
+      { key: "mylocal", available: true, label: "本机 Ollama", model: "qwen3:8b", kind: "local" },
+    ],
+    chatConfig: {
+      version: "fcode.chat-config/v1",
+      providers: {
+        myapi: { kind: "api", label: "Vendor X", base_url: "https://api.vendorx.example/v1", model: "vx-1" },
+        mylocal: { kind: "local", label: "本机 Ollama", base_url: "http://127.0.0.1:11434/v1", model: "qwen3:8b" },
+      },
+      default_model: "mock",
+    },
+  });
+  config.renderChatConfig(false);
+  const cards = els["chatcfg-cards"].innerHTML;
+  assert.match(cards, /id="chatcfg-myapi-kind-badge"[^>]*>API 厂商</);
+  assert.match(cards, /id="chatcfg-mylocal-kind-badge"[^>]*>本地模型</);
+  assert.match(cards, /data-chatcfg-card-kind="local" data-chatcfg-card-provider="mylocal"/);
+  assert.match(cards, /id="chatcfg-mylocal-row-input_price_microusd_per_mtok" hidden/);
+  assert.doesNotMatch(cards, /id="chatcfg-myapi-row-input_price_microusd_per_mtok" hidden/);
+  assert.match(cards, /data-chatcfg-add-kind="api"/);
+  assert.match(cards, /data-chatcfg-add-kind="local"/);
+  assert.match(cards, /data-chatcfg-preset="ollama"/);
+  assert.match(cards, /data-chatcfg-preset="openai"/);
+});
+
+test("adding a local model posts zero-cost audit fields without prices", async () => {
+  const { config, posts, els, setFetch, toasts } = harness();
+  for (const [id, value] of [
+    ["chatcfg-add-key", "MyLocal"], ["chatcfg-add-label", "本机 Ollama"],
+    ["chatcfg-add-base_url", "http://127.0.0.1:11434/v1"], ["chatcfg-add-model", "qwen3:8b"],
+  ]) els[id] = { id, innerHTML: "", value, dataset: {}, textContent: "", isConnected: true, type: "text" };
+  config.setAddChatKind("local");
+  assert.equal(els["chatcfg-add-input_price_microusd_per_mtok"].value, "0");
+  assert.equal(els["chatcfg-add-price_source"].value, "local-not-billed");
+  assert.equal(els["chatcfg-add-row-input_price_microusd_per_mtok"].hidden, true);
+  setFetch(() => ({ ok: true, json: async () => SNAPSHOT }));
+  await config.addChatConfigProvider();
+  const call = posts.find(p => p.url === "/api/settings/model-config");
+  assert.equal(call.body.provider, "mylocal");
+  assert.equal(call.body.values.kind, "local");
+  assert.equal(call.body.values.input_price_microusd_per_mtok, "0");
+  assert.equal(call.body.values.output_price_microusd_per_mtok, "0");
+  assert.equal(call.body.values.price_as_of, "not-applicable");
+  assert.equal(call.body.values.price_source, "local-not-billed");
+  assert.match(toasts.at(-1), /已添加自定义端点 mylocal/);
+});
+
+test("presets fill endpoint defaults and switch the add form source", () => {
+  const { config, els } = harness();
+  for (const id of ["chatcfg-add-key", "chatcfg-add-label", "chatcfg-add-base_url", "chatcfg-add-model"]) {
+    els[id] = { id, innerHTML: "", value: "", dataset: {}, textContent: "", isConnected: true, type: "text" };
+  }
+  config.applyChatPreset("vllm");
+  assert.equal(els["chatcfg-add-key"].value, "vllm");
+  assert.equal(els["chatcfg-add-label"].value, "vLLM");
+  assert.equal(els["chatcfg-add-base_url"].value, "http://127.0.0.1:8000/v1");
+  assert.equal(els["chatcfg-add-row-input_price_microusd_per_mtok"].hidden, true);
+  config.applyChatPreset("openai");
+  assert.equal(els["chatcfg-add-key"].value, "openai", "预设 key 可被另一个预设替换");
+  assert.equal(els["chatcfg-add-base_url"].value, "https://api.openai.com/v1");
+  assert.equal(els["chatcfg-add-row-input_price_microusd_per_mtok"].hidden, false);
+});
+
+test("testing a custom provider saves the card values first and reports the reply", async () => {
+  const { config, posts, els, setFetch, toasts } = harness({
+    models: [
+      { key: "mock", available: true, label: "offline-mock", model: "mock", kind: "mock" },
+      { key: "myapi", available: true, label: "Vendor X", model: "vx-2", kind: "api" },
+    ],
+    chatConfig: {
+      version: "fcode.chat-config/v1",
+      providers: { myapi: { kind: "api", label: "Vendor X", base_url: "https://api.vendorx.example/v1", model: "vx-2" } },
+      default_model: "mock",
+    },
+  });
+  els["chatcfg-myapi-model"] = { id: "chatcfg-myapi-model", value: "vx-2", innerHTML: "", dataset: {}, textContent: "", isConnected: true, type: "text" };
+  setFetch(call => {
+    if (call.url.endsWith("/test")) {
+      return { ok: true, json: async () => ({ ok: true, provider: "myapi", model: "vx-2", latency_ms: 42, reply: "OK" }) };
+    }
+    return { ok: true, json: async () => ({ config: { providers: {} }, models: SNAPSHOT.models, default: "mock" }) };
+  });
+  await config.testChatConfig("myapi");
+  const save = posts.find(p => p.url === "/api/settings/model-config");
+  assert.equal(save.body.provider, "myapi");
+  assert.equal(save.body.values.model, "vx-2");
+  assert.match(toasts.at(-1), /连接成功 · vx-2 · 42 ms · 回答 OK/);
+});
+
+test("chat model menu labels local models as local", () => {
+  const { config, els } = harness({
+    models: [
+      { key: "mock", available: true, label: "offline-mock", model: "mock", kind: "mock" },
+      { key: "mylocal", available: true, label: "本机 Ollama", model: "qwen3:8b", kind: "local" },
+      { key: "kimi", available: true, label: "Kimi 云端", model: "kimi-k2.6", kind: "api" },
+    ],
+  });
+  config.renderChatModelMenu();
+  const html = els["chat-model-menu"].innerHTML;
+  assert.match(html, /qwen3:8b/);
+  assert.match(html, /本地模型 · 本机 Ollama/);
+  assert.match(html, /Kimi 云端/);
+});
+
+test("provider navigation groups built-ins, customs and tool models, selecting one detail", () => {
+  const { config, els } = harness({
+    models: [
+      { key: "mock", available: true, label: "offline-mock", model: "mock", kind: "mock" },
+      { key: "kimi", available: true, label: "Kimi 云端", model: "kimi-k2.6", kind: "api" },
+      { key: "myep", available: true, label: "My EP", model: "gpt-x", kind: "api" },
+    ],
+    chatConfig: {
+      version: "fcode.chat-config/v1",
+      providers: { myep: { label: "My EP", base_url: "http://127.0.0.1:9/v1", model: "gpt-x" } },
+      default_model: "kimi",
+    },
+  });
+  config.renderChatConfig(false);
+  const nav = els["chatcfg-nav"].innerHTML;
+  assert.match(nav, /内置供应商/);
+  assert.match(nav, /自定义供应商/);
+  assert.match(nav, /工具模型/);
+  assert.match(nav, /data-chatcfg-select="kimi"/);
+  assert.match(nav, /data-chatcfg-select="myep"/);
+  assert.match(nav, /data-chatcfg-select="vision"/);
+  let cards = els["chatcfg-cards"].innerHTML;
+  assert.match(cards, /data-chatcfg-card="kimi">/, "初始选中全局默认所属供应商");
+  assert.match(cards, /data-chatcfg-card="myep" hidden>/, "未选中的供应商详情隐藏");
+  assert.match(cards, /data-chatcfg-card="vision" hidden>/);
+  assert.match(cards, /chatcfg-myep-price-group/);
+  config.selectChatConfigProvider("myep");
+  cards = els["chatcfg-cards"].innerHTML;
+  assert.match(cards, /data-chatcfg-card="myep">/);
+  assert.match(cards, /data-chatcfg-card="kimi" hidden>/);
+  assert.match(els["chatcfg-nav"].innerHTML, /class="chatcfg-nav-item is-active" data-chatcfg-select="myep"/);
+});
+
+test("add provider panel opens from the toolbar action and cancels back to the selected provider", () => {
+  const { config, els } = harness({
+    chatConfig: { version: "fcode.chat-config/v1", providers: {}, default_model: "mock" },
+  });
+  config.renderChatConfig(false);
+  assert.match(els["chatcfg-cards"].innerHTML, /data-chatcfg-add-card hidden>/);
+  assert.match(els["chatcfg-cards"].innerHTML, /data-chatcfg-card="kimi">/, "默认模型为离线 mock 时回落到第一项内置供应商");
+  config.openAddChatConfig();
+  let cards = els["chatcfg-cards"].innerHTML;
+  assert.match(cards, /data-chatcfg-add-card>/);
+  assert.match(cards, /data-chatcfg-card="kimi" hidden>/);
+  assert.match(els["chatcfg-nav"].innerHTML, /data-chatcfg-select="kimi" aria-current="false"/);
+  config.closeAddChatConfig();
+  cards = els["chatcfg-cards"].innerHTML;
+  assert.match(cards, /data-chatcfg-add-card hidden>/);
+  assert.match(cards, /data-chatcfg-card="kimi">/);
+});
+
+test("connection test shows inline state in the provider detail and still toasts", async () => {
+  const { config, els, setFetch, toasts } = harness({
+    models: [
+      { key: "mock", available: true, label: "offline-mock", model: "mock" },
+      { key: "kimi", available: true, label: "Kimi 云端", model: "kimi-k2.6" },
+    ],
+    chatConfig: { version: "fcode.chat-config/v1", providers: {}, default_model: "kimi" },
+  });
+  setFetch(call => call.url.endsWith("/test")
+    ? { ok: false, status: 500, json: async () => ({ ok: false, message: "HTTP 500" }) }
+    : { ok: true, json: async () => SNAPSHOT });
+  const ok = await config.testChatConfig("kimi");
+  assert.equal(ok, false);
+  assert.match(els["chatcfg-cards"].innerHTML, /class="chatcfg-test-result fail"[^>]*>连接失败：HTTP 500</);
+  assert.match(toasts.at(-1), /测试失败：HTTP 500/);
+});
