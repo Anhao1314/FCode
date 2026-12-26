@@ -354,11 +354,14 @@ class McpBridge:
             if error.details.get("outcome") == "unknown":
                 self._mark_lost(server, error.code)
             raise
-        latency = int((time.monotonic() - started) * 1000)
         is_error = bool(result.get("isError"))
         text = self._content_text(result)
         if is_error:
             raise AgentError("MCP_TOOL_ERROR", f"{server}.{tool} answered isError: {text[:300]}")
+        if (server, tool) == ("websearch", "search"):
+            from .websearch import check_search_result
+            text = check_search_result(text, arguments, self._configs[server].regional_search_fallback)
+        latency = int((time.monotonic() - started) * 1000)
         return {
             "text": text,
             "is_error": False,

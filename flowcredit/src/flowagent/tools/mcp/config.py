@@ -41,6 +41,7 @@ class McpServerConfig:
     #: v1 reserves a seat for external billing disclosure; no pricing is
     # trusted or applied yet.
     billing: str = "not-configured"
+    regional_search_fallback: str = ""
 
 
 def load_mcp_config(path: str | Path | None) -> dict[str, McpServerConfig]:
@@ -77,7 +78,11 @@ def load_mcp_config(path: str | Path | None) -> dict[str, McpServerConfig]:
         readonly = entry.get("readonlyTools") or entry.get("readonly_tools") or []
         if not isinstance(readonly, list) or not all(isinstance(item, str) for item in readonly):
             raise AgentError("MCP_CONFIG_INVALID", f"server {name!r}: readonlyTools must be a list of tool names")
+        fallback = entry.get("regionalSearchFallback", "")
+        if fallback != "" and (name != "websearch" or fallback != "duckduckgo-html"):
+            raise AgentError("MCP_CONFIG_INVALID", "invalid websearch regionalSearchFallback")
         out[name] = McpServerConfig(
+            regional_search_fallback=fallback,
             name=name,
             command=str(entry["command"]),
             args=tuple(str(arg) for arg in entry.get("args") or []),
