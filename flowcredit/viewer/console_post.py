@@ -515,10 +515,19 @@ def post_gov_plan_create(handler):
         return handler._json({"error": "objective is required"}, 400)
     target = str(body.get("target") or "").strip()
     steps = body.get("steps")
+    agents = body.get("agents")
+    envelope = body.get("envelope")
     if steps is not None and not isinstance(steps, list):
         return handler._json({"error": "steps must be a list"}, 400)
+    if agents is not None and not isinstance(agents, list):
+        return handler._json({"error": "agents must be a list"}, 400)
+    if envelope is not None and not isinstance(envelope, dict):
+        return handler._json({"error": "envelope must be an object"}, 400)
     try:
-        result = service.propose(objective, target=target, steps=steps)
+        result = service.propose(
+            objective, target=target, steps=steps, agents=agents,
+            envelope=envelope,
+        )
     except ValueError as error:
         return handler._json({"error": str(error)}, 400)
     if not result.get("ok"):
@@ -545,6 +554,17 @@ def post_gov_plan_reject(handler, plan_id):
         return handler._json({"error": "governance plans are unavailable"}, 503)
     try:
         plan = service.reject(plan_id)
+    except ValueError as error:
+        return handler._json({"error": str(error)}, 409)
+    return handler._json({"plan": plan})
+
+
+def post_gov_plan_cancel(handler, plan_id):
+    service = getattr(handler, "gov_plans", None)
+    if service is None:
+        return handler._json({"error": "governance plans are unavailable"}, 503)
+    try:
+        plan = service.cancel(plan_id)
     except ValueError as error:
         return handler._json({"error": str(error)}, 409)
     return handler._json({"plan": plan})
@@ -872,6 +892,7 @@ def dispatch_post(handler, path: str):
     match = _suffix(path, "/api/gov/plans/", {
         "/approve": post_gov_plan_approve,
         "/reject": post_gov_plan_reject,
+        "/cancel": post_gov_plan_cancel,
     })
     if match is not None:
         plan_id, route = match
